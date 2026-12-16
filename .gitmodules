@@ -1,11 +1,9 @@
-
-[submodule "sstpClient"]
-	path = sstpClient
-	url = git@github.com:hoang-rio/Open-SSTP-Client.git
-	branch = vpngate-connector
 [submodule "vpnLib"]
 	path = vpnLib
-	url = git@github.com:hoang-rio/vpnLib.git
+	url = https://github.com/hoang-rio/ics-openvpn.git
+[submodule "sstpClient"]
+	path = sstpClient
+	url = https://github.com/hoang-rio/Open-SSTP-Client.git
 [submodule "SoftEtherClient"]
 	path = SoftEtherClient
-	url = git@github.com:hoang-rio/SoftEther-Android-Module.git
+	url = https://github.com/hoang-rio/SoftEther-Android-Module.git
