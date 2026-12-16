@@ -22,6 +22,8 @@ import com.google.android.gms.security.ProviderInstaller
 import com.google.android.gms.tasks.Task
 import com.google.android.libraries.ads.mobile.sdk.MobileAds
 import com.google.android.libraries.ads.mobile.sdk.initialization.InitializationConfig
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import de.blinkt.openvpn.core.OpenVPNService
@@ -82,6 +84,21 @@ class App : Application() {
         }
 
         super.onCreate()
+
+        // Inisialisasi FirebaseApp dummy agar DataUtil, RemoteConfig, dan Analytics tidak crash
+        try {
+            if (FirebaseApp.getApps(this).isEmpty()) {
+                val options = FirebaseOptions.Builder()
+                    .setApplicationId("1:100000000000:android:0000000000000000")
+                    .setApiKey("AIzaSyDummyApiKeyForBuildWithoutGoogleServices")
+                    .setProjectId("vpngate-local-build")
+                    .build()
+                FirebaseApp.initializeApp(this, options)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Dummy FirebaseApp init warning", t)
+        }
+
         try {
             appDatabase = Room.databaseBuilder(applicationContext, AppDatabase::class.java, "vpn_gate_connector")
                 .addMigrations(object : androidx.room.migration.Migration(1, 2) {
