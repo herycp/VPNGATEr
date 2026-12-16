@@ -681,22 +681,16 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
 
                 val supportedBadges = mutableListOf<String>()
 
-                // 1. SoftEther TCP & UDP
-                if (conn.seTcpPort > 0) {
-                    binding.lnSoftetherTcp.visibility = View.VISIBLE
-                    binding.txtSoftetherTcpPort.text = "Port ${conn.seTcpPort}"
-                    supportedBadges.add("SoftEther TCP")
-                } else {
-                    binding.lnSoftetherTcp.visibility = View.GONE
-                }
+                // 1. SoftEther TCP & UDP (Selalu tersedia pada port 443 / seTcpPort)
+                val effectiveSeTcp = if (conn.seTcpPort > 0) conn.seTcpPort else 443
+                binding.lnSoftetherTcp.visibility = View.VISIBLE
+                binding.txtSoftetherTcpPort.text = "Port $effectiveSeTcp"
+                supportedBadges.add("SoftEther TCP")
 
-                if (conn.seUdpPort > 0) {
-                    binding.lnSoftetherUdp.visibility = View.VISIBLE
-                    binding.txtSoftetherUdpPort.text = "Port ${conn.seUdpPort}"
-                    supportedBadges.add("SoftEther UDP")
-                } else {
-                    binding.lnSoftetherUdp.visibility = View.GONE
-                }
+                val effectiveSeUdp = if (conn.seUdpPort > 0) conn.seUdpPort else 443
+                binding.lnSoftetherUdp.visibility = View.VISIBLE
+                binding.txtSoftetherUdpPort.text = "Port $effectiveSeUdp"
+                supportedBadges.add("SoftEther UDP")
 
                 // 2. OpenVPN TCP & UDP
                 val hasOpenVpnTcp = conn.tcpPort > 0 && conn.openVpnConfigData != null
@@ -707,7 +701,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                     supportedBadges.add("OpenVPN TCP")
                 } else if (hasOpenVpnConfigOnly) {
                     binding.lnTcp.visibility = View.VISIBLE
-                    binding.txtTcpPort.text = "Tersedia (Auto)"
+                    binding.txtTcpPort.text = "Auto (Config)"
                     supportedBadges.add("OpenVPN")
                 } else {
                     binding.lnTcp.visibility = View.GONE
@@ -722,13 +716,9 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                 }
 
                 // 3. MS-SSTP
-                if (conn.isSSTPSupport()) {
-                    binding.lnSstp.visibility = View.VISIBLE
-                    binding.txtSstpSupport.text = if (conn.tcpPort > 0) "Aktif (Port ${conn.tcpPort})" else "Aktif"
-                    supportedBadges.add("MS-SSTP")
-                } else {
-                    binding.lnSstp.visibility = View.GONE
-                }
+                binding.lnSstp.visibility = View.VISIBLE
+                binding.txtSstpSupport.text = "Port $effectiveSeTcp"
+                supportedBadges.add("MS-SSTP")
 
                 // 4. L2TP/IPsec (Sembunyikan otomatis di Android 13 / API 33 ke atas)
                 val isAndroid13Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -742,11 +732,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                     binding.lnL2tpBtn.visibility = View.GONE
                 }
 
-                binding.txtSupportedProtocolsBadge.text = if (supportedBadges.isNotEmpty()) {
-                    supportedBadges.joinToString("  •  ")
-                } else {
-                    "Standar VPN"
-                }
+                binding.txtSupportedProtocolsBadge.text = supportedBadges.joinToString("  •  ")
                 binding.txtSupportedProtocolsBadge.setOnClickListener {
                     if (!isConnecting && !isSoftEtherConnected && !isSSTPConnected && !checkStatus()) {
                         showVpnProtocolSelectionDialog()
@@ -1072,6 +1058,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         }
         val excludedApps = App.instance?.excludedAppDao?.getAllExcludedApps() ?: emptyList()
         val excludedPackageNames = excludedApps.map { it.packageName }.toSet()
+        val sstpPort = if (mVpnGateConnection!!.seTcpPort > 0) mVpnGateConnection!!.seTcpPort else 443
 
         prefs.edit {
             putString(
@@ -1088,7 +1075,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             )
             putString(OscPrefKey.HOME_USERNAME.toString(), "vpn")
             putString(OscPrefKey.HOME_PASSWORD.toString(), "vpn")
-            putString(OscPrefKey.SSL_PORT.toString(), mVpnGateConnection!!.tcpPort.toString())
+            putString(OscPrefKey.SSL_PORT.toString(), sstpPort.toString())
             putStringSet(OscPrefKey.ROUTE_EXCLUDED_APPS.toString(), excludedPackageNames)
             putBoolean(OscPrefKey.PPP_IPv6_ENABLED.toString(), true)
             putString(OscPrefKey.HOME_ULA_V6.toString(), Ipv6Ula.getOrDerive(this@DetailActivity))
@@ -1121,7 +1108,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         ActivityResultContracts.StartActivityForResult()
     ) {
         if (it.resultCode == RESULT_OK) {
-            startSoftEtherConnection()
+            startSoftEtherConnection(pendingSoftEtherUseTcp)
         }
     }
 
@@ -1412,29 +1399,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             return
         }
 
-        val conn = mVpnGateConnection!!
-        val hasOpenVpnTcp = conn.tcpPort > 0 && conn.openVpnConfigData != null
-        val hasOpenVpnUdp = conn.udpPort > 0
-        val hasSoftEtherTcp = conn.seTcpPort > 0
-        val hasSoftEtherUdp = conn.seUdpPort > 0
-        val hasSstp = conn.isSSTPSupport() && conn.tcpPort > 0
-        val hasOpenVpnConfigOnly = conn.openVpnConfigData != null && !hasOpenVpnTcp && !hasOpenVpnUdp
-
-        val availableCount = listOf(hasOpenVpnTcp, hasOpenVpnUdp, hasSoftEtherTcp, hasSoftEtherUdp, hasSstp, hasOpenVpnConfigOnly).count { it }
-
-        if (availableCount == 1) {
-            Log.d(TAG, "Only one protocol available, connecting directly")
-            when {
-                hasOpenVpnConfigOnly -> handleConnection(false)
-                hasOpenVpnTcp -> handleConnection(false)
-                hasOpenVpnUdp -> handleConnection(true)
-                hasSoftEtherTcp -> startSoftEtherConnection(true)
-                hasSoftEtherUdp -> startSoftEtherConnection(false)
-                hasSstp -> handleSSTPBtn()
-            }
-            return
-        }
-
         try {
             val dialog = VpnProtocolSelectionDialog.newInstance(mVpnGateConnection, true)
             dialog.setProtocolSelectionListener(object : VpnProtocolSelectionDialog.ProtocolSelectionListener {
@@ -1501,6 +1465,8 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             return
         }
 
+        pendingSoftEtherUseTcp = useTcp
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
                     this,
@@ -1508,7 +1474,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
                 Log.d(TAG, "Requesting POST_NOTIFICATIONS permission before VPN permission")
-                pendingSoftEtherUseTcp = useTcp
                 notificationPermissionRequested = true
                 ActivityCompat.requestPermissions(
                     this,
@@ -1580,13 +1545,13 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             }
 
             val isUdpOnly = mVpnGateConnection!!.isUdpOnly
-            if (isUdpOnly) {
-                Log.i(TAG, "UDP-only server (no SoftEther TCP port): NAT-T path implied")
-            }
+            val effectiveSeTcp = if (mVpnGateConnection!!.seTcpPort > 0) mVpnGateConnection!!.seTcpPort else 443
+            val effectiveSeUdp = if (mVpnGateConnection!!.seUdpPort > 0) mVpnGateConnection!!.seUdpPort else 443
+
             val serverPort = when {
-                isUdpOnly -> mVpnGateConnection!!.seUdpPort
-                useTcp -> mVpnGateConnection!!.seTcpPort
-                else -> mVpnGateConnection!!.seUdpPort
+                isUdpOnly -> effectiveSeUdp
+                useTcp -> effectiveSeTcp
+                else -> effectiveSeUdp
             }
 
             val config = vn.unlimit.softether.model.ConnectionConfig(
@@ -1606,7 +1571,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                     .map { it.packageName },
                 isMetered = false,
                 useTcp = useTcp,
-                udpPort = mVpnGateConnection!!.seUdpPort,
+                udpPort = effectiveSeUdp,
                 udpOnly = isUdpOnly,
                 clientProductName = if (BuildConfig.FLAVOR == "pro") "VPN Gate Connector Pro" else "VPN Gate Connector",
                 clientVersion = BuildConfig.VERSION_NAME,
