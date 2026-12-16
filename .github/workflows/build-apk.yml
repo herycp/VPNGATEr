@@ -10,6 +10,18 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+name: Build VPN Gate APK (Cloud CI)
+
+on:
+  push:
+    branches: [ "master", "main" ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
       - name: 1. Checkout Repository Utama
         uses: actions/checkout@v4
 
@@ -37,17 +49,26 @@ jobs:
       - name: 5. Install Build Dependencies (OpenSSL / Perl / Swig)
         run: |
           sudo apt-get update
-          sudo apt-get install -y swig cmake ninja-build libssl-dev
+          sudo apt-get install -y swig cmake ninja-build libssl-dev perl
 
-      - name: 6. Grant Execute Permission for Gradlew
+      - name: 6. Generate OpenSSL Headers untuk SoftEtherClient
+        run: |
+          if [ -d "SoftEtherClient/src/main/cpp/openssl" ]; then
+            cd SoftEtherClient/src/main/cpp/openssl
+            ./Configure android-arm64 no-shared no-stdio no-tests
+            make build_generated
+          fi
+
+      - name: 7. Grant Execute Permission for Gradlew
         run: chmod +x gradlew
 
-      - name: 7. Build Free Debug APK
+      - name: 8. Build Free Debug APK
         run: ./gradlew assembleFreeDebug --stacktrace
 
-      - name: 8. Upload APK ke GitHub Artifacts
+      - name: 9. Upload APK ke GitHub Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: VPNGate-Redesigned-APK
           path: app/build/outputs/apk/free/debug/*.apk
           if-no-files-found: error
+
