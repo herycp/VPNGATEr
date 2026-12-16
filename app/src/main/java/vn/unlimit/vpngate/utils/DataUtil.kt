@@ -222,11 +222,6 @@ class DataUtil(context: Context?) {
     }
 
     fun hasAds(): Boolean {
-        try {
-            return this.isAcceptedPrivacyPolicy && (BuildConfig.FLAVOR == "free") && (adMobId != null)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
         return false
     }
 

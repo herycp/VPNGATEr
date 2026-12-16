@@ -12,7 +12,7 @@
         android:layout_height="match_parent"
         android:background="#0F172A">
 
-        <!-- Header Top Bar Modern -->
+        <!-- Header Top Bar -->
         <RelativeLayout
             android:id="@+id/nav_detail"
             android:layout_width="match_parent"
@@ -114,12 +114,24 @@
                         android:textColor="#94A3B8"
                         android:textSize="12sp" />
 
+                    <!-- Ringkasan Protokol Aktif di Server Ini -->
+                    <TextView
+                        android:id="@+id/txt_supported_protocols_badge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center"
+                        android:text="SoftEther • OpenVPN • MS-SSTP"
+                        android:textColor="#38BDF8"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
                     <!-- Tombol Connect Utama -->
                     <Button
                         android:id="@+id/btn_connect"
                         android:layout_width="match_parent"
                         android:layout_height="56dp"
-                        android:layout_marginTop="18dp"
+                        android:layout_marginTop="16dp"
                         android:background="@drawable/bg_btn_connect_hero"
                         android:elevation="6dp"
                         android:text="@string/connect_to_this_server"
@@ -234,7 +246,7 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- 2. KARTU METRIK UTAMA (3 KOLOM: SPEED, PING, UPTIME) -->
+                <!-- 2. KARTU METRIK UTAMA (3 KOLOM) -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -244,7 +256,6 @@
                     android:orientation="horizontal"
                     android:padding="16dp">
 
-                    <!-- Kolom Speed -->
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -283,7 +294,6 @@
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Kolom Ping -->
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -322,7 +332,6 @@
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Kolom Uptime -->
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -349,7 +358,7 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- 3. KARTU DUKUNGAN PROTOKOL & PORT -->
+                <!-- 3. KARTU DUKUNGAN PROTOKOL & PORT LENGKAP -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -361,23 +370,70 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="10dp"
+                        android:layout_marginBottom="12dp"
                         android:text="Protokol &amp; Port Jaringan"
                         android:textColor="#F8FAFC"
                         android:textSize="14sp"
                         android:textStyle="bold" />
 
+                    <!-- SoftEther TCP -->
                     <LinearLayout
-                        android:id="@+id/ln_tcp"
+                        android:id="@+id/ln_softether_tcp"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="6dp">
+                        android:layout_marginBottom="8dp">
 
                         <TextView
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="@string/tcp_port"
+                            android:text="SoftEther VPN (TCP)"
+                            android:textColor="#94A3B8" />
+
+                        <TextView
+                            android:id="@+id/txt_softether_tcp_port"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Port 443"
+                            android:textColor="#10B981"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- SoftEther UDP -->
+                    <LinearLayout
+                        android:id="@+id/ln_softether_udp"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="SoftEther VPN (UDP / RUDP)"
+                            android:textColor="#94A3B8" />
+
+                        <TextView
+                            android:id="@+id/txt_softether_udp_port"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Port 500"
+                            android:textColor="#10B981"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- OpenVPN TCP -->
+                    <LinearLayout
+                        android:id="@+id/ln_tcp"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="OpenVPN (TCP)"
                             android:textColor="#94A3B8" />
 
                         <TextView
@@ -385,21 +441,22 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="1194"
-                            android:textColor="#F8FAFC"
+                            android:textColor="#38BDF8"
                             android:textStyle="bold" />
                     </LinearLayout>
 
+                    <!-- OpenVPN UDP -->
                     <LinearLayout
                         android:id="@+id/ln_udp"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="6dp">
+                        android:layout_marginBottom="8dp">
 
                         <TextView
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="@string/udp_port"
+                            android:text="OpenVPN (UDP)"
                             android:textColor="#94A3B8" />
 
                         <TextView
@@ -407,21 +464,22 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="1193"
-                            android:textColor="#F8FAFC"
+                            android:textColor="#38BDF8"
                             android:textStyle="bold" />
                     </LinearLayout>
 
+                    <!-- MS-SSTP -->
                     <LinearLayout
                         android:id="@+id/ln_sstp"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="6dp">
+                        android:layout_marginBottom="8dp">
 
                         <TextView
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="@string/sstp_support"
+                            android:text="MS-SSTP"
                             android:textColor="#94A3B8" />
 
                         <TextView
@@ -433,6 +491,7 @@
                             android:textStyle="bold" />
                     </LinearLayout>
 
+                    <!-- L2TP/IPsec -->
                     <LinearLayout
                         android:id="@+id/ln_l2tp"
                         android:layout_width="match_parent"
@@ -442,7 +501,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="@string/l2tp_support"
+                            android:text="L2TP / IPsec"
                             android:textColor="#94A3B8" />
 
                         <TextView
@@ -609,6 +668,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_alignParentBottom="true"
-            android:gravity="center" />
+            android:gravity="center"
+            android:visibility="gone" />
     </RelativeLayout>
 </androidx.drawerlayout.widget.DrawerLayout>

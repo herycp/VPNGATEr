@@ -19,8 +19,8 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
 import android.util.Log
-import android.view.ViewGroup
 import android.view.View
+import android.view.ViewGroup
 import android.widget.RelativeLayout
 import android.widget.Toast
 import androidx.activity.SystemBarStyle
@@ -35,13 +35,11 @@ import androidx.core.content.edit
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import androidx.preference.PreferenceManager
 import com.bumptech.glide.Glide
 import com.google.android.libraries.ads.mobile.sdk.banner.AdView
-import com.google.android.libraries.ads.mobile.sdk.banner.BannerAdEventCallback
 import com.google.android.libraries.ads.mobile.sdk.common.AdRequest
 import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError
 import com.google.android.libraries.ads.mobile.sdk.interstitial.InterstitialAd
@@ -83,9 +81,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStreamReader
 
-/**
- * Created by hoangnd on 2/5/2018.
- */
 class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.StateListener,
     ByteCountListener {
     private val mConnection: ServiceConnection = object : ServiceConnection {
@@ -119,20 +114,23 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
     @Volatile
     private var isSoftEtherConnecting = false
     private var lastDisconnectTime: Long = 0
-    private val disconnectCooldownMS = 1000L // 1 second cooldown after disconnect
-    private var pendingSoftEtherUseTcp: Boolean = true // Track pending SoftEther connection protocol
-    private var notificationPermissionRequested = false // Track if we've already requested notification permission
+    private val disconnectCooldownMS = 1000L
+    private var pendingSoftEtherUseTcp: Boolean = true
+    private var notificationPermissionRequested = false
     private var adMobInitRunnable: Runnable? = null
     private var interstitialInitRunnable: Runnable? = null
 
+    private fun logEventSafe(name: String, params: Bundle) {
+        try {
+            FirebaseAnalytics.getInstance(applicationContext).logEvent(name, params)
+        } catch (_: Throwable) {
+        }
+    }
+
     private val softEtherStateListener = object : SoftEtherVpnService.StateListener {
         override fun onSoftEtherStateChanged(state: String, assignedIp: String) {
-            // Already delivered on main thread by SoftEtherVpnService
             Log.d(TAG, if (assignedIp.isNotEmpty()) "SoftEther state: $state ip=$assignedIp" else "SoftEther state: $state")
 
-            // Don't show terminal states (DISCONNECTED/ERROR) unless we were
-            // already in an active SoftEther session — prevents "SoftEther Disconnected"
-            // showing on fresh screen open when no SoftEther session ever ran.
             if ((state == SoftEtherVpnService.STATE_DISCONNECTED || state == SoftEtherVpnService.STATE_ERROR)
                 && !isSoftEtherConnected && !isSoftEtherConnecting) {
                 return
@@ -203,8 +201,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                     isSoftEtherConnected = true
                     isConnecting = false
                     isSoftEtherConnecting = false
-                    // Only show disconnect + speed stats when the connected server
-                    // is the one being viewed (this handler replays on every onResume).
                     if (isCurrent) {
                         binding.btnConnect.background = ResourcesCompat.getDrawable(
                             resources, R.drawable.selector_red_button, null
@@ -217,7 +213,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                     }
                 }
                 SoftEtherVpnService.STATE_DISCONNECTING -> {
-                    // Keep isSoftEtherConnected=true so the guard allows STATE_DISCONNECTED through next
                     isSoftEtherConnected = true
                     isConnecting = false
                     isSoftEtherConnecting = false
@@ -344,7 +339,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                         isConnecting = false
                         isSSTPConnectOrDisconnecting = false
                         dataUtil.setBooleanSetting(DataUtil.IS_LAST_CONNECTED_PAID, false)
-                        // Only reflect the connection on screen when it belongs to this server
                         val sstpHostName = prefs.getString(OscPrefKey.HOME_HOSTNAME.toString(), "")
                         if (mVpnGateConnection != null && sstpHostName == mVpnGateConnection!!.calculateHostName) {
                             binding.txtStatus.text = getString(R.string.sstp_connected, connectedIp)
@@ -362,7 +356,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         isSSTPConnected = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
-        // Only show disconnect + stats when the connected SSTP server is the one on screen
         val sstpHostName = prefs.getString(OscPrefKey.HOME_HOSTNAME.toString(), "")
         if (isSSTPConnected && mVpnGateConnection != null && sstpHostName == mVpnGateConnection!!.calculateHostName) {
             binding.txtCheckIp.visibility = View.VISIBLE
@@ -376,42 +369,31 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
 
     @SuppressLint("SetTextI18n")
     public override fun onCreate(savedInstanceState: Bundle?) {
-        // Force the Window to install its decor (and content container) before AppCompat
-        // installs the sub-decor, avoiding the intermittent ContentFrameLayout NPE in
-        // AppCompatDelegateImpl.applyFixedSizeWindow (aosp issue 207638 family, still
-        // reported on newer appcompat). Most relevant when launched from a notification
-        // that finishes this activity before setContentView runs.
         @Suppress("DEPRECATION")
         window.decorView
         super.onCreate(savedInstanceState)
         dataUtil = (application as App).dataUtil!!
-        // Initialize exclude apps manager early to prevent crashes when loading VPN profile
         excludeAppsManager = vn.unlimit.vpngate.utils.ExcludeAppsManager(this)
-        
-        // Handle disconnect action from notification
+
         if (intent.action == SoftEtherVpnService.ACTION_DISCONNECT) {
             Log.d(TAG, "Disconnect action from notification")
             disconnectSoftEther()
             finish()
             return
         }
-        
+
         if (intent.getIntExtra(TYPE_START, TYPE_NORMAL) == TYPE_FROM_NOTIFY) {
             val lastMethod = dataUtil.getStringSetting(DataUtil.LAST_CONNECT_METHOD, "openvpn")
             mVpnGateConnection = dataUtil.lastVPNConnection
             if (lastMethod != "softether" && mVpnGateConnection != null) {
                 loadVpnProfile(dataUtil.getBooleanSetting(DataUtil.LAST_CONNECT_USE_UDP, false))
             }
-            try {
-                val params = Bundle()
-                params.putString("from", "Notification")
-                params.putString("ip", mVpnGateConnection?.ip)
-                params.putString("hostname", mVpnGateConnection?.calculateHostName)
-                params.putString("country", mVpnGateConnection?.countryLong)
-                FirebaseAnalytics.getInstance(applicationContext).logEvent("Open_Detail", params)
-            } catch (ex: NullPointerException) {
-                Log.e(TAG, "onCreate error", ex)
-            }
+            val params = Bundle()
+            params.putString("from", "Notification")
+            params.putString("ip", mVpnGateConnection?.ip)
+            params.putString("hostname", mVpnGateConnection?.calculateHostName)
+            params.putString("country", mVpnGateConnection?.countryLong)
+            logEventSafe("Open_Detail", params)
         } else {
             mVpnGateConnection = IntentCompat.getParcelableExtra(
                 intent, BaseProvider.PASS_DETAIL_VPN_CONNECTION,
@@ -462,28 +444,19 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             override fun restartVpnIfRunning() {
                 var vpnRestarted = false
                 val useUdp = dataUtil.getBooleanSetting(DataUtil.LAST_CONNECT_USE_UDP, false)
-                // Check if OpenVPN is currently running and restart it
                 if (isCurrent && checkStatus()) {
-                    // Disconnect first
                     stopVpn()
-                    // Wait a bit then reconnect
                     Handler(mainLooper).postDelayed({
                         handleConnection(useUdp)
                     }, 500)
                     vpnRestarted = true
-                }
-                // Check if SSTP is currently running and restart it
-                else if (isSSTPConnected) {
-                    // Disconnect SSTP first
+                } else if (isSSTPConnected) {
                     startVpnSSTPService(ACTION_VPN_DISCONNECT)
-                    // Wait a bit then reconnect
                     Handler(mainLooper).postDelayed({
                         connectSSTPVPN()
                     }, 500)
                     vpnRestarted = true
-                }
-                // Check if SoftEther is currently running and restart it
-                else if (isSoftEtherConnected || isSoftEtherConnecting) {
+                } else if (isSoftEtherConnected || isSoftEtherConnecting) {
                     disconnectSoftEther()
                     Handler(mainLooper).postDelayed({
                         startSoftEtherConnection(!useUdp)
@@ -529,7 +502,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         val runnable = Runnable {
             if (isFinishing || isDestroyed) return@Runnable
             try {
-                //Banner bellow
                 adViewBellow = AdView(applicationContext)
                 binding.adContainerFixed.addView(adViewBellow)
                 val bannerAdRequest = com.google.android.libraries.ads.mobile.sdk.banner.BannerAdRequest.Builder(
@@ -558,10 +530,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         App.runWhenInitialized(runnable)
     }
 
-    /**
-     * When scroll content fits viewport: move banner inline below Check IP (higher CTR).
-     * When content overflows: move banner to fixed position at screen bottom (always visible).
-     */
     private fun adjustAdPosition() {
         if (!dataUtil.hasAds() || adViewBellow == null) return
         val scrollViewHeight = binding.scrollView.height
@@ -608,7 +576,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
     ) {
         runOnUiThread {
             try {
-                // Don't let OpenVPN state override an active SoftEther or SSTP connection
                 if (isSoftEtherConnected || isSoftEtherConnecting || isSSTPConnected || isSSTPConnectOrDisconnecting) return@runOnUiThread
 
                 binding.txtStatus.text = VpnStatus.getLastCleanLogMessage(this)
@@ -669,8 +636,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                         params.putString("ip", mVpnGateConnection!!.ip)
                         params.putString("hostname", mVpnGateConnection!!.calculateHostName)
                         params.putString("country", mVpnGateConnection!!.countryLong)
-                        FirebaseAnalytics.getInstance(applicationContext)
-                            .logEvent("Connect_Error", params)
+                        logEventSafe("Connect_Error", params)
                         binding.btnConnect.background = ResourcesCompat.getDrawable(
                             resources, R.drawable.selector_primary_button, null
                         )
@@ -690,73 +656,119 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         }
     }
 
-    @SuppressLint("UseCompatLoadingForDrawables")
+    @SuppressLint("UseCompatLoadingForDrawables", "SetTextI18n")
     private fun bindData() {
         if (mVpnGateConnection != null) {
             try {
+                val conn = mVpnGateConnection!!
                 Glide.with(this)
-                    .load(dataUtil.baseUrl + "/images/flags/" + mVpnGateConnection!!.countryShort + ".png")
+                    .load(dataUtil.baseUrl + "/images/flags/" + conn.countryShort + ".png")
                     .placeholder(R.color.colorOverlay)
                     .error(R.color.colorOverlay)
                     .into(binding.imgFlag)
-                binding.txtCountry.text = mVpnGateConnection!!.countryLong
-                binding.txtIp.text = mVpnGateConnection!!.ip
-                binding.txtHostname.text = mVpnGateConnection!!.calculateHostName
-                binding.txtScore.text = mVpnGateConnection!!.scoreAsString
-                binding.txtUptime.text = mVpnGateConnection!!.getCalculateUpTime(applicationContext)
-                binding.txtSpeed.text = mVpnGateConnection!!.calculateSpeed
-                binding.txtPing.text = mVpnGateConnection!!.pingAsString
-                binding.txtSession.text = mVpnGateConnection!!.numVpnSessionAsString
-                binding.txtOwner.text = mVpnGateConnection!!.operator
-                binding.txtTotalUser.text = mVpnGateConnection!!.totalUser.toString()
-                binding.txtTotalTraffic.text = mVpnGateConnection!!.calculateTotalTraffic
-                binding.txtLogType.text = mVpnGateConnection!!.logType
-                val isIncludeUDP =
-                    dataUtil.getBooleanSetting(DataUtil.INCLUDE_UDP_SERVER, true)
-                if (!isIncludeUDP || mVpnGateConnection!!.tcpPort == 0) {
-                    binding.lnTcp.visibility = View.GONE
+                binding.txtCountry.text = conn.countryLong
+                binding.txtIp.text = conn.ip
+                binding.txtHostname.text = conn.calculateHostName
+                binding.txtScore.text = conn.scoreAsString
+                binding.txtUptime.text = conn.getCalculateUpTime(applicationContext)
+                binding.txtSpeed.text = conn.calculateSpeed
+                binding.txtPing.text = conn.pingAsString
+                binding.txtSession.text = conn.numVpnSessionAsString
+                binding.txtOwner.text = conn.operator
+                binding.txtTotalUser.text = conn.totalUser.toString()
+                binding.txtTotalTraffic.text = conn.calculateTotalTraffic
+                binding.txtLogType.text = conn.logType
+
+                val supportedBadges = mutableListOf<String>()
+
+                // 1. SoftEther TCP & UDP
+                if (conn.seTcpPort > 0) {
+                    binding.lnSoftetherTcp.visibility = View.VISIBLE
+                    binding.txtSoftetherTcpPort.text = "Port ${conn.seTcpPort}"
+                    supportedBadges.add("SoftEther TCP")
                 } else {
-                    binding.txtTcpPort.text = mVpnGateConnection!!.tcpPort.toString()
+                    binding.lnSoftetherTcp.visibility = View.GONE
                 }
-                if (!isIncludeUDP || mVpnGateConnection!!.udpPort == 0) {
-                    binding.lnUdp.visibility = View.GONE
+
+                if (conn.seUdpPort > 0) {
+                    binding.lnSoftetherUdp.visibility = View.VISIBLE
+                    binding.txtSoftetherUdpPort.text = "Port ${conn.seUdpPort}"
+                    supportedBadges.add("SoftEther UDP")
                 } else {
-                    binding.txtUdpPort.text = mVpnGateConnection!!.udpPort.toString()
+                    binding.lnSoftetherUdp.visibility = View.GONE
                 }
-                if (mVpnGateConnection!!.isL2TPSupport()) {
+
+                // 2. OpenVPN TCP & UDP
+                val hasOpenVpnTcp = conn.tcpPort > 0 && conn.openVpnConfigData != null
+                val hasOpenVpnConfigOnly = conn.openVpnConfigData != null && conn.tcpPort == 0 && conn.udpPort == 0
+                if (hasOpenVpnTcp) {
                     binding.lnTcp.visibility = View.VISIBLE
+                    binding.txtTcpPort.text = "Port ${conn.tcpPort}"
+                    supportedBadges.add("OpenVPN TCP")
+                } else if (hasOpenVpnConfigOnly) {
+                    binding.lnTcp.visibility = View.VISIBLE
+                    binding.txtTcpPort.text = "Tersedia (Auto)"
+                    supportedBadges.add("OpenVPN")
+                } else {
+                    binding.lnTcp.visibility = View.GONE
+                }
+
+                if (conn.udpPort > 0) {
+                    binding.lnUdp.visibility = View.VISIBLE
+                    binding.txtUdpPort.text = "Port ${conn.udpPort}"
+                    supportedBadges.add("OpenVPN UDP")
+                } else {
+                    binding.lnUdp.visibility = View.GONE
+                }
+
+                // 3. MS-SSTP
+                if (conn.isSSTPSupport()) {
+                    binding.lnSstp.visibility = View.VISIBLE
+                    binding.txtSstpSupport.text = if (conn.tcpPort > 0) "Aktif (Port ${conn.tcpPort})" else "Aktif"
+                    supportedBadges.add("MS-SSTP")
+                } else {
+                    binding.lnSstp.visibility = View.GONE
+                }
+
+                // 4. L2TP/IPsec (Sembunyikan otomatis di Android 13 / API 33 ke atas)
+                val isAndroid13Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                if (conn.isL2TPSupport() && !isAndroid13Plus) {
+                    binding.lnL2tp.visibility = View.VISIBLE
+                    binding.txtL2tpSupport.text = getString(R.string.l2tp_supported)
                     binding.lnL2tpBtn.visibility = View.VISIBLE
+                    supportedBadges.add("L2TP")
                 } else {
                     binding.lnL2tp.visibility = View.GONE
                     binding.lnL2tpBtn.visibility = View.GONE
                 }
 
-                if (mVpnGateConnection!!.isSSTPSupport()) {
-                    binding.lnSstp.visibility = View.VISIBLE
+                binding.txtSupportedProtocolsBadge.text = if (supportedBadges.isNotEmpty()) {
+                    supportedBadges.joinToString("  •  ")
                 } else {
-                    binding.lnSstp.visibility = View.GONE
+                    "Standar VPN"
+                }
+                binding.txtSupportedProtocolsBadge.setOnClickListener {
+                    if (!isConnecting && !isSoftEtherConnected && !isSSTPConnected && !checkStatus()) {
+                        showVpnProtocolSelectionDialog()
+                    }
                 }
 
                 if (isCurrent && (checkStatus() || isSSTPConnected || isSoftEtherConnected)) {
                     binding.btnConnect.text = resources.getString(R.string.disconnect)
                     binding.btnConnect.background =
                         resources.getDrawable(R.drawable.selector_red_button, resources.newTheme())
-                    
+
                     if (isSSTPConnected) {
-                         val connectedIp = prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "")
-                         if (connectedIp!!.isNotEmpty()) {
-                             binding.txtStatus.text = getString(R.string.sstp_connected, connectedIp)
-                         } else {
-                             binding.txtStatus.text = getString(R.string.sstp_connecting)
-                         }
-                    } else {
-                        binding.txtStatus.text = VpnStatus.getLastCleanLogMessage(this)
-                    }
-                    
-                    if (isSSTPConnected) {
+                        val connectedIp = prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "")
+                        if (!connectedIp.isNullOrEmpty()) {
+                            binding.txtStatus.text = getString(R.string.sstp_connected, connectedIp)
+                        } else {
+                            binding.txtStatus.text = getString(R.string.sstp_connecting)
+                        }
                         binding.txtNetStats.visibility = View.VISIBLE
                         renderSstpTraffic(SstpVpnService.currentTrafficSnapshot)
                     } else {
+                        binding.txtStatus.text = VpnStatus.getLastCleanLogMessage(this)
                         binding.txtNetStats.visibility = View.VISIBLE
                         if (isSoftEtherConnected) {
                             renderSoftEtherTraffic(SoftEtherVpnService.currentTrafficSnapshot)
@@ -781,8 +793,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
     public override fun onResume() {
         super.onResume()
 
-        // Register SoftEther state listener — same pattern as OpenVPN's VpnStatus.addStateListener.
-        // addStateListener() immediately replays currentState, so we always get the right UI.
         SoftEtherVpnService.addStateListener(softEtherStateListener)
         SoftEtherVpnService.addTrafficListener(softEtherTrafficListener)
         SstpVpnService.addTrafficListener(sstpTrafficListener)
@@ -821,7 +831,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
     public override fun onPause() {
         try {
             super.onPause()
-            // Unregister SoftEther state listener
             SoftEtherVpnService.removeStateListener(softEtherStateListener)
             SoftEtherVpnService.removeTrafficListener(softEtherTrafficListener)
             SstpVpnService.removeTrafficListener(sstpTrafficListener)
@@ -893,7 +902,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             params.putString("hostname", mVpnGateConnection!!.calculateHostName)
             params.putString("ip", mVpnGateConnection!!.ip)
             params.putString("country", mVpnGateConnection!!.countryLong)
-            FirebaseAnalytics.getInstance(applicationContext).logEvent("Connect_VPN", params)
+            logEventSafe("Connect_VPN", params)
             binding.txtCheckIp.visibility = View.GONE
             Handler(Looper.getMainLooper()).postDelayed(
                 { prepareVpn(useUdp) },
@@ -905,9 +914,8 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             params.putString("hostname", mVpnGateConnection!!.calculateHostName)
             params.putString("ip", mVpnGateConnection!!.ip)
             params.putString("country", mVpnGateConnection!!.countryLong)
-            FirebaseAnalytics.getInstance(applicationContext).logEvent("Connect_VPN", params)
+            logEventSafe("Connect_VPN", params)
             if (needToStopSoftEther) {
-                // Wait for the SoftEther tunnel to fully tear down before starting OpenVPN
                 binding.txtCheckIp.visibility = View.GONE
                 Handler(Looper.getMainLooper()).postDelayed({ prepareVpn(useUdp) }, 1000L)
             } else {
@@ -936,9 +944,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             if (view == binding.btnConnect) {
                 if (!isConnecting) {
                     if (isSoftEtherConnected && isCurrent) {
-                        // Disconnect active SoftEther connection to this server
                         disconnectSoftEther()
-                        // Immediately reflect the disconnecting state in UI
                         binding.btnConnect.background = ResourcesCompat.getDrawable(
                             resources, R.drawable.selector_primary_button, null
                         )
@@ -947,7 +953,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                         binding.txtNetStats.visibility = View.GONE
                         binding.txtCheckIp.visibility = View.GONE
                     } else if (isSSTPConnected) {
-                        // Disconnect active MS-SSTP connection
                         handleSSTPBtn()
                     } else if (checkStatus() && isCurrent) {
                         val params = Bundle()
@@ -955,15 +960,13 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                         params.putString("hostname", mVpnGateConnection!!.calculateHostName)
                         params.putString("ip", mVpnGateConnection!!.ip)
                         params.putString("country", mVpnGateConnection!!.countryLong)
-                        FirebaseAnalytics.getInstance(applicationContext)
-                            .logEvent("Disconnect_VPN", params)
+                        logEventSafe("Disconnect_VPN", params)
                         stopVpn()
                         binding.btnConnect.background =
                             resources.getDrawable(R.drawable.selector_primary_button, resources.newTheme())
                         binding.btnConnect.setText(R.string.connect_to_this_server)
                         binding.txtStatus.setText(R.string.disconnecting)
                     } else {
-                        // Show VPN Protocol Selection Dialog
                         showVpnProtocolSelectionDialog()
                     }
                 } else {
@@ -972,8 +975,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                     params.putString("hostname", mVpnGateConnection!!.calculateHostName)
                     params.putString("ip", mVpnGateConnection!!.ip)
                     params.putString("country", mVpnGateConnection!!.countryLong)
-                    FirebaseAnalytics.getInstance(applicationContext).logEvent("Cancel_VPN", params)
-                    // Check if it's a SoftEther connection being canceled
+                    logEventSafe("Cancel_VPN", params)
                     if (isSoftEtherConnecting) {
                         disconnectSoftEther()
                     } else if (isSSTPConnectOrDisconnecting) {
@@ -994,11 +996,13 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                 params.putString("hostname", mVpnGateConnection!!.calculateHostName)
                 params.putString("ip", mVpnGateConnection!!.ip)
                 params.putString("country", mVpnGateConnection!!.countryLong)
-                FirebaseAnalytics.getInstance(applicationContext).logEvent("Click_Check_IP", params)
-                val browserIntent = Intent(
-                    Intent.ACTION_VIEW,
-                    FirebaseRemoteConfig.getInstance().getString("vpn_check_ip_url").toUri()
-                )
+                logEventSafe("Click_Check_IP", params)
+                val checkIpUrl = try {
+                    FirebaseRemoteConfig.getInstance().getString("vpn_check_ip_url").ifEmpty { "https://whatismyipaddress.com/" }
+                } catch (_: Throwable) {
+                    "https://whatismyipaddress.com/"
+                }
+                val browserIntent = Intent(Intent.ACTION_VIEW, checkIpUrl.toUri())
                 startActivity(browserIntent)
             } else if (view == binding.btnL2tpConnect) {
                 val params = Bundle()
@@ -1006,8 +1010,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                 params.putString("hostname", mVpnGateConnection!!.calculateHostName)
                 params.putString("ip", mVpnGateConnection!!.ip)
                 params.putString("country", mVpnGateConnection!!.countryLong)
-                FirebaseAnalytics.getInstance(applicationContext)
-                    .logEvent("Connect_Via_L2TP", params)
+                logEventSafe("Connect_Via_L2TP", params)
                 loadAds()
                 val l2tpIntent = Intent(this, L2TPConnectActivity::class.java)
                 l2tpIntent.putExtra(BaseProvider.PASS_DETAIL_VPN_CONNECTION, mVpnGateConnection)
@@ -1098,7 +1101,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         binding.txtStatus.setText(R.string.sstp_connecting)
         loadAds()
         if (needToStopSoftEther) {
-            // Wait for the SoftEther tunnel to fully tear down before starting SSTP
             Handler(mainLooper).postDelayed({
                 if (!isFinishing && !isDestroyed) {
                     startVpnSSTPService(ACTION_VPN_CONNECT)
@@ -1118,7 +1120,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
     private val startActivityIntentSoftEther: ActivityResultLauncher<Intent> = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        // When VPN permission is granted, proceed with SoftEther connection
         if (it.resultCode == RESULT_OK) {
             startSoftEtherConnection()
         }
@@ -1155,12 +1156,12 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             Handler(mainLooper).postDelayed({ this.connectSSTPVPN() }, 100)
         } else if (!isSSTPConnected && !isConnecting) {
             params.putString("type", "connect via MS-SSTP")
-            FirebaseAnalytics.getInstance(applicationContext).logEvent("Connect_Via_SSTP", params)
+            logEventSafe("Connect_Via_SSTP", params)
             dataUtil.lastVPNConnection = mVpnGateConnection
             startSSTPVPN()
         } else {
             params.putString("type", "cancel MS-SSTP")
-            FirebaseAnalytics.getInstance(applicationContext).logEvent("Cancel_Via_SSTP", params)
+            logEventSafe("Cancel_Via_SSTP", params)
             startVpnSSTPService(ACTION_VPN_DISCONNECT)
             isConnecting = false
             binding.btnConnect.background = ResourcesCompat.getDrawable(
@@ -1231,36 +1232,32 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         sendBroadcast(intent)
     }
 
-    /**
-     * Resolves the primary DNS to use based on user settings:
-     * 1. Block Ads → AdGuard primary DNS (from Firebase Remote Config)
-     * 2. Custom DNS → user-defined primary DNS
-     * 3. Fallback → 8.8.8.8
-     */
     private fun resolvePrimaryDns(): String {
         return when {
             dataUtil.getBooleanSetting(DataUtil.SETTING_BLOCK_ADS, false) ->
-                FirebaseRemoteConfig.getInstance()
-                    .getString(getString(R.string.dns_block_ads_primary_cfg_key))
-                    .ifEmpty { "8.8.8.8" }
+                try {
+                    FirebaseRemoteConfig.getInstance()
+                        .getString(getString(R.string.dns_block_ads_primary_cfg_key))
+                        .ifEmpty { "94.140.14.14" }
+                } catch (_: Throwable) {
+                    "94.140.14.14"
+                }
             dataUtil.getBooleanSetting(DataUtil.USE_CUSTOM_DNS, false) ->
                 dataUtil.getStringSetting(DataUtil.CUSTOM_DNS_IP_1, "8.8.8.8") ?: "8.8.8.8"
             else -> "8.8.8.8"
         }
     }
 
-    /**
-     * Resolves the secondary DNS to use based on user settings:
-     * 1. Block Ads → AdGuard secondary DNS (from Firebase Remote Config)
-     * 2. Custom DNS → user-defined secondary DNS (if set)
-     * 3. Fallback → 8.8.4.4
-     */
     private fun resolveSecondaryDns(): String {
         return when {
             dataUtil.getBooleanSetting(DataUtil.SETTING_BLOCK_ADS, false) ->
-                FirebaseRemoteConfig.getInstance()
-                    .getString(getString(R.string.dns_block_ads_alternative_cfg_key))
-                    .ifEmpty { "8.8.4.4" }
+                try {
+                    FirebaseRemoteConfig.getInstance()
+                        .getString(getString(R.string.dns_block_ads_alternative_cfg_key))
+                        .ifEmpty { "94.140.15.15" }
+                } catch (_: Throwable) {
+                    "94.140.15.15"
+                }
             dataUtil.getBooleanSetting(DataUtil.USE_CUSTOM_DNS, false) ->
                 dataUtil.getStringSetting(DataUtil.CUSTOM_DNS_IP_2, "8.8.4.4")
                     ?.takeIf { it.isNotEmpty() } ?: "8.8.4.4"
@@ -1290,8 +1287,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             cp.parseConfig(isr)
             vpnProfile = cp.convertProfile()
             vpnProfile.mName = mVpnGateConnection!!.getName(useUDP)
-            // Inject the per-install ULA so the tunnel sources fd00::/8 and the
-            // server's NAT66 can route IPv6 (the server never pushes ifconfig-ipv6).
             val ulaV6 = Ipv6Ula.getOrDerive(this)
             vpnProfile.mUseIPv6 = true
             vpnProfile.mIPv6Address = "$ulaV6/64"
@@ -1304,7 +1299,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                 vpnProfile.mDNS1 = resolvePrimaryDns()
                 vpnProfile.mDNS2 = resolveSecondaryDns()
             }
-            // Configure split tunneling - exclude apps from VPN
             excludeAppsManager.configureSplitTunneling(vpnProfile)
             ProfileManager.setTemporaryProfile(applicationContext, vpnProfile)
         } catch (e: IOException) {
@@ -1329,7 +1323,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
     }
 
     private fun stopVpn() {
-        //prepareStopVPN();
         ProfileManager.setConnectedVpnProfileDisconnected(this)
         if (mVPNService != null) {
             try {
@@ -1354,12 +1347,9 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                 "USER_VPN_PERMISSION", "", R.string.state_user_vpn_permission,
                 ConnectionStatus.LEVEL_WAITING_FOR_USER_INPUT
             )
-            // Start the query
             try {
                 startActivityIntentOpenVPN.launch(intent)
             } catch (_: ActivityNotFoundException) {
-                // Shame on you Sony! At least one user reported that
-                // an official Sony Xperia Arc S image triggers this exception
                 VpnStatus.logError(de.blinkt.openvpn.R.string.no_vpn_support_image)
             }
         } else {
@@ -1410,39 +1400,32 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         }
     }
 
-    /**
-     * Show the VPN Protocol Selection Dialog
-     */
     private fun showVpnProtocolSelectionDialog() {
-        // Safety checks
         if (isFinishing || isDestroyed) {
             Log.w(TAG, "Cannot show dialog, activity is finishing or destroyed")
             return
         }
-        
+
         if (mVpnGateConnection == null) {
             Log.e(TAG, "Cannot show dialog, VPN connection is null")
             Toast.makeText(this, R.string.error_load_profile, Toast.LENGTH_SHORT).show()
             return
         }
 
-        // Count available protocols using same visibility logic as the dialog
         val conn = mVpnGateConnection!!
         val hasOpenVpnTcp = conn.tcpPort > 0 && conn.openVpnConfigData != null
         val hasOpenVpnUdp = conn.udpPort > 0
         val hasSoftEtherTcp = conn.seTcpPort > 0
         val hasSoftEtherUdp = conn.seUdpPort > 0
         val hasSstp = conn.isSSTPSupport() && conn.tcpPort > 0
-        // Config with no explicit port info — port is embedded in the .ovpn file itself
         val hasOpenVpnConfigOnly = conn.openVpnConfigData != null && !hasOpenVpnTcp && !hasOpenVpnUdp
 
         val availableCount = listOf(hasOpenVpnTcp, hasOpenVpnUdp, hasSoftEtherTcp, hasSoftEtherUdp, hasSstp, hasOpenVpnConfigOnly).count { it }
 
-        // Skip the dialog and connect directly when only one protocol is available
         if (availableCount == 1) {
             Log.d(TAG, "Only one protocol available, connecting directly")
             when {
-                hasOpenVpnConfigOnly -> handleConnection(false) // config-only: port embedded in .ovpn
+                hasOpenVpnConfigOnly -> handleConnection(false)
                 hasOpenVpnTcp -> handleConnection(false)
                 hasOpenVpnUdp -> handleConnection(true)
                 hasSoftEtherTcp -> startSoftEtherConnection(true)
@@ -1451,30 +1434,27 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             }
             return
         }
-        
+
         try {
             val dialog = VpnProtocolSelectionDialog.newInstance(mVpnGateConnection, true)
             dialog.setProtocolSelectionListener(object : VpnProtocolSelectionDialog.ProtocolSelectionListener {
                 override fun onProtocolSelected(protocol: VpnProtocolSelectionDialog.VpnProtocol) {
-                    // Check activity is still valid
                     if (isFinishing || isDestroyed) {
                         Log.w(TAG, "Activity no longer valid when protocol selected")
                         return
                     }
-                    
+
                     when (protocol) {
                         VpnProtocolSelectionDialog.VpnProtocol.OPENVPN_TCP -> {
-                            handleConnection(false) // TCP
+                            handleConnection(false)
                         }
                         VpnProtocolSelectionDialog.VpnProtocol.OPENVPN_UDP -> {
-                            handleConnection(true) // UDP
+                            handleConnection(true)
                         }
                         VpnProtocolSelectionDialog.VpnProtocol.SOFTEther_TCP -> {
-                            // Start SoftEther VPN connection with TCP
                             startSoftEtherConnection(true)
                         }
                         VpnProtocolSelectionDialog.VpnProtocol.SOFTEther_UDP -> {
-                            // Start SoftEther VPN connection with UDP
                             startSoftEtherConnection(false)
                         }
                         VpnProtocolSelectionDialog.VpnProtocol.MS_SSTP -> {
@@ -1490,18 +1470,13 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         }
     }
 
-    /**
-     * Disconnect SoftEther VPN connection from notification
-     */
     private fun disconnectSoftEther() {
         Log.d(TAG, "Disconnecting SoftEther")
-        
-        // Update state immediately to prevent race conditions
+
         isConnecting = false
         isSoftEtherConnecting = false
         lastDisconnectTime = System.currentTimeMillis()
-        
-        // Send disconnect intent to service
+
         try {
             val intent = Intent(this, SoftEtherVpnService::class.java).apply {
                 action = SoftEtherVpnService.ACTION_DISCONNECT
@@ -1510,34 +1485,22 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         } catch (e: Exception) {
             Log.e(TAG, "Error sending disconnect intent", e)
         }
-        
-        // Log analytics
-        try {
-            val params = Bundle()
-            params.putString("type", "disconnect")
-            params.putString("protocol", if (dataUtil.getBooleanSetting(DataUtil.LAST_CONNECT_SOFTETHER_USE_UDP, false)) "UDP" else "TCP")
-            params.putString("hostname", mVpnGateConnection?.calculateHostName ?: "")
-            params.putString("ip", mVpnGateConnection?.ip ?: "")
-            FirebaseAnalytics.getInstance(applicationContext).logEvent("Disconnect_Via_SoftEther", params)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error logging analytics", e)
-        }
+
+        val params = Bundle()
+        params.putString("type", "disconnect")
+        params.putString("protocol", if (dataUtil.getBooleanSetting(DataUtil.LAST_CONNECT_SOFTETHER_USE_UDP, false)) "UDP" else "TCP")
+        params.putString("hostname", mVpnGateConnection?.calculateHostName ?: "")
+        params.putString("ip", mVpnGateConnection?.ip ?: "")
+        logEventSafe("Disconnect_Via_SoftEther", params)
     }
 
-    /**
-     * Start SoftEther VPN connection
-     * @param useTcp true for TCP, false for UDP
-     */
     private fun startSoftEtherConnection(useTcp: Boolean = true) {
-        // Safety checks
         if (mVpnGateConnection == null) {
             Log.e(TAG, "Cannot start SoftEther connection: VPN connection is null")
             Toast.makeText(this, R.string.error_load_profile, Toast.LENGTH_SHORT).show()
             return
         }
 
-        // Request notification permission FIRST (required for Android 13+)
-        // This ensures notifications can be displayed when VPN connects
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
                     this,
@@ -1545,7 +1508,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
                 Log.d(TAG, "Requesting POST_NOTIFICATIONS permission before VPN permission")
-                // Store the useTcp value for later use in permission callback
                 pendingSoftEtherUseTcp = useTcp
                 notificationPermissionRequested = true
                 ActivityCompat.requestPermissions(
@@ -1553,21 +1515,16 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                     arrayOf(Manifest.permission.POST_NOTIFICATIONS),
                     REQUEST_NOTIFICATION_PERMISSION
                 )
-                // Return here and wait for permission result callback
                 return
             }
         }
 
-        // After notification permission is granted (or skipped on older Android), 
-        // continue with VPN permission check and connection
         continueSoftEtherConnection(useTcp)
     }
 
     private fun continueSoftEtherConnection(useTcp: Boolean) {
-        // Check and request VPN permission
         val vpnIntent = VpnService.prepare(this)
         if (vpnIntent != null) {
-            // Need to request permission - launch activity
             Log.d(TAG, "VPN permission required, launching VPN permission dialog")
             try {
                 startActivityIntentSoftEther.launch(vpnIntent)
@@ -1578,14 +1535,10 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             return
         }
 
-        // Switching from an existing SoftEther tunnel (to a different server):
-        // stop it first — the cooldown below waits for the old tunnel to tear down
-        // so the singleton service can accept the new connection.
         if (isSoftEtherConnected || isSoftEtherConnecting) {
             disconnectSoftEther()
         }
 
-        // Check cooldown period after disconnect
         val timeSinceDisconnect = System.currentTimeMillis() - lastDisconnectTime
         if (timeSinceDisconnect < disconnectCooldownMS) {
             Log.d(TAG, "Waiting for cooldown period: ${disconnectCooldownMS - timeSinceDisconnect}ms remaining")
@@ -1596,15 +1549,13 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             }, disconnectCooldownMS - timeSinceDisconnect)
             return
         }
-        
-        // Prevent multiple connection attempts
+
         if (isConnecting || isSoftEtherConnecting) {
             Log.w(TAG, "Connection already in progress, ignoring request")
             return
         }
-        
+
         try {
-            // Disconnect any existing VPN first
             if (isSSTPConnected) {
                 startVpnSSTPService(ACTION_VPN_DISCONNECT)
             }
@@ -1612,33 +1563,22 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                 stopVpn()
             }
 
-            // Log analytics
-            try {
-                val params = Bundle()
-                params.putString("type", "connect via SoftEther")
-                params.putString("protocol", if (useTcp) "TCP" else "UDP")
-                params.putString("hostname", mVpnGateConnection!!.calculateHostName)
-                params.putString("ip", mVpnGateConnection!!.ip)
-                params.putString("country", mVpnGateConnection!!.countryLong)
-                FirebaseAnalytics.getInstance(applicationContext).logEvent("Connect_Via_SoftEther", params)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error logging analytics", e)
-            }
+            val params = Bundle()
+            params.putString("type", "connect via SoftEther")
+            params.putString("protocol", if (useTcp) "TCP" else "UDP")
+            params.putString("hostname", mVpnGateConnection!!.calculateHostName)
+            params.putString("ip", mVpnGateConnection!!.ip)
+            params.putString("country", mVpnGateConnection!!.countryLong)
+            logEventSafe("Connect_Via_SoftEther", params)
 
-            // Create ConnectionConfig for SoftEther using the same mName format as OpenVPN
-            val serverName = mVpnGateConnection!!.getName(!useTcp, true) // Protocol-appropriate mName format
-            
-            // Determine serverHost based on user preference for IP or domain (same logic as OpenVPN)
+            val serverName = mVpnGateConnection!!.getName(!useTcp, true)
             val useDomainToConnect = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
             val serverHost = if (useDomainToConnect) {
                 mVpnGateConnection!!.calculateHostName
             } else {
                 mVpnGateConnection!!.ip!!
             }
-            
-            // Use appropriate port based on protocol selection. A UDP-only
-            // server has no TCP port; the transport targets the server IP and
-            // reaches it via NAT-T, so the port is a placeholder for the config.
+
             val isUdpOnly = mVpnGateConnection!!.isUdpOnly
             if (isUdpOnly) {
                 Log.i(TAG, "UDP-only server (no SoftEther TCP port): NAT-T path implied")
@@ -1648,7 +1588,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                 useTcp -> mVpnGateConnection!!.seTcpPort
                 else -> mVpnGateConnection!!.seUdpPort
             }
-            
+
             val config = vn.unlimit.softether.model.ConnectionConfig(
                 serverHost = serverHost,
                 serverPort = serverPort,
@@ -1673,25 +1613,21 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                 clientBuild = BuildConfig.VERSION_CODE
             )
 
-            // Set the target activity for SoftEther notifications
             val isStartUpDetail = dataUtil.getIntSetting(DataUtil.SETTING_STARTUP_SCREEN, 0) == 0
             val targetClass = if (isStartUpDetail) DetailActivity::class.java else MainActivity::class.java
             SoftEtherVpnService.notificationTargetActivity = targetClass
 
-            // Create intent to start SoftEther VPN service
             val intent = Intent(this, SoftEtherVpnService::class.java).apply {
                 action = SoftEtherVpnService.ACTION_CONNECT
                 putExtra(SoftEtherVpnService.EXTRA_CONFIG, config)
             }
 
-            // Start the service
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent)
             } else {
                 startService(intent)
             }
 
-            // Update UI
             binding.btnConnect.background = ResourcesCompat.getDrawable(
                 resources,
                 R.drawable.selector_apply_button,
@@ -1722,7 +1658,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        
+
         when (requestCode) {
             REQUEST_NOTIFICATION_PERMISSION -> {
                 if ((grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)) {
@@ -1730,9 +1666,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                 } else {
                     Log.d(TAG, "POST_NOTIFICATIONS permission denied, but continuing with connection")
                 }
-                // Permission granted or denied, continue with VPN connection anyway
-                // Notifications will display on Android 13+ if permission granted
-                // Connection will proceed regardless of notification permission
                 notificationPermissionRequested = false
                 continueSoftEtherConnection(pendingSoftEtherUseTcp)
                 return
