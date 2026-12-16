@@ -1,12 +1,6 @@
 name: Android CI
 
 on:
-  push:
-    branches-ignore:
-      - release
-    tags:
-      - 'f*'
-      - 'p*'
   workflow_dispatch: {}
 
 concurrency:
