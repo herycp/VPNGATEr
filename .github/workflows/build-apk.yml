@@ -41,9 +41,11 @@ jobs:
 
       - name: 6. Generate OpenSSL Headers untuk SoftEtherClient
         run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/26.1.10909125"
+          export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           if [ -d "SoftEtherClient/src/main/cpp/openssl" ]; then
             cd SoftEtherClient/src/main/cpp/openssl
-            ./Configure android-arm64 no-shared no-stdio no-tests
+            ./Configure android-arm64 -D__ANDROID_API__=23 no-shared no-stdio no-tests
             make build_generated
           fi
 
