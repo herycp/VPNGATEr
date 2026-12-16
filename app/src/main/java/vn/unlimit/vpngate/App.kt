@@ -39,7 +39,6 @@ class App : Application() {
         appDatabase = Room.databaseBuilder(applicationContext, AppDatabase::class.java, "vpn_gate_connector")
             .addMigrations(object : androidx.room.migration.Migration(1, 2) {
                 override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
-                    // Migration from version 1 to 2: create excluded_apps table
                     db.execSQL(
                         "CREATE TABLE IF NOT EXISTS `excluded_apps` (" +
                                 "`packageName` TEXT NOT NULL, " +
@@ -49,30 +48,31 @@ class App : Application() {
                 }
             })
             .addMigrations(AppDatabase.MIGRATION_2_3)
-            .allowMainThreadQueries() // Allow main thread queries for VPN profile configuration
+            .allowMainThreadQueries()
             .build()
         vpnGateItemDao = appDatabase.vpnGateItemDao()
         excludedAppDao = appDatabase.excludedAppDao()
 
-        // Initialize default excluded apps off the main thread: this performs the
-        // first Room open (plus any pending migration) and used to run synchronously
-        // on main, lengthening process start. When the VPN service is started cold
-        // via startForegroundService() (e.g. the keepVPNAlive job) that delay eats
-        // into the 5s foreground-service budget.
         Thread { initializeDefaultExcludedApps() }.start()
-        if (!BuildConfig.DEBUG) {
-            // OPTIONAL: If crash reporting has been explicitly disabled previously, add:
-            FirebaseCrashlytics.getInstance().setCrashlyticsCollectionEnabled(true)
+        try {
+            if (!BuildConfig.DEBUG) {
+                FirebaseCrashlytics.getInstance().setCrashlyticsCollectionEnabled(true)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "FirebaseCrashlytics not initialized, skipping", e)
         }
         instance = this
         dataUtil = DataUtil(this)
         if (dataUtil!!.hasAds()) {
             ensureMobileAdsInitialized()
             if (dataUtil!!.isAcceptedPrivacyPolicy) {
-                appOpenManager = AppOpenManager(this)
+                try {
+                    appOpenManager = AppOpenManager(this)
+                } catch (e: Exception) {
+                    Log.w(TAG, "AppOpenManager init skipped", e)
+                }
             }
         }
-        // Make notification open DetailActivity
         OpenVPNService.setNotificationActivityClass(
             if (dataUtil!!.getIntSetting(
                     DataUtil.SETTING_STARTUP_SCREEN,
@@ -81,15 +81,19 @@ class App : Application() {
             ) DetailActivity::class.java else MainActivity::class.java
         )
         paidServerUtil = PaidServerUtil(this)
-        FirebaseRemoteConfig.getInstance().fetchAndActivate()
-            .addOnCompleteListener { task: Task<Boolean> ->
-                if (task.isSuccessful) {
-                    val updated = task.result
-                    Log.e(TAG, "RemoteConfigUpdated:$updated")
-                    isImportToOpenVPN =
-                        FirebaseRemoteConfig.getInstance().getBoolean("vpn_import_open_vpn")
+        try {
+            FirebaseRemoteConfig.getInstance().fetchAndActivate()
+                .addOnCompleteListener { task: Task<Boolean> ->
+                    if (task.isSuccessful) {
+                        val updated = task.result
+                        Log.e(TAG, "RemoteConfigUpdated:$updated")
+                        isImportToOpenVPN =
+                            FirebaseRemoteConfig.getInstance().getBoolean("vpn_import_open_vpn")
+                    }
                 }
-            }
+        } catch (e: Exception) {
+            Log.w(TAG, "FirebaseRemoteConfig not initialized, skipping", e)
+        }
         try {
             ProviderInstaller.installIfNeededAsync(applicationContext,
                 object : ProviderInstaller.ProviderInstallListener {
@@ -107,7 +111,6 @@ class App : Application() {
     }
 
     private fun initializeDefaultExcludedApps() {
-        // Always exclude self — hidden from user, cannot be removed
         val selfPackage = ExcludedApp(
             packageName = packageName,
             appName = "Self"
@@ -122,23 +125,19 @@ class App : Application() {
             Log.e(TAG, "Error initializing self excluded app", e)
         }
 
-        // Add Android Auto as default excluded app
         val androidAuto = ExcludedApp(
             packageName = "com.google.android.projection.gearhead",
             appName = "Android Auto"
         )
 
-        // Check if Android Auto is already added
         try {
             val existing = excludedAppDao.isAppExcluded(androidAuto.packageName)
             if (existing == 0) {
-                // First time - add synchronously to ensure it's available immediately
                 excludedAppDao.insertExcludedApp(androidAuto)
                 Log.d(TAG, "Added Android Auto as default excluded app")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error initializing default excluded apps", e)
-            // Try to add on background thread as fallback
             Thread {
                 try {
                     val existing = excludedAppDao.isAppExcluded(androidAuto.packageName)
@@ -185,39 +184,28 @@ class App : Application() {
                 runnable.run()
             } else {
                 pendingCallbacks.add(runnable)
-                /* First run: the privacy policy is accepted after Application.onCreate()
-                 * has already run, when hasAds() was still false, so nothing kicked off
-                 * initialization for this process. Starting it here is what makes the
-                 * queued ad loads actually run instead of waiting forever. */
                 ensureMobileAdsInitialized()
             }
         }
 
-        /**
-         * Starts GMA Next-Gen SDK initialization once, on a background thread: the SDK
-         * blocks internally while initializing, and WebView Chromium startup on the main
-         * thread can cause an ANR.
-         *
-         * Idempotent and safe to call after Application.onCreate(): on a first run the
-         * privacy policy is accepted later (and restartApp() only recreates the activity,
-         * not the process), so this is the only chance to initialize for that process.
-         */
         @JvmStatic
         @Synchronized
         fun ensureMobileAdsInitialized() {
             val app = instance ?: return
             if (isMobileAdsInitialized) return
-            // hasAds() includes the privacy-policy consent check, so the SDK is never
-            // initialized before the user has accepted it.
             if (app.dataUtil?.hasAds() != true) return
             if (!adsInitStarted.compareAndSet(false, true)) return
             Thread {
-                MobileAds.initialize(app, InitializationConfig.Builder(app.getString(R.string.admob_app_id)).build()) {
-                    mainHandler.post {
-                        isMobileAdsInitialized = true
-                        Log.d(TAG, "MobileAds initialized successfully")
-                        drainPendingCallbacks()
+                try {
+                    MobileAds.initialize(app, InitializationConfig.Builder(app.getString(R.string.admob_app_id)).build()) {
+                        mainHandler.post {
+                            isMobileAdsInitialized = true
+                            Log.d(TAG, "MobileAds initialized successfully")
+                            drainPendingCallbacks()
+                        }
                     }
+                } catch (e: Exception) {
+                    Log.w(TAG, "MobileAds initialization skipped", e)
                 }
             }.start()
         }
@@ -230,7 +218,6 @@ class App : Application() {
         fun getResourceString(resId: Int): String {
             return instance!!.getString(resId)
         }
-        // Default VpnProfileCompat mode for openvpn2.4.x compatibility with softether vpn server
         const val VPN_PROFILE_COMPAT_MODE_24X = 20400
     }
 }

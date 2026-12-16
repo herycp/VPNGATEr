@@ -30,7 +30,6 @@ import androidx.appcompat.widget.SearchView
 import androidx.core.net.toUri
 import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
@@ -38,7 +37,6 @@ import androidx.fragment.app.commit
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.google.android.libraries.ads.mobile.sdk.banner.AdView
-import com.google.android.libraries.ads.mobile.sdk.banner.BannerAdEventCallback
 import com.google.android.libraries.ads.mobile.sdk.banner.BannerAdRequest
 import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError
 import com.google.android.material.navigation.NavigationView
@@ -129,6 +127,14 @@ class MainActivity : AppCompatActivity(), View.OnClickListener,
     private var consentInformation: ConsentInformation? = null
     private var paidServerUtil: PaidServerUtil? = null
 
+    private fun logAnalyticsEvent(eventName: String, params: Bundle) {
+        try {
+            FirebaseAnalytics.getInstance(applicationContext).logEvent(eventName, params)
+        } catch (e: Exception) {
+            Log.w(TAG, "FirebaseAnalytics skipped: $eventName")
+        }
+    }
+
     public override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("currentUrl", currentUrl)
         outState.putString("currentTitle", currentTitle)
@@ -214,7 +220,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener,
         sortProperty = dataUtil!!.getStringSetting(SORT_PROPERTY_KEY, "")
         sortType = dataUtil!!.getIntSetting(SORT_TYPE_KEY, VPNGateConnectionList.ORDER.ASC)
         paidServerUtil = instance!!.paidServerUtil!!
-        // Set startup screen to free server when open MainActivity
         checkNotNull(paidServerUtil)
         paidServerUtil!!.setStartupScreen(PaidServerUtil.StartUpScreen.FREE_SERVER)
         val filter = IntentFilter()
@@ -271,55 +276,51 @@ class MainActivity : AppCompatActivity(), View.OnClickListener,
         if (!dataUtil!!.hasAds()) {
             return
         }
-//        val debugSettings = ConsentDebugSettings.Builder(this)
-//            .addTestDeviceHashedId("5A08C90645CF1173979B5320A03D1195")
-//            .setDebugGeography(ConsentDebugSettings.DebugGeography.DEBUG_GEOGRAPHY_EEA)
-//            .build()
-        // Set tag for under age of consent. false means users are not under age
-        // of consent.
-        val params = ConsentRequestParameters.Builder()
-//            .setConsentDebugSettings(debugSettings)
-            .setTagForUnderAgeOfConsent(false)
-            .build()
+        try {
+            val params = ConsentRequestParameters.Builder()
+                .setTagForUnderAgeOfConsent(false)
+                .build()
 
-        consentInformation = UserMessagingPlatform.getConsentInformation(this)
-        consentInformation!!.requestConsentInfoUpdate(
-            this,
-            params,
-            {
-                UserMessagingPlatform.loadAndShowConsentFormIfRequired(
-                    this
-                ) { loadAndShowError: FormError? ->
-                    if (loadAndShowError != null) {
-                        // Consent gathering failed.
-                        Log.w(
-                            TAG, String.format(
-                                "%s: %s",
-                                loadAndShowError.errorCode,
-                                loadAndShowError.message
+            consentInformation = UserMessagingPlatform.getConsentInformation(this)
+            consentInformation!!.requestConsentInfoUpdate(
+                this,
+                params,
+                {
+                    UserMessagingPlatform.loadAndShowConsentFormIfRequired(
+                        this
+                    ) { loadAndShowError: FormError? ->
+                        if (loadAndShowError != null) {
+                            Log.w(
+                                TAG, String.format(
+                                    "%s: %s",
+                                    loadAndShowError.errorCode,
+                                    loadAndShowError.message
+                                )
                             )
-                        )
-                        if (loadAndShowError.errorCode == FormError.ErrorCode.INVALID_OPERATION) {
+                            if (loadAndShowError.errorCode == FormError.ErrorCode.INVALID_OPERATION) {
+                                initAdMob()
+                            }
+                        }
+                        if (consentInformation!!.canRequestAds()) {
                             initAdMob()
+                        } else if (!isMobileAdsInitializeCalled.get()) {
+                            hideAdContainer()
                         }
                     }
-                    if (consentInformation!!.canRequestAds()) {
-                        initAdMob()
-                    } else if (!isMobileAdsInitializeCalled.get()) {
-                        hideAdContainer()
-                    }
-                }
-            },
-            { requestConsentError: FormError ->
-                // Consent gathering failed.
-                Log.w(
-                    TAG, String.format(
-                        "%s: %s",
-                        requestConsentError.errorCode,
-                        requestConsentError.message
+                },
+                { requestConsentError: FormError ->
+                    Log.w(
+                        TAG, String.format(
+                            "%s: %s",
+                            requestConsentError.errorCode,
+                            requestConsentError.message
+                        )
                     )
-                )
-            })
+                })
+        } catch (e: Exception) {
+            Log.w(TAG, "UMP skipped", e)
+            hideAdContainer()
+        }
     }
 
     private fun initAdMob() {
@@ -359,9 +360,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener,
         }
     }
 
-    /**
-     * Check network and process first state
-     */
     private fun initState() {
         checkStatusMenu()
         if (!dataUtil!!.isAcceptedPrivacyPolicy) {
@@ -452,7 +450,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener,
 
     override fun onPostCreate(savedInstanceState: Bundle?) {
         super.onPostCreate(savedInstanceState)
-        // Sync the toggle state after onRestoreInstanceState has occurred.
         drawerToggle!!.syncState()
     }
 
@@ -510,8 +507,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener,
                     if (currentFragment != null) {
                         val params = Bundle()
                         params.putString(FirebaseAnalytics.Param.SEARCH_TERM, newText)
-                        FirebaseAnalytics.getInstance(applicationContext)
-                            .logEvent(FirebaseAnalytics.Event.SEARCH, params)
+                        logAnalyticsEvent(FirebaseAnalytics.Event.SEARCH, params)
                         currentFragment.filter(newText)
                         return true
                     }
@@ -585,7 +581,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener,
                             "type",
                             if (this@MainActivity.sortType == VPNGateConnectionList.ORDER.ASC) "ASC" else "DESC"
                         )
-                        FirebaseAnalytics.getInstance(applicationContext).logEvent("Sort", params)
+                        logAnalyticsEvent("Sort", params)
                         currentFragment.sort(
                             this@MainActivity.sortProperty,
                             this@MainActivity.sortType
@@ -617,8 +613,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener,
                         if (homeFragment != null && vpnGateConnectionList != null) {
                             val params = Bundle()
                             params.putString("filterObj", Gson().toJson(filter))
-                            FirebaseAnalytics.getInstance(applicationContext)
-                                .logEvent("Filter", params)
+                            logAnalyticsEvent("Filter", params)
                             vpnGateConnectionList!!.filter = filter
                             homeFragment.advanceFilter(filter)
                         }
@@ -653,14 +648,14 @@ class MainActivity : AppCompatActivity(), View.OnClickListener,
         disallowLoadHome = true
         val params = Bundle()
         params.putString("title", Objects.requireNonNull(menuItem.title).toString())
-        FirebaseAnalytics.getInstance(applicationContext).logEvent("Drawer_Select", params)
+        logAnalyticsEvent("Drawer_Select", params)
         when (menuItem.itemId) {
             R.id.nav_get_pro -> {
                 if (dataUtil!!.hasAds() && dataUtil!!.hasProInstalled()) {
                     val launchIntent =
                         packageManager.getLaunchIntentForPackage("vn.unlimit.vpngatepro")
                     if (launchIntent != null) {
-                        startActivity(launchIntent) //null pointer check in case package name was not found
+                        startActivity(launchIntent)
                     }
                     finish()
                 } else {
@@ -680,7 +675,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener,
                                 )
                             )
                         } catch (exception: ActivityNotFoundException) {
-                            // No activity to handle this action
                             Log.e(
                                 TAG,
                                 "Got exception when handle onNavigationItemSelected",
@@ -920,7 +914,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener,
     fun onError(error: String?) {
         val params = Bundle()
         params.putString("screen", "home")
-        FirebaseAnalytics.getInstance(applicationContext).logEvent("Error", params)
+        logAnalyticsEvent("Error", params)
         binding.frameContent.visibility = View.GONE
         binding.incLoading.lnLoading.visibility = View.GONE
         binding.incError.lnError.visibility = View.VISIBLE
