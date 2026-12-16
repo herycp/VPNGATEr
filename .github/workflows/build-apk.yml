@@ -10,18 +10,6 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-name: Build VPN Gate APK (Cloud CI)
-
-on:
-  push:
-    branches: [ "master", "main" ]
-  workflow_dispatch:
-
-jobs:
-  build-android:
-    runs-on: ubuntu-latest
-
-    steps:
       - name: 1. Checkout Repository Utama
         uses: actions/checkout@v4
 
@@ -71,4 +59,3 @@ jobs:
           name: VPNGate-Redesigned-APK
           path: app/build/outputs/apk/free/debug/*.apk
           if-no-files-found: error
-
