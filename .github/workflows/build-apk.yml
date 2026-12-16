@@ -49,10 +49,13 @@ jobs:
             make build_generated
           fi
 
-      - name: 7. Gunakan Debug Signing Config untuk Build CI
+      - name: 7. Buat Keystore & Arahkan Signing Config untuk CI
         run: |
+          mkdir -p keyStore
+          keytool -genkey -v -keystore keyStore/release.jks -alias vpngate -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=VPNGate, OU=Dev, O=App, L=Jakarta, S=ID, C=ID"
+          sed -i 's/getByName("free")/getByName("debug")/g' app/build.gradle
+          sed -i "s/getByName('free')/getByName('debug')/g" app/build.gradle
           sed -i 's/signingConfigs.free/signingConfigs.debug/g' app/build.gradle
-          sed -i 's/signingConfigs.pro/signingConfigs.debug/g' app/build.gradle
 
       - name: 8. Grant Execute Permission for Gradlew
         run: chmod +x gradlew
