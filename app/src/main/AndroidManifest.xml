@@ -181,6 +181,10 @@
         <meta-data
             android:name="com.google.android.gms.ads.flag.OPTIMIZE_AD_LOADING"
             android:value="true"/>
+       <activity
+            android:name=".CrashActivity"
+            android:exported="false" />
+
 
     </application>
 

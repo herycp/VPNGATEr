@@ -1,16 +1,23 @@
 package vn.unlimit.vpngate
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.room.Room
-import com.google.android.libraries.ads.mobile.sdk.MobileAds
-import com.google.android.libraries.ads.mobile.sdk.initialization.InitializationConfig
 import com.google.android.gms.security.ProviderInstaller
 import com.google.android.gms.tasks.Task
+import com.google.android.libraries.ads.mobile.sdk.MobileAds
+import com.google.android.libraries.ads.mobile.sdk.initialization.InitializationConfig
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import de.blinkt.openvpn.core.OpenVPNService
@@ -23,7 +30,10 @@ import vn.unlimit.vpngate.models.ExcludedApp
 import vn.unlimit.vpngate.utils.AppOpenManager
 import vn.unlimit.vpngate.utils.DataUtil
 import vn.unlimit.vpngate.utils.PaidServerUtil
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.system.exitProcess
 
 class App : Application() {
     var dataUtil: DataUtil? = null
@@ -35,6 +45,27 @@ class App : Application() {
     lateinit var excludedAppDao: ExcludedAppDao
 
     override fun onCreate() {
+        // 1. Pasang Penangkap Crash Global paling pertama sebelum kode lain berjalan
+        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                val stackTrace = sw.toString()
+                Log.e(TAG, "FATAL CRASH: $stackTrace")
+
+                val intent = Intent(this, CrashActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    putExtra("error_trace", stackTrace)
+                }
+                startActivity(intent)
+                Thread.sleep(500)
+                exitProcess(1)
+            } catch (e: Throwable) {
+                defaultHandler?.uncaughtException(thread, throwable)
+            }
+        }
+
         super.onCreate()
         appDatabase = Room.databaseBuilder(applicationContext, AppDatabase::class.java, "vpn_gate_connector")
             .addMigrations(object : androidx.room.migration.Migration(1, 2) {
@@ -58,8 +89,8 @@ class App : Application() {
             if (!BuildConfig.DEBUG) {
                 FirebaseCrashlytics.getInstance().setCrashlyticsCollectionEnabled(true)
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "FirebaseCrashlytics not initialized, skipping", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "FirebaseCrashlytics not initialized, skipping", t)
         }
         instance = this
         dataUtil = DataUtil(this)
@@ -68,8 +99,8 @@ class App : Application() {
             if (dataUtil!!.isAcceptedPrivacyPolicy) {
                 try {
                     appOpenManager = AppOpenManager(this)
-                } catch (e: Exception) {
-                    Log.w(TAG, "AppOpenManager init skipped", e)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "AppOpenManager init skipped", t)
                 }
             }
         }
@@ -91,8 +122,8 @@ class App : Application() {
                             FirebaseRemoteConfig.getInstance().getBoolean("vpn_import_open_vpn")
                     }
                 }
-        } catch (e: Exception) {
-            Log.w(TAG, "FirebaseRemoteConfig not initialized, skipping", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "FirebaseRemoteConfig not initialized, skipping", t)
         }
         try {
             ProviderInstaller.installIfNeededAsync(applicationContext,
@@ -105,7 +136,7 @@ class App : Application() {
                         Log.e(TAG, "Security provider install failed: $errorCode")
                     }
                 })
-        } catch (ex: Exception) {
+        } catch (ex: Throwable) {
             ex.printStackTrace()
         }
     }
@@ -204,8 +235,8 @@ class App : Application() {
                             drainPendingCallbacks()
                         }
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "MobileAds initialization skipped", e)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "MobileAds initialization skipped", t)
                 }
             }.start()
         }
@@ -219,5 +250,47 @@ class App : Application() {
             return instance!!.getString(resId)
         }
         const val VPN_PROFILE_COMPAT_MODE_24X = 20400
+    }
+}
+
+class CrashActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val trace = intent.getStringExtra("error_trace") ?: "Unknown Error"
+
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            setPadding(36, 72, 36, 36)
+        }
+
+        val title = TextView(this).apply {
+            text = "Terjadi Error (Salin teks merah di bawah):"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+        }
+
+        val copyBtn = Button(this).apply {
+            text = "Salin Pesan Error ke Clipboard"
+            setOnClickListener {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("CrashLog", trace))
+                android.widget.Toast.makeText(this@CrashActivity, "Tersalin!", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        val scroll = ScrollView(this)
+        val errorText = TextView(this).apply {
+            text = trace
+            setTextColor(Color.parseColor("#F87171"))
+            textSize = 12f
+            setTextIsSelectable(true)
+        }
+
+        scroll.addView(errorText)
+        layout.addView(title)
+        layout.addView(copyBtn)
+        layout.addView(scroll)
+        setContentView(layout)
     }
 }
