@@ -25,33 +25,6 @@ jobs:
       - name: 3. Setup JDK 21
         uses: actions/setup-java@v4
         with:
-name: Build VPN Gate APK (Cloud CI)
-
-on:
-  push:
-    branches: [ "master", "main" ]
-  workflow_dispatch:
-
-jobs:
-  build-android:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: 1. Checkout Repository Utama
-        uses: actions/checkout@v4
-
-      - name: 2. Perbaiki URL Submodules & Unduh Semua Modul VPN
-        run: |
-          git config --global url."https://github.com/".insteadOf "git@github.com:"
-          git config --file=.gitmodules submodule.vpnLib.url https://github.com/hoang-rio/vpnLib.git
-          git config --file=.gitmodules submodule.sstpClient.url https://github.com/hoang-rio/Open-SSTP-Client.git
-          git config --file=.gitmodules submodule.SoftEtherClient.url https://github.com/hoang-rio/SoftEther-Android-Module.git
-          git submodule sync --recursive
-          git submodule update --init --recursive
-
-      - name: 3. Setup JDK 21
-        uses: actions/setup-java@v4
-        with:
           java-version: '21'
           distribution: 'temurin'
           cache: gradle
@@ -93,4 +66,3 @@ jobs:
           name: VPNGate-Redesigned-APK
           path: app/build/outputs/apk/free/debug/*.apk
           if-no-files-found: error
-
