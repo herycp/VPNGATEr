@@ -3,9 +3,9 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     id 'com.android.application'
     id 'com.google.devtools.ksp'
-    id 'com.google.gms.google-services'
-    id 'com.google.firebase.crashlytics'
-    id 'com.google.firebase.appdistribution'
+    //id 'com.google.gms.google-services'
+    //id 'com.google.firebase.crashlytics'
+    //id 'com.google.firebase.appdistribution'
 }
 repositories {
     mavenCentral()
