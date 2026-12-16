@@ -49,13 +49,23 @@ jobs:
             make build_generated
           fi
 
-      - name: 7. Buat Keystore & Arahkan Signing Config untuk CI
+      - name: 7. Buat Keystore (key0) & Override Signing Config untuk CI
         run: |
           mkdir -p keyStore
-          keytool -genkey -v -keystore keyStore/release.jks -alias vpngate -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=VPNGate, OU=Dev, O=App, L=Jakarta, S=ID, C=ID"
-          sed -i 's/getByName("free")/getByName("debug")/g' app/build.gradle
-          sed -i "s/getByName('free')/getByName('debug')/g" app/build.gradle
-          sed -i 's/signingConfigs.free/signingConfigs.debug/g' app/build.gradle
+          keytool -genkey -v -keystore keyStore/release.jks -alias key0 -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=VPNGate, OU=Dev, O=App, L=Jakarta, S=ID, C=ID"
+          cat << 'EOF' >> app/build.gradle
+
+          android {
+              signingConfigs {
+                  free {
+                      storeFile file('../keyStore/release.jks')
+                      storePassword 'android'
+                      keyAlias 'key0'
+                      keyPassword 'android'
+                  }
+              }
+          }
+          EOF
 
       - name: 8. Grant Execute Permission for Gradlew
         run: chmod +x gradlew
