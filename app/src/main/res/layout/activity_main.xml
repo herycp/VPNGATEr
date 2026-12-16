@@ -5,55 +5,67 @@
     android:id="@+id/activity_main_drawer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="#0F172A"
     tools:openDrawer="end">
 
     <RelativeLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
-        <!-- We use a Toolbar so that our drawer can be displayed
-             in front of the action bar -->
+        android:layout_height="match_parent"
+        android:background="#0F172A">
+
         <androidx.appcompat.widget.Toolbar
             android:id="@+id/toolbar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="?attr/colorPrimaryDark"
+            android:background="#0B1120"
+            android:elevation="4dp"
             android:minHeight="?attr/actionBarSize"
             android:theme="@style/AppTheme"
             app:popupTheme="@style/AppTheme.PopupOverlay"
-            app:titleTextAppearance="@style/Toolbar.TitleText" />
+            app:titleTextAppearance="@style/Toolbar.TitleText"
+            app:titleTextColor="#F8FAFC" />
 
         <FrameLayout
             android:id="@+id/frame_content"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:layout_above="@id/ad_container_home"
-            android:layout_marginTop="?attr/actionBarSize" />
+            android:layout_marginTop="?attr/actionBarSize"
+            android:background="#0F172A" />
 
-        <include android:id="@+id/inc_error" layout="@layout/layout_error" />
+        <include
+            android:id="@+id/inc_error"
+            layout="@layout/layout_error" />
 
-        <include android:id="@+id/inc_loading" layout="@layout/layout_loading_center" />
+        <include
+            android:id="@+id/inc_loading"
+            layout="@layout/layout_loading_center" />
 
-        <include android:id="@+id/inc_no_network" layout="@layout/layout_no_network" />
+        <include
+            android:id="@+id/inc_no_network"
+            layout="@layout/layout_no_network" />
 
         <RelativeLayout
             android:id="@+id/ad_container_home"
             android:layout_width="match_parent"
-            android:layout_height="100dp"
+            android:layout_height="wrap_content"
             android:layout_alignParentBottom="true"
             android:gravity="center_horizontal" />
 
     </RelativeLayout>
-    <!-- Left Menu -->
+
+    <!-- Left Menu Drawer Dark -->
     <com.google.android.material.navigation.NavigationView
         android:id="@+id/nav_main"
         android:layout_width="wrap_content"
         android:layout_height="match_parent"
         android:layout_gravity="start"
-        android:maxWidth="250dp"
+        android:background="#0B1120"
+        android:maxWidth="260dp"
         app:headerLayout="@layout/header_drawer"
         app:insetForeground="@android:color/transparent"
         app:itemBackground="@drawable/selector_drawer"
-        app:itemTextColor="@color/colorTextPrimary"
-        app:itemIconTint="@color/colorTextPrimary"
+        app:itemIconTint="#94A3B8"
+        app:itemTextColor="#F8FAFC"
         app:menu="@menu/menu_navigation" />
 </androidx.drawerlayout.widget.DrawerLayout>

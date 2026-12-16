@@ -1,32 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#124097</color>
-    <color name="colorPrimaryTransparent">#96124097</color>
-    <color name="colorPrimaryDark">#124097</color>
-    <color name="colorAccent">#fd754c</color>
-    <color name="colorRed">#d50000</color>
-    <color name="colorAccentTransparent">#96fd754c</color>
-    <color name="lineColor">#bdbdbd</color>
-    <color name="colorOverlay">#30a4a4a4</color>
-    <color name="colorWhite">#ffffff</color>
-    <color name="colorTextPrimary">#333333</color>
-    <color name="colorTextSubPrimary">#454545</color>
-    <color name="colorTextSecondary">#616161</color>
-    <color name="colorWhiteTransparent">#b0ffffff</color>
-    <color name="colorSelected">#3c124097</color>
-    <color name="colorTransparent">#00000000</color>
-    <color name="colorLink">#1976d2</color>
-    <color name="colorPaidServer">#4eda99</color>
-    <color name="colorGoodStatus">#1DAF6B</color>
-    <color name="colorPaidServerTransparent">#994EDA99</color>
-    <color name="colorPaidServerDisabled">#234737</color>
-    <color name="colorBuyButton">#4CAF50</color>
-    <color name="colorBuyButtonFocus">#59D55F</color>
-    <color name="colorProgressPaid">#2196F3</color>
-    <color name="colorHistoryButton">#2196F3</color>
-    <color name="colorHistoryButtonFocus">#49AEFF</color>
-    <color name="colorPrimaryAdaptive">#124097</color>
-    <color name="background">#fafafa</color>
-    <color name="colorSkeleton">#E0E0E0</color>
-    <color name="adBorderColor">#FFD6D6D6</color>
+    <!-- Brand & Aksen Utama -->
+    <color name="colorPrimary">#3B82F6</color>
+    <color name="colorPrimaryDark">#0B1120</color>
+    <color name="colorAccent">#10B981</color>
+
+    <!-- Latar Belakang & Permukaan Kartu (Dark Slate) -->
+    <color name="bg_main">#0F172A</color>
+    <color name="bg_surface">#1E293B</color>
+    <color name="bg_surface_elevated">#334155</color>
+    <color name="stroke_subtle">#334155</color>
+
+    <!-- Tipografi -->
+    <color name="text_primary">#F8FAFC</color>
+    <color name="text_secondary">#94A3B8</color>
+    <color name="text_muted">#64748B</color>
+
+    <!-- Status Koneksi & Ping -->
+    <color name="status_connected">#10B981</color>
+    <color name="status_connecting">#F59E0B</color>
+    <color name="status_disconnected">#3B82F6</color>
+    <color name="ping_fast">#10B981</color>
+    <color name="ping_medium">#F59E0B</color>
+    <color name="ping_slow">#EF4444</color>
 </resources>
