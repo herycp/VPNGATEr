@@ -7,55 +7,55 @@
 
     <fragment
         android:id="@+id/navigation_home"
-        android:name="vn.unlimit.vpngate.fragment.paidserver.HomeFragment"
+        android:name="com.vpngater.app.fragment.paidserver.HomeFragment"
         android:label="@string/title_home"
         tools:layout="@layout/fragment_paid_server_home" />
 
     <fragment
         android:id="@+id/navigation_server_list"
-        android:name="vn.unlimit.vpngate.fragment.paidserver.ServersFragment"
+        android:name="com.vpngater.app.fragment.paidserver.ServersFragment"
         android:label="@string/title_servers"
         tools:layout="@layout/fragment_server_list" />
 
     <fragment
         android:id="@+id/navigation_free_server"
-        android:name="vn.unlimit.vpngate.fragment.paidserver.HomeFragment"
+        android:name="com.vpngater.app.fragment.paidserver.HomeFragment"
         android:label="@string/title_free_server"
         tools:layout="@layout/fragment_paid_server_home" />
 
     <fragment
         android:id="@+id/navigation_buy_data"
-        android:name="vn.unlimit.vpngate.fragment.paidserver.BuyDataFragment"
+        android:name="com.vpngater.app.fragment.paidserver.BuyDataFragment"
         android:label="@string/title_buy_data"
         tools:layout="@layout/fragment_buy_data" />
 
     <fragment
         android:id="@+id/navigation_purchase_history"
-        android:name="vn.unlimit.vpngate.fragment.paidserver.PurchaseHistoryFragment"
+        android:name="com.vpngater.app.fragment.paidserver.PurchaseHistoryFragment"
         android:label="@string/title_purchase_history"
         tools:layout="@layout/fragment_purchase_history" />
 
     <fragment
         android:id="@+id/navigation_personal"
-        android:name="vn.unlimit.vpngate.fragment.paidserver.PersonalFragment"
+        android:name="com.vpngater.app.fragment.paidserver.PersonalFragment"
         android:label="@string/title_personal"
         tools:layout="@layout/fragment_personal" />
 
     <fragment
         android:id="@+id/navigation_notification_setting"
-        android:name="vn.unlimit.vpngate.fragment.paidserver.NotificationSettingFragment"
+        android:name="com.vpngater.app.fragment.paidserver.NotificationSettingFragment"
         android:label="@string/personal_notification_setting"
         tools:layout="@layout/fragment_notification_setting" />
 
     <fragment
         android:id="@+id/navigation_change_pass"
-        android:name="vn.unlimit.vpngate.fragment.paidserver.ChangePassFragment"
+        android:name="com.vpngater.app.fragment.paidserver.ChangePassFragment"
         android:label="@string/personal_change_password"
         tools:layout="@layout/fragment_change_pass" />
 
     <fragment
         android:id="@+id/navigation_profile"
-        android:name="vn.unlimit.vpngate.fragment.paidserver.ProfileFragment"
+        android:name="com.vpngater.app.fragment.paidserver.ProfileFragment"
         android:label="@string/personal_profile"
         tools:layout="@layout/fragment_profile" />
 </navigation>

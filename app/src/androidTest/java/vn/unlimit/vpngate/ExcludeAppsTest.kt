@@ -1,4 +1,4 @@
-package vn.unlimit.vpngate
+package com.vpngater.app
 
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -8,7 +8,7 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import vn.unlimit.vpngate.models.ExcludedApp
+import com.vpngater.app.models.ExcludedApp
 
 @RunWith(AndroidJUnit4::class)
 class ExcludeAppsTest {
@@ -82,7 +82,7 @@ class ExcludeAppsTest {
     @Test
     fun testExcludeAppsManagerButtonText() {
         // Test the button text calculation logic directly
-        val manager = vn.unlimit.vpngate.utils.ExcludeAppsManager(app)
+        val manager = com.vpngater.app.utils.ExcludeAppsManager(app)
 
         // Test initial state (no apps excluded)
         app.excludedAppDao.getAllExcludedApps().forEach {
@@ -114,7 +114,7 @@ class ExcludeAppsTest {
             ExcludedApp("com.example.test2", "Test App 2")
         )
 
-        val adapter = vn.unlimit.vpngate.adapter.AppSelectionAdapter(preExcludedApps)
+        val adapter = com.vpngater.app.adapter.AppSelectionAdapter(preExcludedApps)
 
         // Should have all pre-excluded apps selected initially
         var selectedApps = adapter.getSelectedApps()

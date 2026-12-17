@@ -44,7 +44,7 @@ android {
     productFlavors {
         free {
             dimension "tier"
-            applicationId "vn.unlimit.vpngate"
+            applicationId "com.vpngater.app"
             signingConfig signingConfigs.free
             versionCode 145
             versionName "2.4.1"
@@ -55,7 +55,7 @@ android {
 
         pro {
             dimension "tier"
-            applicationId "vn.unlimit.vpngatepro"
+            applicationId "com.vpngater.apppro"
             signingConfig signingConfigs.pro
             versionCode 133
             versionName "2.3.2"
@@ -98,7 +98,7 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    namespace 'vn.unlimit.vpngate'
+    namespace 'com.vpngater.app'
     buildFeatures {
         viewBinding true
         buildConfig = true

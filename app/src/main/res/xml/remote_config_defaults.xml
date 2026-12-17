@@ -43,13 +43,13 @@
     <entry>
         <key>vpn_paid_skus</key>
         <value>
-            ["vn.unlimit.vpngate.2gb","vn.unlimit.vpngate.5gb","vn.unlimit.vpngate.10gb","vn.unlimit.vpngate.15gb"]
+            ["com.vpngater.app.2gb","com.vpngater.app.5gb","com.vpngater.app.10gb","com.vpngater.app.15gb"]
         </value>
     </entry>
     <entry>
         <key>vpn_paid_skus_pro_ver</key>
         <value>
-            ["vn.unlimit.vpngatepro.2gb","vn.unlimit.vpngatepro.5gb","vn.unlimit.vpngatepro.10gb","vn.unlimit.vpngatepro.15gb"]
+            ["com.vpngater.apppro.2gb","com.vpngater.apppro.5gb","com.vpngater.apppro.10gb","com.vpngater.apppro.15gb"]
         </value>
     </entry>
     <entry>

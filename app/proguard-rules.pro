@@ -28,26 +28,26 @@
 # SearchView
 -keep class androidx.appcompat.widget.SearchView { *; }
 # Static final of Detail activity
--keep public class vn.unlimit.vpngate.activities.DetailActivity {
+-keep public class com.vpngater.app.activities.DetailActivity {
     public static final *;
 }
--keep public class vn.unlimit.vpngate.activities.paid.ServerActivity {
+-keep public class com.vpngater.app.activities.paid.ServerActivity {
     public static final *;
 }
 # VPNGate Connection List enum
--keepclassmembers enum vn.unlimit.vpngate.models.** {*;}
+-keepclassmembers enum com.vpngater.app.models.** {*;}
 # PaidServer Model
--keep class vn.unlimit.vpngate.models.PaidServer {*;}
--keep class vn.unlimit.vpngate.models.PurchaseHistory {*;}
--keep class vn.unlimit.vpngate.models.ConnectedSession {*;}
--keep class vn.unlimit.vpngate.models.ConnectedSession$* {*;}
--keep class vn.unlimit.vpngate.models.DeviceInfo {*;}
--keep class vn.unlimit.vpngate.models.DeviceInfo$NotificationSetting {*;}
--keep class vn.unlimit.vpngate.models.request.* {*;}
--keep class vn.unlimit.vpngate.models.response.* {*;}
--keep class vn.unlimit.vpngate.models.User {*;}
--keep class vn.unlimit.vpngate.models.UserRegister {*;}
--keep class vn.unlimit.vpngate.models.Captcha {*;}
+-keep class com.vpngater.app.models.PaidServer {*;}
+-keep class com.vpngater.app.models.PurchaseHistory {*;}
+-keep class com.vpngater.app.models.ConnectedSession {*;}
+-keep class com.vpngater.app.models.ConnectedSession$* {*;}
+-keep class com.vpngater.app.models.DeviceInfo {*;}
+-keep class com.vpngater.app.models.DeviceInfo$NotificationSetting {*;}
+-keep class com.vpngater.app.models.request.* {*;}
+-keep class com.vpngater.app.models.response.* {*;}
+-keep class com.vpngater.app.models.User {*;}
+-keep class com.vpngater.app.models.UserRegister {*;}
+-keep class com.vpngater.app.models.Captcha {*;}
 # Keep Fragment constructors (required for FragmentManager state restoration)
 -keep class * extends androidx.fragment.app.Fragment {
     public <init>();

@@ -1,4 +1,4 @@
-package vn.unlimit.vpngate
+package com.vpngater.app
 
 import org.junit.Assert
 import org.junit.Test

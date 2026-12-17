@@ -1,4 +1,4 @@
-package vn.unlimit.vpngate
+package com.vpngater.app
 
 import androidx.test.InstrumentationRegistry
 import androidx.test.runner.AndroidJUnit4
@@ -20,8 +20,8 @@ class ExampleInstrumentedTest {
         val appContext = InstrumentationRegistry.getTargetContext()
 
         Assert.assertTrue(
-            "app under test should be vn.unlimit.vpngate or vn.unlimit.vpngatepro",
-            appContext.packageName.startsWith("vn.unlimit.vpngate")
+            "app under test should be com.vpngater.app or com.vpngater.apppro",
+            appContext.packageName.startsWith("com.vpngater.app")
         )
     }
 }
