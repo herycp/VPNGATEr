@@ -1,0 +1,39 @@
+name: Update Git Submodules
+
+on:
+  workflow_dispatch: # Jalankan manual dari tab Actions
+  schedule:
+    - cron: '0 0 * * 1' # Opsional: cek otomatis setiap hari Senin pukul 00:00 UTC
+
+permissions:
+  contents: write
+
+jobs:
+  update-submodules:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 2. Sinkronisasi URL & Tarik Commit Terbaru Submodules
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git config --file=.gitmodules submodule.vpnLib.url https://github.com/hoang-rio/vpnLib.git
+          git config --file=.gitmodules submodule.sstpClient.url https://github.com/hoang-rio/Open-SSTP-Client.git
+          git config --file=.gitmodules submodule.SoftEtherClient.url https://github.com/hoang-rio/SoftEther-Android-Module.git
+          git submodule sync --recursive
+          git submodule update --init --remote --recursive
+
+      - name: 3. Commit & Push jika Ada Pembaruan
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ -n "$(git status --porcelain)" ]; then
+            git add .
+            git commit -m "chore(submodules): update to latest upstream commits"
+            git push
+          else
+            echo "Semua submodule sudah berada di versi terbaru."
+          fi
