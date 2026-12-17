@@ -1,4 +1,4 @@
-package com.vpngater.app.activities
+package vn.unlimit.vpngate.activities
 
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
@@ -32,21 +32,23 @@ import kittoku.osc.preference.OscPrefKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.vpngater.app.App
-import com.vpngater.app.R
-import com.vpngater.app.databinding.ActivityMainBinding
-import com.vpngater.app.dialog.FilterBottomSheetDialog
-import com.vpngater.app.dialog.SortBottomSheetDialog
-import com.vpngater.app.fragment.HomeFragment
-import com.vpngater.app.fragment.PrivacyPolicyFragment
-import com.vpngater.app.fragment.SettingFragment
-import com.vpngater.app.fragment.StatusFragment
-import com.vpngater.app.models.VPNGateConnectionList
-import com.vpngater.app.provider.BaseProvider
-import com.vpngater.app.utils.DataUtil
-import com.vpngater.app.utils.DataUtil.Companion.isOnline
-import com.vpngater.app.utils.InsetUtils
-import com.vpngater.app.viewmodels.ConnectionListViewModel
+import vn.unlimit.vpngate.App
+import vn.unlimit.vpngate.R
+import vn.unlimit.vpngate.databinding.ActivityMainBinding
+import vn.unlimit.vpngate.dialog.FilterBottomSheetDialog
+import vn.unlimit.vpngate.dialog.SortBottomSheetDialog
+import vn.unlimit.vpngate.fragment.HomeFragment
+import vn.unlimit.vpngate.fragment.LogFragment
+import vn.unlimit.vpngate.fragment.PrivacyPolicyFragment
+import vn.unlimit.vpngate.fragment.SettingFragment
+import vn.unlimit.vpngate.fragment.StatusFragment
+import vn.unlimit.vpngate.models.VPNGateConnectionList
+import vn.unlimit.vpngate.provider.BaseProvider
+import vn.unlimit.vpngate.utils.AppLogger
+import vn.unlimit.vpngate.utils.DataUtil
+import vn.unlimit.vpngate.utils.DataUtil.Companion.isOnline
+import vn.unlimit.vpngate.utils.InsetUtils
+import vn.unlimit.vpngate.viewmodels.ConnectionListViewModel
 
 class MainActivity : AppCompatActivity(), View.OnClickListener {
     var connectionListViewModel: ConnectionListViewModel? = null
@@ -70,8 +72,10 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 BaseProvider.ACTION.ACTION_CHANGE_NETWORK_STATE -> if (isInFront) initState()
-                BaseProvider.ACTION.ACTION_CLEAR_CACHE ->
+                BaseProvider.ACTION.ACTION_CLEAR_CACHE -> {
+                    AppLogger.info("Cache", "Cache server dibersihkan")
                     connectionListViewModel?.vpnGateConnectionList?.postValue(null)
+                }
             }
         }
     }
@@ -123,6 +127,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         }
 
         addBackPressedHandler()
+        AppLogger.info("App", "MainActivity dimulai (baseUrl: ${dataUtil?.baseUrl})")
         lifecycleScope.launch(Dispatchers.IO) {
             disallowLoadHome = vpnGateConnectionList != null && vpnGateConnectionList!!.size() > 0
             withContext(Dispatchers.Main) { initState() }
@@ -140,7 +145,8 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
             }
         }
         connectionListViewModel!!.isError.observe(this) { isError ->
-            if (isError) onError("") else binding.incError.lnError.visibility = View.GONE
+            if (isError) onError("Gagal mengambil data server dari API")
+            else binding.incError.lnError.visibility = View.GONE
         }
     }
 
@@ -200,6 +206,13 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                     true
                 }
 
+                R.id.nav_log -> {
+                    replaceFragment("log")
+                    stopRequest()
+                    binding.toolbar.collapseActionView()
+                    true
+                }
+
                 R.id.nav_setting -> {
                     replaceFragment("setting")
                     stopRequest()
@@ -236,6 +249,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
             replaceFragment(targetFragment)
             binding.bottomNav.selectedItemId = when (targetFragment) {
                 "status" -> R.id.nav_status
+                "log" -> R.id.nav_log
                 "setting" -> R.id.nav_setting
                 else -> R.id.nav_home
             }
@@ -260,10 +274,12 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                     if (dataUtil?.connectionsCache == null) {
                         if (!supportFragmentManager.isStateSaved) callDataServer()
                     } else {
+                        AppLogger.info("Cache", "Memuat daftar server dari cache lokal")
                         displayHome()
                     }
                 }
             } else {
+                AppLogger.warn("Network", "Tidak ada koneksi internet")
                 withContext(Dispatchers.Main) {
                     binding.incNoNetwork.lnNoNetwork.visibility = View.VISIBLE
                     binding.incError.lnError.visibility = View.GONE
@@ -298,6 +314,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
 
     fun callDataServer() {
         isLoading = true
+        AppLogger.info("API", "Meminta daftar server dari ${dataUtil?.baseUrl}")
         binding.incError.lnError.visibility = View.GONE
         binding.frameContent.visibility = View.GONE
         supportFragmentManager.findFragmentByTag(HomeFragment::class.java.name)?.let {
@@ -363,6 +380,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                         this@MainActivity.sortType = sortType
                         dataUtil!!.setStringSetting(SORT_PROPERTY_KEY, sortProperty)
                         dataUtil!!.setIntSetting(SORT_TYPE_KEY, sortType)
+                        AppLogger.info("Sort", "Urutkan: ${sortProperty.orEmpty()} (${if (sortType == VPNGateConnectionList.ORDER.ASC) "ASC" else "DESC"})")
                         (supportFragmentManager.findFragmentByTag(HomeFragment::class.java.name) as? HomeFragment)
                             ?.sort(sortProperty, sortType)
                     }
@@ -379,6 +397,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                         mMenu?.findItem(R.id.action_filter)?.setIcon(
                             if (filter == null) R.drawable.ic_filter_white else R.drawable.ic_filter_active_white
                         )
+                        AppLogger.info("Filter", if (filter == null) "Filter di-reset" else "Filter diterapkan (negara=${filter.country ?: "Semua"})")
                         list.filter = filter
                         (supportFragmentManager.findFragmentByTag(HomeFragment::class.java.name) as? HomeFragment)
                             ?.advanceFilter(filter)
@@ -395,6 +414,9 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         val list = connectionListViewModel!!.vpnGateConnectionList.value
         isLoading = false
         binding.frameContent.visibility = View.VISIBLE
+        if (list != null) {
+            AppLogger.success("API", "Berhasil memuat ${list.size()} server")
+        }
         lifecycleScope.launch(Dispatchers.IO) {
             if (list != null && !sortProperty.isNullOrEmpty()) {
                 list.sort(sortProperty, sortType, true)
@@ -448,6 +470,13 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                     getString(R.string.status)
                 )
 
+                "log" -> Triple(
+                    LogFragment::class.java.name,
+                    supportFragmentManager.findFragmentByTag(LogFragment::class.java.name)
+                        ?: LogFragment(),
+                    "Log Aplikasi"
+                )
+
                 "setting" -> Triple(
                     SettingFragment::class.java.name,
                     supportFragmentManager.findFragmentByTag(SettingFragment::class.java.name)
@@ -469,6 +498,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
             currentFragmentTag = tag
         } catch (e: Exception) {
             Log.e(TAG, "replaceFragment error", e)
+            AppLogger.error("UI", "Gagal membuka tab $url: ${e.message}")
         }
     }
 
@@ -478,7 +508,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             startActivity(intent)
             finishAffinity()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             loadData()
             replaceFragment("home")
         }
@@ -520,6 +550,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     }
 
     fun onError(error: String?) {
+        AppLogger.error("API", error ?: "Gagal memuat daftar server")
         binding.frameContent.visibility = View.GONE
         binding.incLoading.lnLoading.visibility = View.GONE
         binding.incError.lnError.visibility = View.VISIBLE

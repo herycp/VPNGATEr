@@ -1,4 +1,4 @@
-package com.vpngater.app.activities
+package vn.unlimit.vpngate.activities
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -54,19 +54,20 @@ import kittoku.osc.service.SstpTrafficSnapshot
 import kittoku.osc.service.SstpVpnService
 import vn.unlimit.softether.SoftEtherTrafficSnapshot
 import vn.unlimit.softether.SoftEtherVpnService
-import com.vpngater.app.App
-import com.vpngater.app.BuildConfig
-import com.vpngater.app.R
-import com.vpngater.app.databinding.ActivityDetailBinding
-import com.vpngater.app.dialog.MessageDialog
-import com.vpngater.app.dialog.VpnProtocolSelectionDialog
-import com.vpngater.app.models.VPNGateConnection
-import com.vpngater.app.provider.BaseProvider
-import com.vpngater.app.utils.DataUtil
-import com.vpngater.app.utils.ExcludeAppsManager
-import com.vpngater.app.utils.InsetUtils
-import com.vpngater.app.utils.Ipv6Ula
-import com.vpngater.app.utils.NotificationUtil
+import vn.unlimit.vpngate.App
+import vn.unlimit.vpngate.BuildConfig
+import vn.unlimit.vpngate.R
+import vn.unlimit.vpngate.databinding.ActivityDetailBinding
+import vn.unlimit.vpngate.dialog.MessageDialog
+import vn.unlimit.vpngate.dialog.VpnProtocolSelectionDialog
+import vn.unlimit.vpngate.models.VPNGateConnection
+import vn.unlimit.vpngate.provider.BaseProvider
+import vn.unlimit.vpngate.utils.AppLogger
+import vn.unlimit.vpngate.utils.DataUtil
+import vn.unlimit.vpngate.utils.ExcludeAppsManager
+import vn.unlimit.vpngate.utils.InsetUtils
+import vn.unlimit.vpngate.utils.Ipv6Ula
+import vn.unlimit.vpngate.utils.NotificationUtil
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStreamReader
@@ -108,6 +109,11 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             if ((state == SoftEtherVpnService.STATE_DISCONNECTED || state == SoftEtherVpnService.STATE_ERROR) &&
                 !isSoftEtherConnected && !isSoftEtherConnecting
             ) return
+
+            AppLogger.info(
+                "SoftEther",
+                "State: $state${if (assignedIp.isNotEmpty()) " ($assignedIp)" else ""}"
+            )
 
             when (state) {
                 SoftEtherVpnService.STATE_CONNECTING -> showSoftEtherConnecting(R.string.softether_connecting)
@@ -151,6 +157,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                     isSoftEtherConnected = false
                     isConnecting = false
                     isSoftEtherConnecting = false
+                    AppLogger.error("SoftEther", "Koneksi terputus karena error")
                     setButtonState(R.drawable.selector_primary_button, R.string.retry_connect)
                     binding.txtStatus.setText(R.string.softether_disconnected_by_error)
                     hideStatsAndCheckIp()
@@ -228,6 +235,12 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         prefs = PreferenceManager.getDefaultSharedPreferences(this)
         listener = OnSharedPreferenceChangeListener { _, key ->
             if (OscPrefKey.ROOT_STATE.toString() == key && !prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)) {
+                val msg = when {
+                    isSSTPConnectOrDisconnecting && isSSTPConnected -> "Disconnected"
+                    isSSTPConnectOrDisconnecting -> "Canceled"
+                    else -> "Disconnected by error"
+                }
+                AppLogger.info("MS-SSTP", msg)
                 binding.txtStatus.setText(
                     when {
                         isSSTPConnectOrDisconnecting && isSSTPConnected -> R.string.sstp_disconnected
@@ -247,6 +260,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                     isSSTPConnected = true
                     isConnecting = false
                     isSSTPConnectOrDisconnecting = false
+                    AppLogger.success("MS-SSTP", "Terhubung ($connectedIp)")
                     dataUtil.setBooleanSetting(DataUtil.IS_LAST_CONNECTED_PAID, false)
                     val sstpHostName = prefs.getString(OscPrefKey.HOME_HOSTNAME.toString(), "")
                     if (mVpnGateConnection != null && sstpHostName == mVpnGateConnection!!.calculateHostName) {
@@ -388,10 +402,12 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
     ) {
         runOnUiThread {
             if (isSoftEtherConnected || isSoftEtherConnecting || isSSTPConnected || isSSTPConnectOrDisconnecting) return@runOnUiThread
+            AppLogger.info("OpenVPN", "$state: $logmessage")
             binding.txtStatus.text = VpnStatus.getLastCleanLogMessage(this)
             when (status) {
                 ConnectionStatus.LEVEL_CONNECTED -> {
                     if (isCurrent) {
+                        AppLogger.success("OpenVPN", "Terhubung ke ${mVpnGateConnection?.ip}")
                         setButtonState(R.drawable.selector_red_button, R.string.disconnect)
                         binding.txtNetStats.visibility = View.VISIBLE
                         if (isConnecting && !mVpnGateConnection?.message.isNullOrEmpty() &&
@@ -422,6 +438,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                 ConnectionStatus.LEVEL_AUTH_FAILED -> {
                     isAuthFailed = true
                     isConnecting = false
+                    AppLogger.error("OpenVPN", "Autentikasi gagal")
                     setButtonState(R.drawable.selector_primary_button, R.string.retry_connect)
                     binding.txtStatus.setText(R.string.vpn_auth_failure)
                     binding.txtCheckIp.visibility = View.GONE
@@ -570,6 +587,10 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
     }
 
     private fun handleConnection(useUdp: Boolean) {
+        AppLogger.info(
+            "OpenVPN",
+            "Memulai koneksi (${if (useUdp) "UDP" else "TCP"}) ke ${mVpnGateConnection?.ip}"
+        )
         if (isSSTPConnected) startVpnSSTPService(ACTION_VPN_DISCONNECT)
         val needToStopSoftEther = isSoftEtherConnected || isSoftEtherConnecting
         if (needToStopSoftEther) disconnectSoftEther()
@@ -647,6 +668,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
 
         val excludedApps = App.instance?.excludedAppDao?.getAllExcludedApps().orEmpty().map { it.packageName }.toSet()
         val sstpPort = if (mVpnGateConnection!!.seTcpPort > 0) mVpnGateConnection!!.seTcpPort else 443
+        AppLogger.info("MS-SSTP", "Memulai koneksi ke ${mVpnGateConnection!!.calculateHostName}:$sstpPort")
 
         prefs.edit {
             putString(OscPrefKey.HOME_HOSTNAME.toString(), mVpnGateConnection!!.calculateHostName)
@@ -741,7 +763,10 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
 
     private fun prepareVpn(useUdp: Boolean) {
         if (loadVpnProfile(useUdp)) startOpenVpn()
-        else Toast.makeText(this, R.string.error_load_profile, Toast.LENGTH_SHORT).show()
+        else {
+            AppLogger.error("OpenVPN", "Gagal memuat profil .ovpn")
+            Toast.makeText(this, R.string.error_load_profile, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun loadVpnProfile(useUDP: Boolean): Boolean {
@@ -917,6 +942,8 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             else -> effectiveSeUdp
         }
 
+        AppLogger.info("SoftEther", "Memulai koneksi (${if (useTcp) "TCP" else "UDP"}) ke $serverHost:$serverPort")
+
         val config = vn.unlimit.softether.model.ConnectionConfig(
             serverHost = serverHost,
             serverPort = serverPort,
@@ -976,7 +1003,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
     companion object {
         const val TYPE_FROM_NOTIFY: Int = 1001
         const val TYPE_NORMAL: Int = 1000
-        const val TYPE_START: String = "com.vpngater.app.TYPE_START"
+        const val TYPE_START: String = "vn.unlimit.vpngate.TYPE_START"
         const val START_VPN_PROFILE: Int = 70
         const val START_VPN_SSTP: Int = 80
         const val REQUEST_NOTIFICATION_PERMISSION: Int = 90
