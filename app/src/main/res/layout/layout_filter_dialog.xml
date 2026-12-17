@@ -44,7 +44,7 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- 1. Filter Negara -->
+    <!-- 1. Filter Negara (Drop-down Spinner Otomatis) -->
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -54,21 +54,16 @@
         android:textSize="12sp"
         android:textStyle="bold" />
 
-    <EditText
-        android:id="@+id/edt_filter_country"
+    <androidx.appcompat.widget.AppCompatSpinner
+        android:id="@+id/spinner_filter_country"
         android:layout_width="match_parent"
         android:layout_height="46dp"
         android:layout_marginBottom="16dp"
         android:background="@drawable/bg_input_dark"
-        android:hint="Contoh: Japan, JP, Indonesia, US"
-        android:imeOptions="actionDone"
-        android:inputType="text"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp"
-        android:singleLine="true"
-        android:textColor="#F8FAFC"
-        android:textColorHint="#64748B"
-        android:textSize="14sp" />
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:popupBackground="#1E293B"
+        tools:ignore="UnusedAttribute" />
 
     <!-- 2. Filter Protokol (Modern Chips) -->
     <TextView
@@ -96,9 +91,9 @@
             android:text="TCP"
             android:textColor="#F8FAFC"
             app:checkedIconTint="#FFFFFF"
-            app:chipBackgroundColor="#1E293B"
+            app:chipBackgroundColor="@color/selector_chip_bg"
             app:chipCornerRadius="12dp"
-            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeColor="@color/selector_chip_stroke"
             app:chipStrokeWidth="1dp" />
 
         <com.google.android.material.chip.Chip
@@ -110,9 +105,9 @@
             android:text="UDP"
             android:textColor="#F8FAFC"
             app:checkedIconTint="#FFFFFF"
-            app:chipBackgroundColor="#1E293B"
+            app:chipBackgroundColor="@color/selector_chip_bg"
             app:chipCornerRadius="12dp"
-            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeColor="@color/selector_chip_stroke"
             app:chipStrokeWidth="1dp" />
 
         <com.google.android.material.chip.Chip
@@ -124,9 +119,9 @@
             android:text="MS-SSTP"
             android:textColor="#F8FAFC"
             app:checkedIconTint="#FFFFFF"
-            app:chipBackgroundColor="#1E293B"
+            app:chipBackgroundColor="@color/selector_chip_bg"
             app:chipCornerRadius="12dp"
-            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeColor="@color/selector_chip_stroke"
             app:chipStrokeWidth="1dp" />
 
         <com.google.android.material.chip.Chip
@@ -138,9 +133,9 @@
             android:text="L2TP"
             android:textColor="#F8FAFC"
             app:checkedIconTint="#FFFFFF"
-            app:chipBackgroundColor="#1E293B"
+            app:chipBackgroundColor="@color/selector_chip_bg"
             app:chipCornerRadius="12dp"
-            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeColor="@color/selector_chip_stroke"
             app:chipStrokeWidth="1dp" />
     </com.google.android.material.chip.ChipGroup>
 

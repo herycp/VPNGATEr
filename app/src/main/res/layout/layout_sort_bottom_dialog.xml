@@ -70,9 +70,9 @@
             android:layout_height="wrap_content"
             android:text="@string/speed"
             android:textColor="#F8FAFC"
-            app:chipBackgroundColor="#1E293B"
+            app:chipBackgroundColor="@color/selector_chip_bg"
             app:chipCornerRadius="12dp"
-            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeColor="@color/selector_chip_stroke"
             app:chipStrokeWidth="1dp" />
 
         <com.google.android.material.chip.Chip
@@ -82,9 +82,9 @@
             android:layout_height="wrap_content"
             android:text="@string/ping"
             android:textColor="#F8FAFC"
-            app:chipBackgroundColor="#1E293B"
+            app:chipBackgroundColor="@color/selector_chip_bg"
             app:chipCornerRadius="12dp"
-            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeColor="@color/selector_chip_stroke"
             app:chipStrokeWidth="1dp" />
 
         <com.google.android.material.chip.Chip
@@ -94,9 +94,9 @@
             android:layout_height="wrap_content"
             android:text="@string/country"
             android:textColor="#F8FAFC"
-            app:chipBackgroundColor="#1E293B"
+            app:chipBackgroundColor="@color/selector_chip_bg"
             app:chipCornerRadius="12dp"
-            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeColor="@color/selector_chip_stroke"
             app:chipStrokeWidth="1dp" />
 
         <com.google.android.material.chip.Chip
@@ -106,9 +106,9 @@
             android:layout_height="wrap_content"
             android:text="@string/session"
             android:textColor="#F8FAFC"
-            app:chipBackgroundColor="#1E293B"
+            app:chipBackgroundColor="@color/selector_chip_bg"
             app:chipCornerRadius="12dp"
-            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeColor="@color/selector_chip_stroke"
             app:chipStrokeWidth="1dp" />
 
         <com.google.android.material.chip.Chip
@@ -118,9 +118,9 @@
             android:layout_height="wrap_content"
             android:text="@string/score_short"
             android:textColor="#F8FAFC"
-            app:chipBackgroundColor="#1E293B"
+            app:chipBackgroundColor="@color/selector_chip_bg"
             app:chipCornerRadius="12dp"
-            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeColor="@color/selector_chip_stroke"
             app:chipStrokeWidth="1dp" />
 
         <com.google.android.material.chip.Chip
@@ -130,9 +130,9 @@
             android:layout_height="wrap_content"
             android:text="@string/uptime"
             android:textColor="#F8FAFC"
-            app:chipBackgroundColor="#1E293B"
+            app:chipBackgroundColor="@color/selector_chip_bg"
             app:chipCornerRadius="12dp"
-            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeColor="@color/selector_chip_stroke"
             app:chipStrokeWidth="1dp" />
     </com.google.android.material.chip.ChipGroup>
 
@@ -163,9 +163,9 @@
             android:checked="true"
             android:text="@string/sort_asc"
             android:textColor="#F8FAFC"
-            app:chipBackgroundColor="#1E293B"
+            app:chipBackgroundColor="@color/selector_chip_bg_emerald"
             app:chipCornerRadius="12dp"
-            app:chipStrokeColor="#10B981"
+            app:chipStrokeColor="@color/selector_chip_stroke"
             app:chipStrokeWidth="1dp" />
 
         <com.google.android.material.chip.Chip
@@ -175,9 +175,9 @@
             android:layout_height="wrap_content"
             android:text="@string/sort_desc"
             android:textColor="#F8FAFC"
-            app:chipBackgroundColor="#1E293B"
+            app:chipBackgroundColor="@color/selector_chip_bg_emerald"
             app:chipCornerRadius="12dp"
-            app:chipStrokeColor="#10B981"
+            app:chipStrokeColor="@color/selector_chip_stroke"
             app:chipStrokeWidth="1dp" />
     </com.google.android.material.chip.ChipGroup>
 

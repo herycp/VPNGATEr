@@ -85,18 +85,18 @@ class SortBottomSheetDialog : BottomSheetDialogFragment(), View.OnClickListener 
 
     private fun fillSelection() {
         when (mSortProperty) {
-            VPNGateConnectionList.SortProperty.SESSION -> binding.chipGroupProperty.check(R.id.radio_session)
-            VPNGateConnectionList.SortProperty.COUNTRY -> binding.chipGroupProperty.check(R.id.radio_country)
-            VPNGateConnectionList.SortProperty.SPEED -> binding.chipGroupProperty.check(R.id.radio_speed)
-            VPNGateConnectionList.SortProperty.PING -> binding.chipGroupProperty.check(R.id.radio_ping)
-            VPNGateConnectionList.SortProperty.SCORE -> binding.chipGroupProperty.check(R.id.radio_score)
-            VPNGateConnectionList.SortProperty.UPTIME -> binding.chipGroupProperty.check(R.id.radio_uptime)
+            VPNGateConnectionList.SortProperty.SESSION -> binding.radioSession.isChecked = true
+            VPNGateConnectionList.SortProperty.COUNTRY -> binding.radioCountry.isChecked = true
+            VPNGateConnectionList.SortProperty.SPEED -> binding.radioSpeed.isChecked = true
+            VPNGateConnectionList.SortProperty.PING -> binding.radioPing.isChecked = true
+            VPNGateConnectionList.SortProperty.SCORE -> binding.radioScore.isChecked = true
+            VPNGateConnectionList.SortProperty.UPTIME -> binding.radioUptime.isChecked = true
         }
 
         if (mSortType == VPNGateConnectionList.ORDER.DESC) {
-            binding.chipGroupSortType.check(R.id.radio_sort_type_desc)
+            binding.radioSortTypeDesc.isChecked = true
         } else {
-            binding.chipGroupSortType.check(R.id.radio_sort_type_asc)
+            binding.radioSortTypeAsc.isChecked = true
         }
     }
 

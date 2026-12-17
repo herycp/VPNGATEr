@@ -8,9 +8,6 @@ import vn.unlimit.vpngate.App
 import vn.unlimit.vpngate.db.VPNGateItemDao
 import java.util.Locale
 
-/**
- * Created by dongh on 14/01/2018.
- */
 class VPNGateConnectionList : Parcelable {
     @JvmField
     var filter: Filter? = null
@@ -29,12 +26,6 @@ class VPNGateConnectionList : Parcelable {
         data = `in`.createTypedArrayList(VPNGateConnection.CREATOR)
     }
 
-    /**
-     * Filter connection by keyword
-     *
-     * @param inKeyword keyword to filter
-     * @return
-     */
     fun filter(inKeyword: String): VPNGateConnectionList {
         mKeyword = inKeyword
         val result = vpnGateItemDao!!.filterAndSort(buildQuery())
@@ -44,15 +35,15 @@ class VPNGateConnectionList : Parcelable {
     }
 
     private fun getFilterQuery(): String {
-        if (mKeyword != null) {
+        if (!mKeyword.isNullOrEmpty()) {
             val keyword = mKeyword!!.lowercase(Locale.getDefault()).replace("'", "''")
-            return "countryLong LIKE '%$keyword%' OR hostName LIKE '%$keyword%' OR operator LIKE '%$keyword%' OR ip LIKE '%$keyword%'"
+            return "LOWER(countryLong) LIKE '%$keyword%' OR LOWER(hostName) LIKE '%$keyword%' OR LOWER(operator) LIKE '%$keyword%' OR ip LIKE '%$keyword%'"
         }
         return ""
     }
 
     private fun getOrderQuery(): String {
-        if (sortField == null || sortField!!.isEmpty()) {
+        if (sortField.isNullOrEmpty()) {
             return ""
         }
         sortField = when (sortField) {
@@ -64,31 +55,22 @@ class VPNGateConnectionList : Parcelable {
             "SESSION" -> SortProperty.SESSION
             else -> sortField
         }
-        if (sortType == ORDER.ASC) {
-            return " ORDER BY $sortField ASC"
+        return if (sortType == ORDER.ASC) {
+            " ORDER BY $sortField ASC"
+        } else {
+            " ORDER BY $sortField DESC"
         }
-        return " ORDER BY $sortField DESC"
     }
 
-    /**
-     * Get ordered list
-     *
-     * @param property
-     * @param type     order type 0 = ASC, 1 = DESC
-     * @return
-     */
     fun sort(property: String?, type: Int, skipProcessSort: Boolean = false) {
-        property.let {
-            sortField = property
-            sortType = type
-            if (skipProcessSort) {
-                return
-            }
-            val sortedData: List<VPNGateItem>? =
-                vpnGateItemDao?.filterAndSort(buildQuery())
-            this.clear()
-            sortedData!!.forEach { data!!.add(VPNGateConnection().fromVPNGateItem(it)) }
+        sortField = property
+        sortType = type
+        if (skipProcessSort) {
+            return
         }
+        val sortedData: List<VPNGateItem>? = vpnGateItemDao?.filterAndSort(buildQuery())
+        clear()
+        sortedData?.forEach { data!!.add(VPNGateConnection().fromVPNGateItem(it)) }
     }
 
     fun add(vpnGateConnection: VPNGateConnection) {
@@ -103,13 +85,9 @@ class VPNGateConnectionList : Parcelable {
         data!!.addAll(list.data!!)
     }
 
-    fun get(index: Int): VPNGateConnection {
-        return data!![index]
-    }
+    fun get(index: Int): VPNGateConnection = data!![index]
 
-    fun size(): Int {
-        return data!!.size
-    }
+    fun size(): Int = data!!.size
 
     fun advancedFilter(filter: Filter?): VPNGateConnectionList {
         this.filter = filter
@@ -126,19 +104,17 @@ class VPNGateConnectionList : Parcelable {
         }
     }
 
-    private fun appendQuery(
-        currentQuery: String,
-        queryToAppend: String
-    ): String {
-        var query = currentQuery
-        query += "${if (query.isEmpty()) "" else " AND "}$queryToAppend"
-        return query
+    private fun appendQuery(currentQuery: String, queryToAppend: String): String {
+        return if (currentQuery.isEmpty()) queryToAppend else "$currentQuery AND $queryToAppend"
     }
 
     private fun getWhereQuery(): String {
         var whereQuery = ""
-        if (!filter?.country.isNullOrBlank()) {
-            val countryQuery = filter!!.country!!
+        val activeFilter = filter ?: return ""
+
+        // 1. Filter Negara
+        if (!activeFilter.country.isNullOrBlank()) {
+            val countryQuery = activeFilter.country!!
                 .trim()
                 .lowercase(Locale.getDefault())
                 .replace("'", "''")
@@ -147,39 +123,59 @@ class VPNGateConnectionList : Parcelable {
                 "(LOWER(countryLong) LIKE '%$countryQuery%' OR LOWER(countryShort) = '$countryQuery')"
             )
         }
-        if (filter?.ping != null) {
+
+        // 2. Filter Ping
+        if (activeFilter.ping != null) {
             whereQuery = appendQuery(
                 whereQuery,
-                "ping ${getOperator(filter!!.pingFilterOperator)} ${filter!!.ping}"
+                "ping ${getOperator(activeFilter.pingFilterOperator)} ${activeFilter.ping}"
             )
         }
-        if (filter?.speed != null) {
-            val speedInMb = filter!!.speed!! * 1024 * 1024
+
+        // 3. Filter Speed (satuan Mbps -> bps)
+        if (activeFilter.speed != null) {
+            val speedInBps = activeFilter.speed!!.toLong() * 1000L * 1000L
             whereQuery = appendQuery(
                 whereQuery,
-                "speed ${getOperator(filter!!.speedFilterOperator)} $speedInMb"
+                "speed ${getOperator(activeFilter.speedFilterOperator)} $speedInBps"
             )
         }
-        if (filter?.sessionCount != null) {
+
+        // 4. Filter Session
+        if (activeFilter.sessionCount != null) {
             whereQuery = appendQuery(
                 whereQuery,
-                "numVpnSession ${getOperator(filter!!.sessionCountFilterOperator)} ${filter!!.sessionCount}"
+                "numVpnSession ${getOperator(activeFilter.sessionCountFilterOperator)} ${activeFilter.sessionCount}"
             )
         }
-        if (filter?.isShowTCP == true) {
-            whereQuery = appendQuery(
-                whereQuery, "tcpPort > 0"
-            )
+
+        // 5. Filter Protokol (Gunakan OR agar tidak saling mengunci!)
+        val showL2tp = activeFilter.isShowL2TP && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+        val allProtocolsChecked = activeFilter.isShowTCP && activeFilter.isShowUDP && activeFilter.isShowSSTP &&
+            (showL2tp || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+
+        if (!allProtocolsChecked) {
+            val protocolConditions = mutableListOf<String>()
+            if (activeFilter.isShowTCP) {
+                protocolConditions.add("tcpPort > 0")
+            }
+            if (activeFilter.isShowUDP) {
+                protocolConditions.add("udpPort > 0")
+            }
+            if (showL2tp) {
+                protocolConditions.add("isL2TPSupport = 1")
+            }
+            if (activeFilter.isShowSSTP) {
+                protocolConditions.add("isSSTPSupport = 1")
+            }
+            if (protocolConditions.isNotEmpty()) {
+                whereQuery = appendQuery(
+                    whereQuery,
+                    "(${protocolConditions.joinToString(" OR ")})"
+                )
+            }
         }
-        if (filter?.isShowUDP == true) {
-            whereQuery = appendQuery(whereQuery, "udpPort > 0")
-        }
-        if (filter?.isShowL2TP == true && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            whereQuery = appendQuery(whereQuery, "isL2TPSupport = 1")
-        }
-        if (filter?.isShowSSTP == true) {
-            whereQuery = appendQuery(whereQuery, "isSSTPSupport = 1")
-        }
+
         return whereQuery
     }
 
@@ -195,10 +191,11 @@ class VPNGateConnectionList : Parcelable {
             }
         }
         val orderQuery = getOrderQuery()
-        if (whereQuery.isNotEmpty()) {
-            return SimpleSQLiteQuery("$selectQuery WHERE $whereQuery$orderQuery")
+        return if (whereQuery.isNotEmpty()) {
+            SimpleSQLiteQuery("$selectQuery WHERE $whereQuery$orderQuery")
+        } else {
+            SimpleSQLiteQuery("$selectQuery$orderQuery")
         }
-        return SimpleSQLiteQuery("$selectQuery$orderQuery")
     }
 
     fun advancedFilter(): VPNGateConnectionList {
@@ -210,29 +207,19 @@ class VPNGateConnectionList : Parcelable {
         return this
     }
 
-    override fun describeContents(): Int {
-        return 0
-    }
+    override fun describeContents(): Int = 0
 
     override fun writeToParcel(out: Parcel, flags: Int) {
         out.writeTypedList(data)
     }
 
     fun toVPNGateItems(): List<VPNGateItem> {
-        val vpnGateItems = ArrayList<VPNGateItem>()
-        data?.forEach {
-            vpnGateItems.add(
-                it.toVPNGateItem()
-            )
-        }
-        return vpnGateItems
+        return data?.map { it.toVPNGateItem() } ?: emptyList()
     }
 
     fun fromVPNGateItems(vpnGateItems: List<VPNGateItem>): VPNGateConnectionList {
         data?.clear()
-        vpnGateItems.forEach {
-            data?.add(VPNGateConnection().fromVPNGateItem(it))
-        }
+        vpnGateItems.forEach { data?.add(VPNGateConnection().fromVPNGateItem(it)) }
         return this
     }
 
@@ -246,7 +233,6 @@ class VPNGateConnectionList : Parcelable {
 
     class Filter {
         var country: String? = null
-
         var isShowTCP: Boolean = true
         var isShowUDP: Boolean = true
         var isShowL2TP: Boolean = true
@@ -273,14 +259,10 @@ class VPNGateConnectionList : Parcelable {
         const val SESSION: String = "numVpnSession"
     }
 
-
     companion object CREATOR : Parcelable.Creator<VPNGateConnectionList> {
-        override fun createFromParcel(`in`: Parcel): VPNGateConnectionList {
-            return VPNGateConnectionList(`in`)
-        }
+        override fun createFromParcel(`in`: Parcel): VPNGateConnectionList =
+            VPNGateConnectionList(`in`)
 
-        override fun newArray(size: Int): Array<VPNGateConnectionList?> {
-            return arrayOfNulls(size)
-        }
+        override fun newArray(size: Int): Array<VPNGateConnectionList?> = arrayOfNulls(size)
     }
 }

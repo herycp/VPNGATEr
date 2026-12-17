@@ -10,10 +10,12 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.appcompat.view.ContextThemeWrapper
+import androidx.sqlite.db.SimpleSQLiteQuery
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.gson.Gson
+import vn.unlimit.vpngate.App
 import vn.unlimit.vpngate.R
 import vn.unlimit.vpngate.databinding.LayoutFilterDialogBinding
 import vn.unlimit.vpngate.models.VPNGateConnectionList
@@ -23,6 +25,7 @@ import vn.unlimit.vpngate.utils.SpinnerInit.OnItemSelectedIndexListener
 class FilterBottomSheetDialog : BottomSheetDialogFragment() {
     companion object {
         private const val ARG_FILTER = "arg_filter"
+        private const val ALL_COUNTRIES_LABEL = "Semua Negara"
         const val TAG = "FilterBottomSheetDialog"
 
         @JvmStatic
@@ -83,7 +86,6 @@ class FilterBottomSheetDialog : BottomSheetDialogFragment() {
             ).show()
             return@OnClickListener
         }
-        mFilter.country = binding.edtFilterCountry.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         mFilter.isShowTCP = binding.chbFilterTcp.isChecked
         mFilter.isShowUDP = binding.chbFilterUdp.isChecked
         mFilter.isShowL2TP = binding.chbFilterL2tp.isChecked
@@ -122,13 +124,38 @@ class FilterBottomSheetDialog : BottomSheetDialogFragment() {
         val listOperator = resources.getStringArray(R.array.number_filter_operator)
         val listOperatorEnum = VPNGateConnectionList.NumberFilterOperator.entries.toTypedArray()
 
-        binding.edtFilterCountry.setText(mFilter.country.orEmpty())
+        // 1. Dropdown Negara otomatis dari Room DB
+        val dbCountries = try {
+            App.instance?.vpnGateItemDao
+                ?.filterAndSort(SimpleSQLiteQuery("SELECT * FROM vpngateitem"))
+                .orEmpty()
+                .mapNotNull { it.countryLong?.trim()?.takeIf { name -> name.isNotEmpty() } }
+                .distinct()
+                .sorted()
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        val countryOptions = (listOf(ALL_COUNTRIES_LABEL) + dbCountries).toTypedArray()
+        val selectedCountry = mFilter.country?.takeIf { it in dbCountries } ?: ALL_COUNTRIES_LABEL
+
+        SpinnerInit(themedContext, binding.spinnerFilterCountry).apply {
+            setStringArray(countryOptions, selectedCountry)
+            onItemSelectedIndexListener = object : OnItemSelectedIndexListener {
+                override fun onItemSelected(name: String?, index: Int) {
+                    mFilter.country = if (index == 0 || name == ALL_COUNTRIES_LABEL) null else name
+                }
+            }
+        }
+
+        // 2. Protokol Chips
         binding.chbFilterTcp.isChecked = mFilter.isShowTCP
         binding.chbFilterUdp.isChecked = mFilter.isShowUDP
         binding.chbFilterL2tp.isChecked =
             mFilter.isShowL2TP && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
         binding.chbFilterSstp.isChecked = mFilter.isShowSSTP
 
+        // 3. Angka Ping / Speed / Session
         mFilter.ping?.let { binding.txtPing.setText(it.toString()) }
         mFilter.speed?.let { binding.txtSpeed.setText(it.toString()) }
         mFilter.sessionCount?.let { binding.txtSession.setText(it.toString()) }
