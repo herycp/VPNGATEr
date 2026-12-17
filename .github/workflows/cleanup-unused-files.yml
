@@ -1,0 +1,95 @@
+name: Cleanup Unused Files
+
+on:
+  workflow_dispatch: # Jalankan manual dari tab Actions di GitHub
+    inputs:
+      dry_run:
+        description: 'Simulasi saja tanpa menghapus file (true/false)'
+        required: true
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+permissions:
+  contents: write # Wajib agar bot bisa commit & push hasil penghapusan
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 2. Hapus File & Folder Tidak Diperlukan
+        run: |
+          DRY_RUN="${{ github.event.inputs.dry_run }}"
+
+          # Daftar folder yang aman dihapus
+          DIRS=(
+            "misc"
+            "server-setup"
+          )
+
+          # Daftar file yang aman dihapus
+          FILES=(
+            "AGENTS.md"
+            "approved-oss-list.md"
+            "tree.txt"
+            "app/google-services.json.gpg"
+            "keyStore/release.jks.gpg"
+
+            # Drawer & halaman lama (diganti Bottom Navigation)
+            "app/src/main/res/menu/menu_navigation.xml"
+            "app/src/main/res/layout/header_drawer.xml"
+            "app/src/main/res/layout/fragment_about.xml"
+            "app/src/main/res/layout/fragment_help.xml"
+            "app/src/main/java/vn/unlimit/vpngate/fragment/AboutFragment.kt"
+            "app/src/main/java/vn/unlimit/vpngate/fragment/HelpFragment.kt"
+
+            # Komponen iklan yang sudah dimatikan
+            "app/src/main/java/vn/unlimit/vpngate/utils/AppOpenManager.kt"
+            "app/src/main/java/vn/unlimit/vpngate/customview/ThreadSafeNativeAdView.kt"
+            "app/src/main/res/layout/item_native_ad.xml"
+            "app/src/main/res/drawable/bg_ad_badge.xml"
+            "app/src/main/res/drawable/bg_ad_border.xml"
+            "app/src/main/res/drawable-night/bg_ad_border.xml"
+          )
+
+          delete_item() {
+            local target="$1"
+            if [ -e "$target" ]; then
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "[DRY-RUN] Akan menghapus: $target"
+              else
+                rm -rf "$target"
+                echo "[DELETED] $target"
+              fi
+            else
+              echo "[SKIP] Tidak ditemukan: $target"
+            fi
+          }
+
+          for d in "${DIRS[@]}"; do
+            delete_item "$d"
+          done
+
+          for f in "${FILES[@]}"; do
+            delete_item "$f"
+          done
+
+      - name: 3. Commit & Push Perubahan
+        if: github.event.inputs.dry_run == 'false'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "chore: remove unused files, old drawer, ads, and misc assets"
+            git push
+          else
+            echo "Tidak ada perubahan untuk di-commit."
+          fi
