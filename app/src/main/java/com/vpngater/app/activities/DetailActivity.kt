@@ -725,19 +725,21 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
     }
 
     private fun handleSSTPBtn() {
-        isSSTPConnectOrDisconnecting = true
         val sstpHostName = prefs.getString(OscPrefKey.HOME_HOSTNAME.toString(), "")
         when {
             isSSTPConnected && sstpHostName != mVpnGateConnection!!.calculateHostName -> {
+                isSSTPConnectOrDisconnecting = true
                 startVpnSSTPService(ACTION_VPN_DISCONNECT)
                 binding.txtCheckIp.visibility = View.GONE
                 Handler(mainLooper).postDelayed({ connectSSTPVPN() }, 100)
             }
             !isSSTPConnected && !isConnecting -> {
+                isSSTPConnectOrDisconnecting = false
                 dataUtil.lastVPNConnection = mVpnGateConnection
                 startSSTPVPN()
             }
             else -> {
+                isSSTPConnectOrDisconnecting = true
                 startVpnSSTPService(ACTION_VPN_DISCONNECT)
                 isConnecting = false
                 setButtonState(R.drawable.selector_primary_button, R.string.connect_to_this_server)

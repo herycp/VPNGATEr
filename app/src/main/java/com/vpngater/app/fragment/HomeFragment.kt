@@ -10,7 +10,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout.OnRefreshListener
@@ -138,25 +137,12 @@ class HomeFragment : Fragment(), OnRefreshListener, View.OnClickListener, OnItem
         try {
             dataUtil = instance!!.dataUtil
             vpnGateListAdapter = VPNGateListAdapter(mContext!!)
-            val showNativeAd = dataUtil!!.hasAds() && 
+            val showNativeAd = dataUtil!!.hasAds() &&
                 FirebaseRemoteConfig.getInstance().getBoolean(getString(R.string.cfg_show_native_ad))
             vpnGateListAdapter!!.setHasAds(showNativeAd)
             vpnGateListAdapter!!.setAdUnitId(getString(R.string.admob_native_unit_id))
             handler = Handler(Looper.getMainLooper())
             connectionListViewModel = (this.activity as MainActivity).connectionListViewModel
-            connectionListViewModel!!.isLoading.observe(this) { isLoading: Boolean? ->
-                if (!isLoading!!) {
-                    binding.lnSwipeRefresh.isRefreshing = false
-                    if (connectionListViewModel!!.vpnGateConnectionList.value != null) {
-                        onAPISuccess(connectionListViewModel!!.vpnGateConnectionList.value)
-                    }
-                }
-            }
-            connectionListViewModel!!.isError.observe(this) { isError: Boolean ->
-                if (isError) {
-                    onError("")
-                }
-            }
         } catch (e: Exception) {
             e.printStackTrace()
             Log.e(TAG, e.message, e)
@@ -181,6 +167,40 @@ class HomeFragment : Fragment(), OnRefreshListener, View.OnClickListener, OnItem
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+
+        connectionListViewModel?.isLoading?.observe(viewLifecycleOwner) { loading ->
+            if (loading == true) {
+                binding.loadingOverlay.visibility = View.VISIBLE
+                binding.txtEmpty.visibility = View.GONE
+            } else {
+                binding.loadingOverlay.visibility = View.GONE
+                binding.lnSwipeRefresh.isRefreshing = false
+                if (connectionListViewModel?.vpnGateConnectionList?.value != null) {
+                    onAPISuccess(connectionListViewModel?.vpnGateConnectionList?.value)
+                }
+            }
+        }
+
+        connectionListViewModel?.loadProgress?.observe(viewLifecycleOwner) { percent ->
+            val safePercent = (percent ?: 0).coerceIn(0, 100)
+            binding.progressBarLoad.setProgress(safePercent, true)
+            binding.txtProgressPercent.text = "$safePercent%"
+        }
+
+        connectionListViewModel?.loadStage?.observe(viewLifecycleOwner) { stage ->
+            if (!stage.isNullOrEmpty()) {
+                binding.txtProgressStage.text = stage
+            }
+        }
+
+        connectionListViewModel?.isError?.observe(viewLifecycleOwner) { isError ->
+            if (isError) {
+                binding.loadingOverlay.visibility = View.GONE
+                onError("")
+            }
+        }
+
         lifecycleScope.launch(Dispatchers.IO) {
             if ("" != mActivity!!.sortProperty) {
                 mActivity!!.vpnGateConnectionList?.sort(
@@ -193,7 +213,9 @@ class HomeFragment : Fragment(), OnRefreshListener, View.OnClickListener, OnItem
             val listSize = mActivity!!.vpnGateConnectionList?.size() ?: 0
             withContext(Dispatchers.Main) {
                 vpnGateListAdapter!!.initialize(mActivity!!.vpnGateConnectionList)
-                updateEmptyState(listSize)
+                if (connectionListViewModel?.isLoading?.value != true) {
+                    updateEmptyState(listSize)
+                }
             }
         }
     }
