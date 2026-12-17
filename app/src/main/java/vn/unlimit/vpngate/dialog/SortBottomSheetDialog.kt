@@ -7,6 +7,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.appcompat.view.ContextThemeWrapper
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -22,12 +23,19 @@ class SortBottomSheetDialog : BottomSheetDialogFragment(), View.OnClickListener 
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setStyle(
+            STYLE_NORMAL,
+            com.google.android.material.R.style.Theme_MaterialComponents_DayNight_BottomSheetDialog
+        )
         mSortProperty = requireArguments().getString(PROPERTY_KEY)
         mSortType = requireArguments().getInt(TYPE_KEY)
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val dialog = BottomSheetDialog(requireActivity())
+        val dialog = BottomSheetDialog(
+            requireActivity(),
+            com.google.android.material.R.style.Theme_MaterialComponents_DayNight_BottomSheetDialog
+        )
         dialog.setOnShowListener { dia ->
             val d = dia as BottomSheetDialog
             val bottomSheet = d.findViewById<FrameLayout>(
@@ -44,7 +52,12 @@ class SortBottomSheetDialog : BottomSheetDialogFragment(), View.OnClickListener 
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        binding = LayoutSortBottomDialogBinding.inflate(inflater, container, false)
+        val themedContext = ContextThemeWrapper(
+            requireContext(),
+            com.google.android.material.R.style.Theme_MaterialComponents_DayNight_BottomSheetDialog
+        )
+        val themedInflater = inflater.cloneInContext(themedContext)
+        binding = LayoutSortBottomDialogBinding.inflate(themedInflater, container, false)
         binding.btnApply.setOnClickListener(this)
         fillSelection()
 

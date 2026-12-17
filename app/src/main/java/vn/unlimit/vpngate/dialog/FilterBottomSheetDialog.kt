@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.appcompat.view.ContextThemeWrapper
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -40,6 +41,10 @@ class FilterBottomSheetDialog : BottomSheetDialogFragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setStyle(
+            STYLE_NORMAL,
+            com.google.android.material.R.style.Theme_MaterialComponents_DayNight_BottomSheetDialog
+        )
         mFilter = arguments?.getString(ARG_FILTER)?.let {
             try {
                 Gson().fromJson(it, VPNGateConnectionList.Filter::class.java)
@@ -50,7 +55,10 @@ class FilterBottomSheetDialog : BottomSheetDialogFragment() {
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val dialog = BottomSheetDialog(requireActivity())
+        val dialog = BottomSheetDialog(
+            requireActivity(),
+            com.google.android.material.R.style.Theme_MaterialComponents_DayNight_BottomSheetDialog
+        )
         dialog.setOnShowListener { localDialog ->
             val d = localDialog as BottomSheetDialog
             val bottomSheet = d.findViewById<FrameLayout>(
@@ -92,7 +100,12 @@ class FilterBottomSheetDialog : BottomSheetDialogFragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        binding = LayoutFilterDialogBinding.inflate(inflater, container, false)
+        val themedContext = ContextThemeWrapper(
+            requireContext(),
+            com.google.android.material.R.style.Theme_MaterialComponents_DayNight_BottomSheetDialog
+        )
+        val themedInflater = inflater.cloneInContext(themedContext)
+        binding = LayoutFilterDialogBinding.inflate(themedInflater, container, false)
         binding.btnReset.setOnClickListener {
             onButtonClickListener?.onButtonClick(null)
             dismiss()
@@ -101,11 +114,11 @@ class FilterBottomSheetDialog : BottomSheetDialogFragment() {
             binding.chbFilterL2tp.visibility = View.GONE
         }
         binding.btnApply.setOnClickListener(applyButtonClickListener)
-        bindData()
+        bindData(themedContext)
         return binding.root
     }
 
-    private fun bindData() {
+    private fun bindData(themedContext: ContextThemeWrapper) {
         val listOperator = resources.getStringArray(R.array.number_filter_operator)
         val listOperatorEnum = VPNGateConnectionList.NumberFilterOperator.entries.toTypedArray()
 
@@ -120,7 +133,7 @@ class FilterBottomSheetDialog : BottomSheetDialogFragment() {
         mFilter.speed?.let { binding.txtSpeed.setText(it.toString()) }
         mFilter.sessionCount?.let { binding.txtSession.setText(it.toString()) }
 
-        SpinnerInit(context, binding.spinnerPingOperator).apply {
+        SpinnerInit(themedContext, binding.spinnerPingOperator).apply {
             setStringArray(listOperator, listOperator[listOperatorEnum.indexOf(mFilter.pingFilterOperator)])
             onItemSelectedIndexListener = object : OnItemSelectedIndexListener {
                 override fun onItemSelected(name: String?, index: Int) {
@@ -129,7 +142,7 @@ class FilterBottomSheetDialog : BottomSheetDialogFragment() {
             }
         }
 
-        SpinnerInit(context, binding.spinnerSpeedOperator).apply {
+        SpinnerInit(themedContext, binding.spinnerSpeedOperator).apply {
             setStringArray(listOperator, listOperator[listOperatorEnum.indexOf(mFilter.speedFilterOperator)])
             onItemSelectedIndexListener = object : OnItemSelectedIndexListener {
                 override fun onItemSelected(name: String?, index: Int) {
@@ -138,7 +151,7 @@ class FilterBottomSheetDialog : BottomSheetDialogFragment() {
             }
         }
 
-        SpinnerInit(context, binding.spinnerSessionOperator).apply {
+        SpinnerInit(themedContext, binding.spinnerSessionOperator).apply {
             setStringArray(listOperator, listOperator[listOperatorEnum.indexOf(mFilter.sessionCountFilterOperator)])
             onItemSelectedIndexListener = object : OnItemSelectedIndexListener {
                 override fun onItemSelected(name: String?, index: Int) {
