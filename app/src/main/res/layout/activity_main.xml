@@ -1,87 +1,90 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-xmlns:app="http://schemas.android.com/apk/res-auto"
-android:id="@+id/activity_main_root"
-android:layout_width="match_parent"
-android:layout_height="match_parent"
-android:background="#0F172A"
-android:orientation="vertical">
-​<!-- 1. HEADER / TOOLBAR -->
-<androidx.appcompat.widget.Toolbar
-android:id="@+id/toolbar"
-android:layout_width="match_parent"
-android:layout_height="wrap_content"
-android:background="#0B1120"
-android:elevation="4dp"
-android:minHeight="?attr/actionBarSize"
-android:paddingStart="4dp"
-android:paddingEnd="8dp"
-android:theme="@style/AppTheme"
-app:contentInsetStartWithNavigation="0dp"
-app:popupTheme="@style/AppTheme.PopupOverlay"
-app:titleTextAppearance="@style/Toolbar.TitleText"
-app:titleTextColor="#F8FAFC" />
-​<!-- Garis pemisah halus di bawah Toolbar -->
-<View
-android:layout_width="match_parent"
-android:layout_height="1dp"
-android:background="#1E293B" />
-​<!-- 2. AREA KONTEN UTAMA & OVERLAY STATUS -->
-<FrameLayout
-android:layout_width="match_parent"
-android:layout_height="0dp"
-android:layout_weight="1"
-android:background="#0F172A">
-​<!-- Kontainer Fragment (Home / Status / Setting) -->
-<FrameLayout
-android:id="@+id/frame_content"
-android:layout_width="match_parent"
-android:layout_height="match_parent"
-android:background="#0F172A" />
-​<!-- State Overlay: Tidak menutupi Toolbar maupun Bottom Navigation -->
-<include
-android:id="@+id/inc_error"
-layout="@layout/layout_error"
-android:layout_width="match_parent"
-android:layout_height="match_parent" />
-​<include
-android:id="@+id/inc_loading"
-layout="@layout/layout_loading_center"
-android:layout_width="match_parent"
-android:layout_height="match_parent" />
-​<include
-android:id="@+id/inc_no_network"
-layout="@layout/layout_no_network"
-android:layout_width="match_parent"
-android:layout_height="match_parent" />
-</FrameLayout>
-​<!-- Slot Ad Container (Tersembunyi / Bebas Iklan) -->
-<RelativeLayout
-android:id="@+id/ad_container_home"
-android:layout_width="match_parent"
-android:layout_height="wrap_content"
-android:gravity="center_horizontal"
-android:visibility="gone" />
-​<!-- Garis pemisah halus di atas Bottom Navigation -->
-<View
-android:id="@+id/divider_bottom_nav"
-android:layout_width="match_parent"
-android:layout_height="1dp"
-android:background="#1E293B" />
-​<!-- 3. BOTTOM NAVIGATION BAR MODERN -->
-<com.google.android.material.bottomnavigation.BottomNavigationView
-android:id="@+id/bottom_nav"
-android:layout_width="match_parent"
-android:layout_height="wrap_content"
-android:background="#0B1120"
-android:clipToPadding="false"
-android:elevation="8dp"
-app:itemActiveIndicatorStyle="@null"
-app:itemIconSize="22dp"
-app:itemIconTint="@color/selector_bottom_nav"
-app:itemPaddingBottom="8dp"
-app:itemPaddingTop="8dp"
-app:itemTextColor="@color/selector_bottom_nav"
-app:labelVisibilityMode="labeled"
-app:menu="@menu/menu_navigation" />
-​</LinearLayout>
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/activity_main_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0F172A"
+    android:orientation="vertical">
+
+    <androidx.appcompat.widget.Toolbar
+        android:id="@+id/toolbar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#0B1120"
+        android:elevation="4dp"
+        android:minHeight="?attr/actionBarSize"
+        android:paddingStart="4dp"
+        android:paddingEnd="8dp"
+        android:theme="@style/AppTheme"
+        app:contentInsetStartWithNavigation="0dp"
+        app:popupTheme="@style/AppTheme.PopupOverlay"
+        app:titleTextAppearance="@style/Toolbar.TitleText"
+        app:titleTextColor="#F8FAFC" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#1E293B" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#0F172A">
+
+        <FrameLayout
+            android:id="@+id/frame_content"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#0F172A" />
+
+        <include
+            android:id="@+id/inc_error"
+            layout="@layout/layout_error"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <include
+            android:id="@+id/inc_loading"
+            layout="@layout/layout_loading_center"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <include
+            android:id="@+id/inc_no_network"
+            layout="@layout/layout_no_network"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </FrameLayout>
+
+    <RelativeLayout
+        android:id="@+id/ad_container_home"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:visibility="gone" />
+
+    <View
+        android:id="@+id/divider_bottom_nav"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#1E293B" />
+
+    <com.google.android.material.bottomnavigation.BottomNavigationView
+        android:id="@+id/bottom_nav"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#0B1120"
+        android:clipToPadding="false"
+        android:elevation="8dp"
+        app:itemActiveIndicatorStyle="@null"
+        app:itemIconSize="22dp"
+        app:itemIconTint="@color/selector_bottom_nav"
+        app:itemPaddingTop="8dp"
+        app:itemPaddingBottom="8dp"
+        app:itemTextColor="@color/selector_bottom_nav"
+        app:labelVisibilityMode="labeled"
+        app:menu="@menu/menu_navigation" />
+
+</LinearLayout>
