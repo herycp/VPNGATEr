@@ -129,7 +129,9 @@ class ConnectionListViewModel(application: Application) : AndroidViewModel(appli
         if (itemsToInsert.isNotEmpty()) {
             try {
                 dao.deleteAll()
-                dao.insertAll(itemsToInsert)
+                itemsToInsert.forEach { item ->
+                    dao.insert(item)
+                }
             } catch (e: Exception) {
                 AppLogger.warn("DB", "Gagal menyimpan ke Room DB: ${e.message}")
             }
