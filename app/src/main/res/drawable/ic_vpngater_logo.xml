@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer Shield (Electric Blue) -->
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M54,18 L82,28 V50 C82,68.5 70,82.5 54,89 C38,82.5 26,68.5 26,50 V28 Z" />
+
+    <!-- Inner Shield Layer (Deep Slate) -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M54,24 L76,32 V50 C76,64.8 66.5,76.3 54,82 C41.5,76.3 32,64.8 32,50 V32 Z" />
+
+    <!-- Stylized 'V' + Tunnel Pulse (Emerald Green) -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M39,40 L46,40 L54,62 L62,40 L69,40 L57,72 L51,72 Z" />
+
+    <!-- Top Lock Dot Accent (Cyan) -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M54,32 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+</vector>

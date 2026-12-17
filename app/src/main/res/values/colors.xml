@@ -7,6 +7,7 @@
 
     <!-- Latar Belakang & Permukaan Kartu (Dark Slate) -->
     <color name="bg_main">#0F172A</color>
+    <color name="bg_slate_dark">#0F172A</color>
     <color name="bg_surface">#1E293B</color>
     <color name="bg_surface_elevated">#334155</color>
     <color name="stroke_subtle">#334155</color>

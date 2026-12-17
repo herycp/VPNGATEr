@@ -1,0 +1,385 @@
+.
+├── AGENTS.md
+├── LICENSE
+├── README.md
+├── THIRD_PARTY_NOTICES.md
+├── app
+│   ├── build.gradle
+│   ├── google-services.json.gpg
+│   ├── proguard-rules.pro
+│   ├── schemas
+│   │   └── vn.unlimit.vpngate.db.AppDatabase
+│   │       ├── 1.json
+│   │       ├── 2.json
+│   │       └── 3.json
+│   └── src
+│       ├── androidTest
+│       │   └── java
+│       │       └── vn
+│       │           └── unlimit
+│       │               └── vpngate
+│       │                   ├── ExampleInstrumentedTest.kt
+│       │                   └── ExcludeAppsTest.kt
+│       ├── main
+│       │   ├── AndroidManifest.xml
+│       │   ├── java
+│       │   │   └── vn
+│       │   │       └── unlimit
+│       │   │           └── vpngate
+│       │   │               ├── App.kt
+│       │   │               ├── activities
+│       │   │               │   ├── DetailActivity.kt
+│       │   │               │   ├── L2TPConnectActivity.kt
+│       │   │               │   ├── MainActivity.kt
+│       │   │               │   ├── SplashActivity.kt
+│       │   │               │   └── paid
+│       │   │               │       ├── ActivateActivity.kt
+│       │   │               │       ├── EdgeToEdgeActivity.kt
+│       │   │               │       ├── ForgotPassActivity.kt
+│       │   │               │       ├── LoginActivity.kt
+│       │   │               │       ├── PaidServerActivity.kt
+│       │   │               │       ├── ResetPassActivity.kt
+│       │   │               │       ├── ServerActivity.kt
+│       │   │               │       └── SignUpActivity.kt
+│       │   │               ├── adapter
+│       │   │               │   ├── AppSelectionAdapter.kt
+│       │   │               │   ├── OnItemClickListener.kt
+│       │   │               │   ├── OnItemLongClickListener.kt
+│       │   │               │   ├── OnScrollListener.kt
+│       │   │               │   ├── PaidServerAdapter.kt
+│       │   │               │   ├── PurchaseHistoryAdapter.kt
+│       │   │               │   ├── SessionAdapter.kt
+│       │   │               │   ├── SkuDetailsAdapter.kt
+│       │   │               │   └── VPNGateListAdapter.kt
+│       │   │               ├── api
+│       │   │               │   ├── ChartApiService.kt
+│       │   │               │   ├── DeviceApiService.kt
+│       │   │               │   ├── PurchaseApiService.kt
+│       │   │               │   ├── ServerApiService.kt
+│       │   │               │   ├── SessionApiService.kt
+│       │   │               │   ├── UserApiService.kt
+│       │   │               │   └── VPNGateApiService.kt
+│       │   │               ├── customview
+│       │   │               │   ├── SafeNestedScrollView.kt
+│       │   │               │   └── ThreadSafeNativeAdView.kt
+│       │   │               ├── db
+│       │   │               │   ├── AppDatabase.kt
+│       │   │               │   ├── ExcludedAppDao.kt
+│       │   │               │   └── VPNGateItemDao.kt
+│       │   │               ├── dialog
+│       │   │               │   ├── AppSelectionDialog.kt
+│       │   │               │   ├── ConnectionUseProtocol.kt
+│       │   │               │   ├── CopyBottomSheetDialog.kt
+│       │   │               │   ├── FilterBottomSheetDialog.kt
+│       │   │               │   ├── LoadingDialog.kt
+│       │   │               │   ├── MessageDialog.kt
+│       │   │               │   ├── SortBottomSheetDialog.kt
+│       │   │               │   └── VpnProtocolSelectionDialog.kt
+│       │   │               ├── fragment
+│       │   │               │   ├── AboutFragment.kt
+│       │   │               │   ├── HelpFragment.kt
+│       │   │               │   ├── HomeFragment.kt
+│       │   │               │   ├── PrivacyPolicyFragment.kt
+│       │   │               │   ├── SettingFragment.kt
+│       │   │               │   ├── StatusFragment.kt
+│       │   │               │   └── paidserver
+│       │   │               │       ├── BuyDataFragment.kt
+│       │   │               │       ├── ChangePassFragment.kt
+│       │   │               │       ├── HomeFragment.kt
+│       │   │               │       ├── NotificationSettingFragment.kt
+│       │   │               │       ├── PersonalFragment.kt
+│       │   │               │       ├── ProfileFragment.kt
+│       │   │               │       ├── PurchaseHistoryFragment.kt
+│       │   │               │       └── ServersFragment.kt
+│       │   │               ├── models
+│       │   │               │   ├── Cache.kt
+│       │   │               │   ├── Captcha.kt
+│       │   │               │   ├── ConnectedSession.kt
+│       │   │               │   ├── DeviceInfo.kt
+│       │   │               │   ├── ExcludedApp.kt
+│       │   │               │   ├── PaidServer.kt
+│       │   │               │   ├── PurchaseHistory.kt
+│       │   │               │   ├── User.kt
+│       │   │               │   ├── UserRegister.kt
+│       │   │               │   ├── VPNGateConnection.kt
+│       │   │               │   ├── VPNGateConnectionList.kt
+│       │   │               │   ├── VPNGateItem.kt
+│       │   │               │   ├── request
+│       │   │               │   │   ├── ChangePasswordRequest.kt
+│       │   │               │   │   ├── DeviceAddRequest.kt
+│       │   │               │   │   ├── ForgotPasswordRequest.kt
+│       │   │               │   │   ├── PurchaseCreateRequest.kt
+│       │   │               │   │   ├── RegisterRequest.kt
+│       │   │               │   │   ├── ResetPasswordRequest.kt
+│       │   │               │   │   ├── UpdateProfileRequest.kt
+│       │   │               │   │   └── UserLoginRequest.kt
+│       │   │               │   └── response
+│       │   │               │       ├── CaptchaResponse.kt
+│       │   │               │       ├── CreatePurchaseResponse.kt
+│       │   │               │       ├── DeviceAddResponse.kt
+│       │   │               │       ├── ListSessionResponse.kt
+│       │   │               │       ├── LoadServerResponse.kt
+│       │   │               │       ├── PurchaseListResponse.kt
+│       │   │               │       ├── SetNotificationSettingResponse.kt
+│       │   │               │       ├── UpdateProfileResponse.kt
+│       │   │               │       ├── UserActivateResponse.kt
+│       │   │               │       └── UserLoginResponse.kt
+│       │   │               ├── provider
+│       │   │               │   ├── BaseProvider.kt
+│       │   │               │   └── PaidServerProvider.kt
+│       │   │               ├── request
+│       │   │               │   └── RequestListener.kt
+│       │   │               ├── services
+│       │   │               │   └── PaidServerFCMService.kt
+│       │   │               ├── utils
+│       │   │               │   ├── AppOpenManager.kt
+│       │   │               │   ├── DataUtil.kt
+│       │   │               │   ├── ExcludeAppsManager.kt
+│       │   │               │   ├── InsetUtils.kt
+│       │   │               │   ├── Ipv6Ula.kt
+│       │   │               │   ├── NotificationUtil.kt
+│       │   │               │   ├── PaidServerUtil.kt
+│       │   │               │   ├── SoftEtherConnectionHelper.kt
+│       │   │               │   └── SpinnerInit.kt
+│       │   │               └── viewmodels
+│       │   │                   ├── BaseViewModel.kt
+│       │   │                   ├── ChartViewModel.kt
+│       │   │                   ├── ConnectionListViewModel.kt
+│       │   │                   ├── DeviceViewModel.kt
+│       │   │                   ├── PurchaseViewModel.kt
+│       │   │                   ├── ServerViewModel.kt
+│       │   │                   ├── SessionViewModel.kt
+│       │   │                   └── UserViewModel.kt
+│       │   └── res
+│       │       ├── color
+│       │       │   └── selector_bottom_nav.xml
+│       │       ├── drawable
+│       │       │   ├── add_vpn_connection.jpg
+│       │       │   ├── bg_ad_badge.xml
+│       │       │   ├── bg_ad_border.xml
+│       │       │   ├── bg_badge_protocol.xml
+│       │       │   ├── bg_bottom_sheet.xml
+│       │       │   ├── bg_btn_connect_hero.xml
+│       │       │   ├── bg_card_modern.xml
+│       │       │   ├── bg_drag_handle.xml
+│       │       │   ├── bg_power_ring.xml
+│       │       │   ├── border_buy_data.xml
+│       │       │   ├── border_buy_data_focused.xml
+│       │       │   ├── border_data.xml
+│       │       │   ├── border_delete.xml
+│       │       │   ├── border_delete_focused.xml
+│       │       │   ├── border_purchase_history.xml
+│       │       │   ├── border_purchase_history_focused.xml
+│       │       │   ├── btn_blue.xml
+│       │       │   ├── btn_green.xml
+│       │       │   ├── btn_red.xml
+│       │       │   ├── checkbox_tint.xml
+│       │       │   ├── connected_vpn.jpg
+│       │       │   ├── ic_back_white.xml
+│       │       │   ├── ic_cart_add_white.xml
+│       │       │   ├── ic_cash_black.xml
+│       │       │   ├── ic_chevron_right.xml
+│       │       │   ├── ic_clipboard_grey.xml
+│       │       │   ├── ic_earth_grey.xml
+│       │       │   ├── ic_eye_hide.xml
+│       │       │   ├── ic_eye_show.xml
+│       │       │   ├── ic_filter_active_white.xml
+│       │       │   ├── ic_filter_orange.xml
+│       │       │   ├── ic_filter_white.xml
+│       │       │   ├── ic_free_server_black.xml
+│       │       │   ├── ic_help_black.xml
+│       │       │   ├── ic_home_black.xml
+│       │       │   ├── ic_info_black.xml
+│       │       │   ├── ic_info_white.xml
+│       │       │   ├── ic_key_white.xml
+│       │       │   ├── ic_message_grey.xml
+│       │       │   ├── ic_no_ads_grey.xml
+│       │       │   ├── ic_notification_white.xml
+│       │       │   ├── ic_personal_black.xml
+│       │       │   ├── ic_personal_white.xml
+│       │       │   ├── ic_power_blue.xml
+│       │       │   ├── ic_power_grey.xml
+│       │       │   ├── ic_power_orange.xml
+│       │       │   ├── ic_purchase_history_white.xml
+│       │       │   ├── ic_search_gray.xml
+│       │       │   ├── ic_search_white.xml
+│       │       │   ├── ic_servers_back.xml
+│       │       │   ├── ic_setting_black.xml
+│       │       │   ├── ic_sort_orange.xml
+│       │       │   ├── ic_sort_white.xml
+│       │       │   ├── ic_to_top_black.xml
+│       │       │   ├── paid_home_bg.xml
+│       │       │   ├── selector_apply_button.xml
+│       │       │   ├── selector_button_connection.xml
+│       │       │   ├── selector_drawer.xml
+│       │       │   ├── selector_paid_button.xml
+│       │       │   ├── selector_primary_button.xml
+│       │       │   ├── selector_red_button.xml
+│       │       │   ├── selector_vpn_item.xml
+│       │       │   ├── skeleton_background.xml
+│       │       │   ├── skeleton_background_circle.xml
+│       │       │   └── splash_logo.png
+│       │       ├── drawable-night
+│       │       │   ├── bg_ad_border.xml
+│       │       │   └── border_data.xml
+│       │       ├── drawable-v21
+│       │       │   ├── selector_apply_button.xml
+│       │       │   ├── selector_paid_button.xml
+│       │       │   ├── selector_primary_button.xml
+│       │       │   ├── selector_red_button.xml
+│       │       │   └── selector_vpn_item.xml
+│       │       ├── drawable-vi
+│       │       │   ├── add_vpn_connection.jpg
+│       │       │   └── connected_vpn.jpg
+│       │       ├── layout
+│       │       │   ├── activity_activate.xml
+│       │       │   ├── activity_detail.xml
+│       │       │   ├── activity_forgot_pass.xml
+│       │       │   ├── activity_l2tp_connect.xml
+│       │       │   ├── activity_login.xml
+│       │       │   ├── activity_main.xml
+│       │       │   ├── activity_paid_server.xml
+│       │       │   ├── activity_reset_pass.xml
+│       │       │   ├── activity_server.xml
+│       │       │   ├── activity_sign_up.xml
+│       │       │   ├── activity_splash.xml
+│       │       │   ├── dialog_app_selection.xml
+│       │       │   ├── dialog_vpn_protocol_selection.xml
+│       │       │   ├── fragment_about.xml
+│       │       │   ├── fragment_buy_data.xml
+│       │       │   ├── fragment_change_pass.xml
+│       │       │   ├── fragment_help.xml
+│       │       │   ├── fragment_home.xml
+│       │       │   ├── fragment_notification_setting.xml
+│       │       │   ├── fragment_paid_server_home.xml
+│       │       │   ├── fragment_personal.xml
+│       │       │   ├── fragment_privacy_policy.xml
+│       │       │   ├── fragment_profile.xml
+│       │       │   ├── fragment_purchase_history.xml
+│       │       │   ├── fragment_server_list.xml
+│       │       │   ├── fragment_setting.xml
+│       │       │   ├── fragment_status.xml
+│       │       │   ├── header_drawer.xml
+│       │       │   ├── item_app_selection.xml
+│       │       │   ├── item_line.xml
+│       │       │   ├── item_native_ad.xml
+│       │       │   ├── item_paid_vpn.xml
+│       │       │   ├── item_purchase_history.xml
+│       │       │   ├── item_session.xml
+│       │       │   ├── item_sku_details.xml
+│       │       │   ├── item_spinner.xml
+│       │       │   ├── item_vpn.xml
+│       │       │   ├── layout_connect_use_protocol_dialog.xml
+│       │       │   ├── layout_copy_bottom_dialog.xml
+│       │       │   ├── layout_data_chart.xml
+│       │       │   ├── layout_error.xml
+│       │       │   ├── layout_filter_dialog.xml
+│       │       │   ├── layout_loading_center.xml
+│       │       │   ├── layout_loading_dialog.xml
+│       │       │   ├── layout_loading_paid.xml
+│       │       │   ├── layout_message_dialog.xml
+│       │       │   ├── layout_no_network.xml
+│       │       │   ├── layout_session_list.xml
+│       │       │   └── layout_sort_bottom_dialog.xml
+│       │       ├── layout-land
+│       │       │   └── fragment_status.xml
+│       │       ├── layout-night
+│       │       │   └── dialog_app_selection.xml
+│       │       ├── layout-v28
+│       │       │   └── item_sku_details.xml
+│       │       ├── menu
+│       │       │   ├── bottom_nav_menu.xml
+│       │       │   ├── menu_bottom_nav.xml
+│       │       │   ├── menu_main.xml
+│       │       │   └── menu_navigation.xml
+│       │       ├── mipmap-hdpi
+│       │       │   └── ic_launcher.png
+│       │       ├── mipmap-mdpi
+│       │       │   └── ic_launcher.png
+│       │       ├── mipmap-xhdpi
+│       │       │   └── ic_launcher.png
+│       │       ├── mipmap-xxhdpi
+│       │       │   └── ic_launcher.png
+│       │       ├── mipmap-xxxhdpi
+│       │       │   └── ic_launcher.png
+│       │       ├── navigation
+│       │       │   └── mobile_navigation.xml
+│       │       ├── raw
+│       │       │   └── privacy_policy.html
+│       │       ├── values
+│       │       │   ├── colors.xml
+│       │       │   ├── dimen.xml
+│       │       │   ├── list-time-zones.xml
+│       │       │   ├── reference.xml
+│       │       │   ├── strings.xml
+│       │       │   └── styles.xml
+│       │       ├── values-night
+│       │       │   └── colors.xml
+│       │       ├── values-v35
+│       │       │   └── styles.xml
+│       │       ├── values-vi
+│       │       │   └── strings.xml
+│       │       └── xml
+│       │           ├── network_security_config.xml
+│       │           └── remote_config_defaults.xml
+│       ├── pro
+│       │   └── res
+│       │       ├── mipmap-hdpi
+│       │       │   └── ic_launcher.png
+│       │       ├── mipmap-mdpi
+│       │       │   └── ic_launcher.png
+│       │       ├── mipmap-xhdpi
+│       │       │   └── ic_launcher.png
+│       │       ├── mipmap-xxhdpi
+│       │       │   └── ic_launcher.png
+│       │       ├── mipmap-xxxhdpi
+│       │       │   └── ic_launcher.png
+│       │       ├── raw
+│       │       │   └── privacy_policy.html
+│       │       └── values
+│       │           └── strings.xml
+│       └── test
+│           └── java
+│               └── vn
+│                   └── unlimit
+│                       └── vpngate
+│                           └── ExampleUnitTest.kt
+├── approved-oss-list.md
+├── build.gradle
+├── gradle
+│   └── wrapper
+│       ├── gradle-wrapper.jar
+│       └── gradle-wrapper.properties
+├── gradle.properties
+├── gradlew
+├── gradlew.bat
+├── keyStore
+│   └── release.jks.gpg
+├── misc
+│   ├── feature-graphic.psd
+│   ├── feature-graphic_en.png
+│   ├── feature-graphic_vipng.png
+│   ├── ic_laucher.png
+│   ├── ic_laucher.psd
+│   ├── ic_laucher_ios.png
+│   └── ic_laucher_pro.png
+├── server-setup
+│   ├── README.md
+│   └── nat66
+│       ├── 90-nat66-tap.rules
+│       ├── dnsmasq.conf
+│       ├── ip6-nat.conf
+│       ├── ip6-pin.service
+│       ├── ip6-pin.sh
+│       ├── nat66-online.sh
+│       ├── nat66-restore.service
+│       ├── nat66-rules.sh
+│       ├── ndppd.conf
+│       ├── radvd.conf
+│       ├── setup.sh
+│       ├── sysctl-ipv4.conf
+│       └── sysctl-ipv6.conf
+├── settings.gradle
+└── tree.txt
+
+75 directories, 308 files
