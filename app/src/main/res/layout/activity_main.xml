@@ -1,71 +1,87 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.drawerlayout.widget.DrawerLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
-    xmlns:tools="http://schemas.android.com/tools"
-    android:id="@+id/activity_main_drawer"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="#0F172A"
-    tools:openDrawer="end">
-
-    <RelativeLayout
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="#0F172A">
-
-        <androidx.appcompat.widget.Toolbar
-            android:id="@+id/toolbar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="#0B1120"
-            android:elevation="4dp"
-            android:minHeight="?attr/actionBarSize"
-            android:theme="@style/AppTheme"
-            app:popupTheme="@style/AppTheme.PopupOverlay"
-            app:titleTextAppearance="@style/Toolbar.TitleText"
-            app:titleTextColor="#F8FAFC" />
-
-        <FrameLayout
-            android:id="@+id/frame_content"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:layout_above="@id/ad_container_home"
-            android:layout_marginTop="?attr/actionBarSize"
-            android:background="#0F172A" />
-
-        <include
-            android:id="@+id/inc_error"
-            layout="@layout/layout_error" />
-
-        <include
-            android:id="@+id/inc_loading"
-            layout="@layout/layout_loading_center" />
-
-        <include
-            android:id="@+id/inc_no_network"
-            layout="@layout/layout_no_network" />
-
-        <RelativeLayout
-            android:id="@+id/ad_container_home"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_alignParentBottom="true"
-            android:gravity="center_horizontal" />
-
-    </RelativeLayout>
-
-    <!-- Left Menu Drawer Dark -->
-    <com.google.android.material.navigation.NavigationView
-        android:id="@+id/nav_main"
-        android:layout_width="wrap_content"
-        android:layout_height="match_parent"
-        android:layout_gravity="start"
-        android:background="#0B1120"
-        android:maxWidth="260dp"
-        app:headerLayout="@layout/header_drawer"
-        app:insetForeground="@android:color/transparent"
-        app:itemBackground="@drawable/selector_drawer"
-        app:itemIconTint="#94A3B8"
-        app:itemTextColor="#F8FAFC"
-        app:menu="@menu/menu_navigation" />
-</androidx.drawerlayout.widget.DrawerLayout>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+xmlns:app="http://schemas.android.com/apk/res-auto"
+android:id="@+id/activity_main_root"
+android:layout_width="match_parent"
+android:layout_height="match_parent"
+android:background="#0F172A"
+android:orientation="vertical">
+​<!-- 1. HEADER / TOOLBAR -->
+<androidx.appcompat.widget.Toolbar
+android:id="@+id/toolbar"
+android:layout_width="match_parent"
+android:layout_height="wrap_content"
+android:background="#0B1120"
+android:elevation="4dp"
+android:minHeight="?attr/actionBarSize"
+android:paddingStart="4dp"
+android:paddingEnd="8dp"
+android:theme="@style/AppTheme"
+app:contentInsetStartWithNavigation="0dp"
+app:popupTheme="@style/AppTheme.PopupOverlay"
+app:titleTextAppearance="@style/Toolbar.TitleText"
+app:titleTextColor="#F8FAFC" />
+​<!-- Garis pemisah halus di bawah Toolbar -->
+<View
+android:layout_width="match_parent"
+android:layout_height="1dp"
+android:background="#1E293B" />
+​<!-- 2. AREA KONTEN UTAMA & OVERLAY STATUS -->
+<FrameLayout
+android:layout_width="match_parent"
+android:layout_height="0dp"
+android:layout_weight="1"
+android:background="#0F172A">
+​<!-- Kontainer Fragment (Home / Status / Setting) -->
+<FrameLayout
+android:id="@+id/frame_content"
+android:layout_width="match_parent"
+android:layout_height="match_parent"
+android:background="#0F172A" />
+​<!-- State Overlay: Tidak menutupi Toolbar maupun Bottom Navigation -->
+<include
+android:id="@+id/inc_error"
+layout="@layout/layout_error"
+android:layout_width="match_parent"
+android:layout_height="match_parent" />
+​<include
+android:id="@+id/inc_loading"
+layout="@layout/layout_loading_center"
+android:layout_width="match_parent"
+android:layout_height="match_parent" />
+​<include
+android:id="@+id/inc_no_network"
+layout="@layout/layout_no_network"
+android:layout_width="match_parent"
+android:layout_height="match_parent" />
+</FrameLayout>
+​<!-- Slot Ad Container (Tersembunyi / Bebas Iklan) -->
+<RelativeLayout
+android:id="@+id/ad_container_home"
+android:layout_width="match_parent"
+android:layout_height="wrap_content"
+android:gravity="center_horizontal"
+android:visibility="gone" />
+​<!-- Garis pemisah halus di atas Bottom Navigation -->
+<View
+android:id="@+id/divider_bottom_nav"
+android:layout_width="match_parent"
+android:layout_height="1dp"
+android:background="#1E293B" />
+​<!-- 3. BOTTOM NAVIGATION BAR MODERN -->
+<com.google.android.material.bottomnavigation.BottomNavigationView
+android:id="@+id/bottom_nav"
+android:layout_width="match_parent"
+android:layout_height="wrap_content"
+android:background="#0B1120"
+android:clipToPadding="false"
+android:elevation="8dp"
+app:itemActiveIndicatorStyle="@null"
+app:itemIconSize="22dp"
+app:itemIconTint="@color/selector_bottom_nav"
+app:itemPaddingBottom="8dp"
+app:itemPaddingTop="8dp"
+app:itemTextColor="@color/selector_bottom_nav"
+app:labelVisibilityMode="labeled"
+app:menu="@menu/menu_navigation" />
+​</LinearLayout>
