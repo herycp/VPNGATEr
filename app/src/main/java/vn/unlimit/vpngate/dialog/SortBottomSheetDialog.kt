@@ -1,12 +1,12 @@
 package vn.unlimit.vpngate.dialog
 
 import android.app.Dialog
+import android.graphics.Color
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.RadioGroup
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -14,11 +14,7 @@ import vn.unlimit.vpngate.R
 import vn.unlimit.vpngate.databinding.LayoutSortBottomDialogBinding
 import vn.unlimit.vpngate.models.VPNGateConnectionList
 
-/**
- * Created by hoangnd on 1/31/2018.
- */
-class SortBottomSheetDialog : BottomSheetDialogFragment(), RadioGroup.OnCheckedChangeListener,
-    View.OnClickListener {
+class SortBottomSheetDialog : BottomSheetDialogFragment(), View.OnClickListener {
     private var mSortProperty: String? = null
     private var mSortType = VPNGateConnectionList.ORDER.ASC
     private var onApplyClickListener: OnApplyClickListener? = null
@@ -31,19 +27,15 @@ class SortBottomSheetDialog : BottomSheetDialogFragment(), RadioGroup.OnCheckedC
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val dialog =
-            BottomSheetDialog(requireActivity())
-
+        val dialog = BottomSheetDialog(requireActivity())
         dialog.setOnShowListener { dia ->
             val d = dia as BottomSheetDialog
-            val bottomSheet =
-                d.findViewById<FrameLayout>(com.google.android.material.R.id.design_bottom_sheet)
-            BottomSheetBehavior.from(
-                bottomSheet!!
-            ).state = BottomSheetBehavior.STATE_EXPANDED
+            val bottomSheet = d.findViewById<FrameLayout>(
+                com.google.android.material.R.id.design_bottom_sheet
+            ) ?: return@setOnShowListener
+            bottomSheet.setBackgroundColor(Color.TRANSPARENT)
+            BottomSheetBehavior.from(bottomSheet).state = BottomSheetBehavior.STATE_EXPANDED
         }
-
-        //
         return dialog
     }
 
@@ -52,67 +44,51 @@ class SortBottomSheetDialog : BottomSheetDialogFragment(), RadioGroup.OnCheckedC
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        binding = LayoutSortBottomDialogBinding.inflate(layoutInflater)
+        binding = LayoutSortBottomDialogBinding.inflate(inflater, container, false)
         binding.btnApply.setOnClickListener(this)
-        fillRadioGroup()
-        binding.rdgSortProperty.setOnCheckedChangeListener(this)
-        binding.rdgSortProperty2.setOnCheckedChangeListener(this)
-        binding.rdgSortType.setOnCheckedChangeListener(this)
+        fillSelection()
+
+        binding.chipGroupProperty.setOnCheckedStateChangeListener { _, checkedIds ->
+            mSortProperty = when (checkedIds.firstOrNull()) {
+                R.id.radio_session -> VPNGateConnectionList.SortProperty.SESSION
+                R.id.radio_country -> VPNGateConnectionList.SortProperty.COUNTRY
+                R.id.radio_speed -> VPNGateConnectionList.SortProperty.SPEED
+                R.id.radio_ping -> VPNGateConnectionList.SortProperty.PING
+                R.id.radio_uptime -> VPNGateConnectionList.SortProperty.UPTIME
+                R.id.radio_score -> VPNGateConnectionList.SortProperty.SCORE
+                else -> ""
+            }
+        }
+
+        binding.chipGroupSortType.setOnCheckedStateChangeListener { _, checkedIds ->
+            mSortType = if (checkedIds.firstOrNull() == R.id.radio_sort_type_desc) {
+                VPNGateConnectionList.ORDER.DESC
+            } else {
+                VPNGateConnectionList.ORDER.ASC
+            }
+        }
         return binding.root
     }
 
-    private fun fillRadioGroup() {
-        //Fill property radio group
+    private fun fillSelection() {
         when (mSortProperty) {
-            VPNGateConnectionList.SortProperty.SESSION -> binding.rdgSortProperty.check(R.id.radio_session)
-            VPNGateConnectionList.SortProperty.COUNTRY -> binding.rdgSortProperty.check(R.id.radio_country)
-            VPNGateConnectionList.SortProperty.SPEED -> binding.rdgSortProperty.check(R.id.radio_speed)
-            VPNGateConnectionList.SortProperty.PING -> binding.rdgSortProperty2.check(R.id.radio_ping)
-            VPNGateConnectionList.SortProperty.SCORE -> binding.rdgSortProperty2.check(R.id.radio_score)
-            VPNGateConnectionList.SortProperty.UPTIME -> binding.rdgSortProperty2.check(R.id.radio_uptime)
-            else -> {}
+            VPNGateConnectionList.SortProperty.SESSION -> binding.chipGroupProperty.check(R.id.radio_session)
+            VPNGateConnectionList.SortProperty.COUNTRY -> binding.chipGroupProperty.check(R.id.radio_country)
+            VPNGateConnectionList.SortProperty.SPEED -> binding.chipGroupProperty.check(R.id.radio_speed)
+            VPNGateConnectionList.SortProperty.PING -> binding.chipGroupProperty.check(R.id.radio_ping)
+            VPNGateConnectionList.SortProperty.SCORE -> binding.chipGroupProperty.check(R.id.radio_score)
+            VPNGateConnectionList.SortProperty.UPTIME -> binding.chipGroupProperty.check(R.id.radio_uptime)
         }
-        //Fill type radio group
-        if (mSortType == VPNGateConnectionList.ORDER.DESC) {
-            binding.rdgSortType.check(R.id.radio_sort_type_desc)
-        } else {
-            binding.rdgSortType.check(R.id.radio_sort_type_asc)
-        }
-    }
 
-    override fun onCheckedChanged(radioGroup: RadioGroup, checkedId: Int) {
-        if (radioGroup == binding.rdgSortProperty || radioGroup == binding.rdgSortProperty2) {
-            when (checkedId) {
-                R.id.radio_session -> mSortProperty = VPNGateConnectionList.SortProperty.SESSION
-                R.id.radio_country -> mSortProperty = VPNGateConnectionList.SortProperty.COUNTRY
-                R.id.radio_speed -> mSortProperty = VPNGateConnectionList.SortProperty.SPEED
-                R.id.radio_ping -> mSortProperty = VPNGateConnectionList.SortProperty.PING
-                R.id.radio_uptime -> mSortProperty = VPNGateConnectionList.SortProperty.UPTIME
-                R.id.radio_score -> mSortProperty = VPNGateConnectionList.SortProperty.SCORE
-                else -> {}
-            }
-            binding.rdgSortProperty.setOnCheckedChangeListener(null)
-            binding.rdgSortProperty2.setOnCheckedChangeListener(null)
-            if (radioGroup == binding.rdgSortProperty) {
-                binding.rdgSortProperty2.clearCheck()
-            } else {
-                binding.rdgSortProperty.clearCheck()
-            }
-            binding.rdgSortProperty.setOnCheckedChangeListener(this)
-            binding.rdgSortProperty2.setOnCheckedChangeListener(this)
-        } else if (radioGroup == binding.rdgSortType) {
-            mSortType = if (checkedId == R.id.radio_sort_type_asc) {
-                VPNGateConnectionList.ORDER.ASC
-            } else {
-                VPNGateConnectionList.ORDER.DESC
-            }
+        if (mSortType == VPNGateConnectionList.ORDER.DESC) {
+            binding.chipGroupSortType.check(R.id.radio_sort_type_desc)
+        } else {
+            binding.chipGroupSortType.check(R.id.radio_sort_type_asc)
         }
     }
 
     fun setOnApplyClickListener(inOnApplyClickListener: OnApplyClickListener?) {
-        if ("" != mSortProperty) {
-            onApplyClickListener = inOnApplyClickListener
-        }
+        onApplyClickListener = inOnApplyClickListener
     }
 
     override fun onClick(view: View) {
@@ -132,12 +108,12 @@ class SortBottomSheetDialog : BottomSheetDialogFragment(), RadioGroup.OnCheckedC
         const val TAG = "SortBottomSheetDialog"
 
         fun newInstance(sortProperty: String?, sortType: Int): SortBottomSheetDialog {
-            val sortBottomSheetDialog = SortBottomSheetDialog()
-            val args = Bundle()
-            args.putString(PROPERTY_KEY, sortProperty)
-            args.putInt(TYPE_KEY, sortType)
-            sortBottomSheetDialog.arguments = args
-            return sortBottomSheetDialog
+            return SortBottomSheetDialog().apply {
+                arguments = Bundle().apply {
+                    putString(PROPERTY_KEY, sortProperty)
+                    putInt(TYPE_KEY, sortType)
+                }
+            }
         }
     }
 }

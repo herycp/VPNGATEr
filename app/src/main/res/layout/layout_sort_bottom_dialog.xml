@@ -1,168 +1,195 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/background"
+    android:background="@drawable/bg_bottom_sheet_modern"
     android:orientation="vertical"
-    android:theme="@style/AppTheme.BottomSheetDialog">
+    android:paddingStart="20dp"
+    android:paddingTop="12dp"
+    android:paddingEnd="20dp"
+    android:paddingBottom="24dp">
 
+    <!-- Drag Handle Bar -->
+    <View
+        android:layout_width="40dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginBottom="16dp"
+        android:background="#334155" />
+
+    <!-- Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/colorOverlay"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp">
+        android:layout_marginBottom="16dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="30dp"
-            android:layout_height="30dp"
-            android:layout_gravity="center_vertical"
-            android:src="@drawable/ic_sort_orange" />
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:contentDescription="@string/sort"
+            android:src="@drawable/ic_sort_orange"
+            app:tint="#3B82F6" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:padding="10dp"
-            android:text="@string/sort" />
+            android:layout_marginStart="10dp"
+            android:text="@string/sort"
+            android:textColor="#F8FAFC"
+            android:textSize="18sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
-    <LinearLayout
-        android:layout_width="match_parent"
+    <!-- 1. Urutkan Berdasarkan -->
+    <TextView
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingBottom="5dp"
-        android:paddingLeft="10dp"
-        android:paddingRight="10dp"
-        android:paddingTop="5dp">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/sort_property"
-                android:theme="@style/label" />
-
-            <RadioGroup
-                android:id="@+id/rdg_sort_property"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
-
-                <RadioButton
-                    android:id="@+id/radio_speed"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:buttonTint="@drawable/checkbox_tint"
-                    android:text="@string/speed" />
-
-                <RadioButton
-                    android:id="@+id/radio_session"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:buttonTint="@drawable/checkbox_tint"
-                    android:text="@string/session" />
-
-                <RadioButton
-                    android:id="@+id/radio_country"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:buttonTint="@drawable/checkbox_tint"
-                    android:text="@string/country" />
-
-            </RadioGroup>
-
-            <RadioGroup
-                android:id="@+id/rdg_sort_property2"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
-
-                <RadioButton
-                    android:id="@+id/radio_ping"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:buttonTint="@drawable/checkbox_tint"
-                    android:text="@string/ping" />
-
-                <RadioButton
-                    android:id="@+id/radio_score"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:buttonTint="@drawable/checkbox_tint"
-                    android:text="@string/score_short" />
-
-                <RadioButton
-                    android:id="@+id/radio_uptime"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:buttonTint="@drawable/checkbox_tint"
-                    android:text="@string/uptime" />
-            </RadioGroup>
-        </LinearLayout>
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginBottom="5dp"
-            android:layout_marginTop="5dp"
-            android:background="@color/lineColor" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/sort_type"
-                android:theme="@style/label" />
-
-            <RadioGroup
-                android:id="@+id/rdg_sort_type"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
-
-                <RadioButton
-                    android:id="@+id/radio_sort_type_asc"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:buttonTint="@drawable/checkbox_tint"
-                    android:text="@string/sort_asc" />
-
-                <RadioButton
-                    android:id="@+id/radio_sort_type_desc"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:buttonTint="@drawable/checkbox_tint"
-                    android:text="@string/sort_desc" />
-            </RadioGroup>
-        </LinearLayout>
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
         android:layout_marginBottom="10dp"
-        android:orientation="vertical">
+        android:text="@string/sort_property"
+        android:textColor="#94A3B8"
+        android:textSize="12sp"
+        android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/btn_apply"
+    <com.google.android.material.chip.ChipGroup
+        android:id="@+id/chip_group_property"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="20dp"
+        app:chipSpacingHorizontal="8dp"
+        app:chipSpacingVertical="8dp"
+        app:selectionRequired="false"
+        app:singleSelection="true">
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/radio_speed"
+            style="@style/Widget.MaterialComponents.Chip.Choice"
             android:layout_width="wrap_content"
-            android:layout_height="35dp"
-            android:layout_gravity="end"
-            android:layout_marginEnd="10dp"
-            android:background="@drawable/selector_apply_button"
-            android:padding="5dp"
-            android:text="@string/apply"
-            android:textAllCaps="false"
-            android:textColor="@color/colorWhite" />
-    </LinearLayout>
+            android:layout_height="wrap_content"
+            android:text="@string/speed"
+            android:textColor="#F8FAFC"
+            app:chipBackgroundColor="#1E293B"
+            app:chipCornerRadius="12dp"
+            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeWidth="1dp" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/radio_ping"
+            style="@style/Widget.MaterialComponents.Chip.Choice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/ping"
+            android:textColor="#F8FAFC"
+            app:chipBackgroundColor="#1E293B"
+            app:chipCornerRadius="12dp"
+            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeWidth="1dp" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/radio_country"
+            style="@style/Widget.MaterialComponents.Chip.Choice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/country"
+            android:textColor="#F8FAFC"
+            app:chipBackgroundColor="#1E293B"
+            app:chipCornerRadius="12dp"
+            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeWidth="1dp" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/radio_session"
+            style="@style/Widget.MaterialComponents.Chip.Choice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/session"
+            android:textColor="#F8FAFC"
+            app:chipBackgroundColor="#1E293B"
+            app:chipCornerRadius="12dp"
+            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeWidth="1dp" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/radio_score"
+            style="@style/Widget.MaterialComponents.Chip.Choice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/score_short"
+            android:textColor="#F8FAFC"
+            app:chipBackgroundColor="#1E293B"
+            app:chipCornerRadius="12dp"
+            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeWidth="1dp" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/radio_uptime"
+            style="@style/Widget.MaterialComponents.Chip.Choice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/uptime"
+            android:textColor="#F8FAFC"
+            app:chipBackgroundColor="#1E293B"
+            app:chipCornerRadius="12dp"
+            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeWidth="1dp" />
+    </com.google.android.material.chip.ChipGroup>
+
+    <!-- 2. Arah Urutan -->
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:text="@string/sort_type"
+        android:textColor="#94A3B8"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <com.google.android.material.chip.ChipGroup
+        android:id="@+id/chip_group_sort_type"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="22dp"
+        app:chipSpacingHorizontal="10dp"
+        app:selectionRequired="true"
+        app:singleSelection="true">
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/radio_sort_type_asc"
+            style="@style/Widget.MaterialComponents.Chip.Choice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="@string/sort_asc"
+            android:textColor="#F8FAFC"
+            app:chipBackgroundColor="#1E293B"
+            app:chipCornerRadius="12dp"
+            app:chipStrokeColor="#10B981"
+            app:chipStrokeWidth="1dp" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/radio_sort_type_desc"
+            style="@style/Widget.MaterialComponents.Chip.Choice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/sort_desc"
+            android:textColor="#F8FAFC"
+            app:chipBackgroundColor="#1E293B"
+            app:chipCornerRadius="12dp"
+            app:chipStrokeColor="#10B981"
+            app:chipStrokeWidth="1dp" />
+    </com.google.android.material.chip.ChipGroup>
+
+    <!-- Tombol Apply Penuh -->
+    <Button
+        android:id="@+id/btn_apply"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:background="@drawable/bg_btn_connect_hero"
+        android:text="@string/apply"
+        android:textAllCaps="false"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
+        android:textStyle="bold" />
 </LinearLayout>

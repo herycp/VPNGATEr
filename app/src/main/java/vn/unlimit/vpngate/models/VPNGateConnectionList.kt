@@ -137,8 +137,21 @@ class VPNGateConnectionList : Parcelable {
 
     private fun getWhereQuery(): String {
         var whereQuery = ""
+        if (!filter?.country.isNullOrBlank()) {
+            val countryQuery = filter!!.country!!
+                .trim()
+                .lowercase(Locale.getDefault())
+                .replace("'", "''")
+            whereQuery = appendQuery(
+                whereQuery,
+                "(LOWER(countryLong) LIKE '%$countryQuery%' OR LOWER(countryShort) = '$countryQuery')"
+            )
+        }
         if (filter?.ping != null) {
-            whereQuery = "ping ${getOperator(filter!!.pingFilterOperator)} ${filter!!.ping}"
+            whereQuery = appendQuery(
+                whereQuery,
+                "ping ${getOperator(filter!!.pingFilterOperator)} ${filter!!.ping}"
+            )
         }
         if (filter?.speed != null) {
             val speedInMb = filter!!.speed!! * 1024 * 1024
@@ -232,6 +245,8 @@ class VPNGateConnectionList : Parcelable {
     }
 
     class Filter {
+        var country: String? = null
+
         var isShowTCP: Boolean = true
         var isShowUDP: Boolean = true
         var isShowL2TP: Boolean = true

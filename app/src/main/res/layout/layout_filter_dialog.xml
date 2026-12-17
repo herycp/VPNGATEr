@@ -1,265 +1,310 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/background"
+    android:background="@drawable/bg_bottom_sheet_modern"
     android:orientation="vertical"
-    android:theme="@style/AppTheme.BottomSheetDialog">
+    android:paddingStart="20dp"
+    android:paddingTop="12dp"
+    android:paddingEnd="20dp"
+    android:paddingBottom="24dp">
 
+    <!-- Drag Handle Bar -->
+    <View
+        android:layout_width="40dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginBottom="16dp"
+        android:background="#334155" />
+
+    <!-- Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/colorOverlay"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp">
+        android:layout_marginBottom="16dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="30dp"
-            android:layout_height="30dp"
-            android:layout_gravity="center_vertical"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
             android:contentDescription="@string/filter"
-            android:src="@drawable/ic_filter_orange" />
+            android:src="@drawable/ic_filter_white"
+            app:tint="#3B82F6" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:padding="10dp"
-            android:text="@string/filter" />
+            android:layout_marginStart="10dp"
+            android:text="@string/filter"
+            android:textColor="#F8FAFC"
+            android:textSize="18sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- 1. Filter Negara -->
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:text="Negara (Country)"
+        android:textColor="#94A3B8"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <EditText
+        android:id="@+id/edt_filter_country"
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:layout_marginBottom="16dp"
+        android:background="@drawable/bg_input_dark"
+        android:hint="Contoh: Japan, JP, Indonesia, US"
+        android:imeOptions="actionDone"
+        android:inputType="text"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:singleLine="true"
+        android:textColor="#F8FAFC"
+        android:textColorHint="#64748B"
+        android:textSize="14sp" />
+
+    <!-- 2. Filter Protokol (Modern Chips) -->
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:text="@string/filter_server_protocol"
+        android:textColor="#94A3B8"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <com.google.android.material.chip.ChipGroup
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="16dp"
+        app:chipSpacingHorizontal="8dp"
+        app:chipSpacingVertical="6dp">
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chb_filter_tcp"
+            style="@style/Widget.MaterialComponents.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="TCP"
+            android:textColor="#F8FAFC"
+            app:checkedIconTint="#FFFFFF"
+            app:chipBackgroundColor="#1E293B"
+            app:chipCornerRadius="12dp"
+            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeWidth="1dp" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chb_filter_udp"
+            style="@style/Widget.MaterialComponents.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="UDP"
+            android:textColor="#F8FAFC"
+            app:checkedIconTint="#FFFFFF"
+            app:chipBackgroundColor="#1E293B"
+            app:chipCornerRadius="12dp"
+            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeWidth="1dp" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chb_filter_sstp"
+            style="@style/Widget.MaterialComponents.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="MS-SSTP"
+            android:textColor="#F8FAFC"
+            app:checkedIconTint="#FFFFFF"
+            app:chipBackgroundColor="#1E293B"
+            app:chipCornerRadius="12dp"
+            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeWidth="1dp" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chb_filter_l2tp"
+            style="@style/Widget.MaterialComponents.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="L2TP"
+            android:textColor="#F8FAFC"
+            app:checkedIconTint="#FFFFFF"
+            app:chipBackgroundColor="#1E293B"
+            app:chipCornerRadius="12dp"
+            app:chipStrokeColor="#3B82F6"
+            app:chipStrokeWidth="1dp" />
+    </com.google.android.material.chip.ChipGroup>
+
+    <!-- 3. Filter Ping -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingLeft="10dp"
-        android:paddingTop="5dp"
-        android:paddingRight="10dp"
-        android:paddingBottom="5dp">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/filter_server_protocol"
-                android:theme="@style/label" />
-
-            <androidx.appcompat.widget.AppCompatCheckBox
-                android:id="@+id/chb_filter_tcp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:buttonTint="@drawable/checkbox_tint"
-                android:text="@string/show_tcp_server" />
-
-            <androidx.appcompat.widget.AppCompatCheckBox
-                android:id="@+id/chb_filter_udp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:buttonTint="@drawable/checkbox_tint"
-                android:text="@string/show_udp_server" />
-
-            <androidx.appcompat.widget.AppCompatCheckBox
-                android:id="@+id/chb_filter_l2tp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:buttonTint="@drawable/checkbox_tint"
-                android:text="@string/show_l2tp_server" />
-            <androidx.appcompat.widget.AppCompatCheckBox
-                android:id="@+id/chb_filter_sstp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:buttonTint="@drawable/checkbox_tint"
-                android:text="@string/show_sstp_server" />
-        </LinearLayout>
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="5dp"
-            android:layout_marginBottom="5dp"
-            android:background="@color/lineColor" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_weight="2"
-                android:text="@string/ping"
-                android:theme="@style/label" />
-
-            <androidx.appcompat.widget.AppCompatSpinner
-                android:id="@+id/spinner_ping_operator"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_marginLeft="15dp"
-                android:layout_marginRight="15dp"
-                android:layout_weight="2"
-                android:background="@color/colorAccent"
-                android:minWidth="100dp"
-                android:minHeight="30dp"
-                android:popupBackground="@color/colorPrimary"
-                android:popupElevation="3dp"
-                tools:ignore="UnusedAttribute" />
-
-            <EditText
-                android:id="@+id/txt_ping"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_weight="4"
-                android:autofillHints="@string/ping"
-                android:hint="@string/ping"
-                android:backgroundTint="@color/colorTextPrimary"
-                android:inputType="number"
-                android:paddingStart="7dp"
-                android:paddingEnd="7dp" />
-        </LinearLayout>
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="5dp"
-            android:layout_marginBottom="5dp"
-            android:background="@color/lineColor" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_weight="2"
-                android:text="@string/speed"
-                android:theme="@style/label" />
-
-            <androidx.appcompat.widget.AppCompatSpinner
-                android:id="@+id/spinner_speed_operator"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_marginLeft="15dp"
-                android:layout_marginRight="15dp"
-                android:layout_weight="2"
-                android:background="@color/colorAccent"
-                android:minWidth="100dp"
-                android:minHeight="30dp"
-                android:popupBackground="@color/colorPrimary"
-                android:popupElevation="3dp"
-                tools:ignore="UnusedAttribute" />
-
-            <EditText
-                android:id="@+id/txt_speed"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_weight="4"
-                android:autofillHints="@string/speed"
-                android:backgroundTint="@color/colorTextPrimary"
-                android:hint="@string/speed"
-                android:inputType="number"
-                android:paddingStart="7dp"
-                android:paddingEnd="7dp" />
-        </LinearLayout>
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="5dp"
-            android:layout_marginBottom="5dp"
-            android:background="@color/lineColor" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_weight="2"
-                android:text="@string/session"
-                android:theme="@style/label" />
-
-            <androidx.appcompat.widget.AppCompatSpinner
-                android:id="@+id/spinner_session_operator"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_marginLeft="15dp"
-                android:layout_marginRight="15dp"
-                android:layout_weight="2"
-                android:background="@color/colorAccent"
-                android:minWidth="100dp"
-                android:minHeight="30dp"
-                android:popupBackground="@color/colorPrimary"
-                android:popupElevation="3dp"
-                tools:ignore="UnusedAttribute" />
-
-            <EditText
-                android:id="@+id/txt_session"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_weight="4"
-                android:autofillHints="@string/session"
-                android:hint="@string/session"
-                android:inputType="number"
-                android:backgroundTint="@color/colorTextPrimary"
-                android:paddingStart="7dp"
-                android:paddingEnd="7dp" />
-        </LinearLayout>
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
         android:layout_marginBottom="10dp"
-        android:gravity="end"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="2.2"
+            android:text="@string/ping"
+            android:textColor="#CBD5E1"
+            android:textSize="14sp" />
+
+        <androidx.appcompat.widget.AppCompatSpinner
+            android:id="@+id/spinner_ping_operator"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_marginEnd="10dp"
+            android:layout_weight="2.3"
+            android:background="@drawable/bg_input_dark"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:popupBackground="#1E293B"
+            tools:ignore="UnusedAttribute" />
+
+        <EditText
+            android:id="@+id/txt_ping"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_weight="3.5"
+            android:autofillHints="@string/ping"
+            android:background="@drawable/bg_input_dark"
+            android:hint="ms"
+            android:inputType="number"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:textColor="#F8FAFC"
+            android:textColorHint="#64748B"
+            android:textSize="14sp" />
+    </LinearLayout>
+
+    <!-- 4. Filter Speed -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="2.2"
+            android:text="@string/speed"
+            android:textColor="#CBD5E1"
+            android:textSize="14sp" />
+
+        <androidx.appcompat.widget.AppCompatSpinner
+            android:id="@+id/spinner_speed_operator"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_marginEnd="10dp"
+            android:layout_weight="2.3"
+            android:background="@drawable/bg_input_dark"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:popupBackground="#1E293B"
+            tools:ignore="UnusedAttribute" />
+
+        <EditText
+            android:id="@+id/txt_speed"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_weight="3.5"
+            android:autofillHints="@string/speed"
+            android:background="@drawable/bg_input_dark"
+            android:hint="Mbps"
+            android:inputType="number"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:textColor="#F8FAFC"
+            android:textColorHint="#64748B"
+            android:textSize="14sp" />
+    </LinearLayout>
+
+    <!-- 5. Filter Session -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="20dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="2.2"
+            android:text="@string/session"
+            android:textColor="#CBD5E1"
+            android:textSize="14sp" />
+
+        <androidx.appcompat.widget.AppCompatSpinner
+            android:id="@+id/spinner_session_operator"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_marginEnd="10dp"
+            android:layout_weight="2.3"
+            android:background="@drawable/bg_input_dark"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:popupBackground="#1E293B"
+            tools:ignore="UnusedAttribute" />
+
+        <EditText
+            android:id="@+id/txt_session"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_weight="3.5"
+            android:autofillHints="@string/session"
+            android:background="@drawable/bg_input_dark"
+            android:hint="Jumlah"
+            android:inputType="number"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:textColor="#F8FAFC"
+            android:textColorHint="#64748B"
+            android:textSize="14sp" />
+    </LinearLayout>
+
+    <!-- Action Buttons -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
         android:orientation="horizontal">
 
         <Button
             android:id="@+id/btn_reset"
-            android:layout_width="wrap_content"
-            android:layout_height="35dp"
-            android:layout_gravity="end"
-            android:layout_marginEnd="15dp"
-            android:layout_marginRight="15dp"
-            android:background="@drawable/selector_red_button"
-            android:padding="5dp"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_marginEnd="10dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_input_dark"
             android:text="@string/reset"
             android:textAllCaps="false"
-            android:textColor="@color/colorWhite" />
+            android:textColor="#F87171"
+            android:textSize="14sp"
+            android:textStyle="bold" />
 
         <Button
             android:id="@+id/btn_apply"
-            android:layout_width="wrap_content"
-            android:layout_height="35dp"
-            android:layout_gravity="end"
-            android:layout_marginEnd="10dp"
-            android:layout_marginRight="10dp"
-            android:background="@drawable/selector_apply_button"
-            android:padding="5dp"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1.5"
+            android:background="@drawable/bg_btn_connect_hero"
             android:text="@string/apply"
             android:textAllCaps="false"
-            android:textColor="@color/colorWhite" />
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

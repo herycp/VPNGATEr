@@ -1,0 +1,77 @@
+name: Rename Package, Folders & Schema Total
+
+on:
+  workflow_dispatch:
+    inputs:
+      new_package:
+        description: 'Package & Application ID baru (contoh: com.vpngater.app)'
+        required: true
+        default: 'com.vpngater.app'
+        type: string
+      new_scheme:
+        description: 'URL Scheme baru (contoh: vpngater)'
+        required: true
+        default: 'vpngater'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  rename-total:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 2. Pindahkan Folder & Ganti Semua Referensi Package
+        run: |
+          OLD_PKG="vn.unlimit.vpngate"
+          NEW_PKG="${{ github.event.inputs.new_package }}"
+          NEW_SCHEME="${{ github.event.inputs.new_scheme }}"
+
+          OLD_PATH="app/src/main/java/$(echo $OLD_PKG | tr '.' '/')"
+          NEW_PATH="app/src/main/java/$(echo $NEW_PKG | tr '.' '/')"
+
+          echo "Mengubah $OLD_PKG -> $NEW_PKG"
+          echo "Memindahkan folder $OLD_PATH -> $NEW_PATH"
+
+          # 1. Pindahkan seluruh isi folder source code ke struktur folder baru
+          if [ -d "$OLD_PATH" ]; then
+            mkdir -p "$NEW_PATH"
+            cp -a "$OLD_PATH"/. "$NEW_PATH"/
+            rm -rf "$OLD_PATH"
+            # Bersihkan folder induk kosong (vn/unlimit, vn)
+            find app/src/main/java -type d -empty -delete
+          fi
+
+          # 2. Ganti seluruh kemunculan vn.unlimit.vpngate di file Kotlin, Java, XML, Gradle, ProGuard
+          find app -type f \( -name "*.kt" -o -name "*.java" -o -name "*.xml" -o -name "*.gradle" -o -name "*.gradle.kts" -o -name "*.pro" \) -print0 | \
+            xargs -0 sed -i "s/${OLD_PKG//./\\.}/$NEW_PKG/g"
+
+          # 3. Ganti URL scheme & applicationIdSuffix di Manifest dan Gradle
+          if [ -f "app/src/main/AndroidManifest.xml" ]; then
+            sed -i -E "s/android:scheme=\"vpngate\"/android:scheme=\"$NEW_SCHEME\"/g" app/src/main/AndroidManifest.xml
+          fi
+          if [ -f "app/build.gradle" ]; then
+            sed -i -E "s/applicationIdSuffix\s+[\"']\.free[\"']//g" app/build.gradle
+            sed -i -E "s/applicationIdSuffix\s+[\"']\.pro[\"']//g" app/build.gradle
+          fi
+
+          # 4. Pastikan namespace & BuildConfig import juga selaras
+          echo "Selesai. Struktur folder baru:"
+          find "$NEW_PATH" -maxdepth 2 || true
+
+      - name: 3. Commit & Push Perubahan
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "refactor: rename package and folders from vn.unlimit.vpngate to ${{ github.event.inputs.new_package }}"
+            git push
+          else
+            echo "Tidak ada perubahan yang ditemukan."
+          fi
