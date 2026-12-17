@@ -1,4 +1,4 @@
-package vn.unlimit.vpngate.activities
+package com.vpngater.app.activities
 
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver

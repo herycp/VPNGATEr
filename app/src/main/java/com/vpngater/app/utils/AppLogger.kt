@@ -1,4 +1,4 @@
-package vn.unlimit.vpngate.utils
+package com.vpngater.app.utils
 
 import java.text.SimpleDateFormat
 import java.util.Date

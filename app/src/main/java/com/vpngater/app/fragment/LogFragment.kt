@@ -1,4 +1,4 @@
-package vn.unlimit.vpngate.fragment
+package com.vpngater.app.fragment
 
 import android.content.ClipData
 import android.content.ClipboardManager

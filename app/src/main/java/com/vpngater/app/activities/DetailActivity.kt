@@ -1,4 +1,4 @@
-package vn.unlimit.vpngate.activities
+package com.vpngater.app.activities
 
 import android.Manifest
 import android.annotation.SuppressLint
