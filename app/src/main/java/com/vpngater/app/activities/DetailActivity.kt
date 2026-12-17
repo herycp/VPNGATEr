@@ -54,20 +54,20 @@ import kittoku.osc.service.SstpTrafficSnapshot
 import kittoku.osc.service.SstpVpnService
 import vn.unlimit.softether.SoftEtherTrafficSnapshot
 import vn.unlimit.softether.SoftEtherVpnService
-import vn.unlimit.vpngate.App
-import vn.unlimit.vpngate.BuildConfig
-import vn.unlimit.vpngate.R
-import vn.unlimit.vpngate.databinding.ActivityDetailBinding
-import vn.unlimit.vpngate.dialog.MessageDialog
-import vn.unlimit.vpngate.dialog.VpnProtocolSelectionDialog
-import vn.unlimit.vpngate.models.VPNGateConnection
-import vn.unlimit.vpngate.provider.BaseProvider
-import vn.unlimit.vpngate.utils.AppLogger
-import vn.unlimit.vpngate.utils.DataUtil
-import vn.unlimit.vpngate.utils.ExcludeAppsManager
-import vn.unlimit.vpngate.utils.InsetUtils
-import vn.unlimit.vpngate.utils.Ipv6Ula
-import vn.unlimit.vpngate.utils.NotificationUtil
+import com.vpngater.app.App
+import com.vpngater.app.BuildConfig
+import com.vpngater.app.R
+import com.vpngater.app.databinding.ActivityDetailBinding
+import com.vpngater.app.dialog.MessageDialog
+import com.vpngater.app.dialog.VpnProtocolSelectionDialog
+import com.vpngater.app.models.VPNGateConnection
+import com.vpngater.app.provider.BaseProvider
+import com.vpngater.app.utils.AppLogger
+import com.vpngater.app.utils.DataUtil
+import com.vpngater.app.utils.ExcludeAppsManager
+import com.vpngater.app.utils.InsetUtils
+import com.vpngater.app.utils.Ipv6Ula
+import com.vpngater.app.utils.NotificationUtil
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStreamReader
@@ -1003,7 +1003,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
     companion object {
         const val TYPE_FROM_NOTIFY: Int = 1001
         const val TYPE_NORMAL: Int = 1000
-        const val TYPE_START: String = "vn.unlimit.vpngate.TYPE_START"
+        const val TYPE_START: String = "com.vpngater.app.TYPE_START"
         const val START_VPN_PROFILE: Int = 70
         const val START_VPN_SSTP: Int = 80
         const val REQUEST_NOTIFICATION_PERMISSION: Int = 90

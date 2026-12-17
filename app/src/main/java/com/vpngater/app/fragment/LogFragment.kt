@@ -15,8 +15,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.graphics.toColorInt
 import androidx.fragment.app.Fragment
-import vn.unlimit.vpngate.R
-import vn.unlimit.vpngate.utils.AppLogger
+import com.vpngater.app.R
+import com.vpngater.app.utils.AppLogger
 
 class LogFragment : Fragment() {
 

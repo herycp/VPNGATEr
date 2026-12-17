@@ -32,23 +32,23 @@ import kittoku.osc.preference.OscPrefKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import vn.unlimit.vpngate.App
-import vn.unlimit.vpngate.R
-import vn.unlimit.vpngate.databinding.ActivityMainBinding
-import vn.unlimit.vpngate.dialog.FilterBottomSheetDialog
-import vn.unlimit.vpngate.dialog.SortBottomSheetDialog
-import vn.unlimit.vpngate.fragment.HomeFragment
-import vn.unlimit.vpngate.fragment.LogFragment
-import vn.unlimit.vpngate.fragment.PrivacyPolicyFragment
-import vn.unlimit.vpngate.fragment.SettingFragment
-import vn.unlimit.vpngate.fragment.StatusFragment
-import vn.unlimit.vpngate.models.VPNGateConnectionList
-import vn.unlimit.vpngate.provider.BaseProvider
-import vn.unlimit.vpngate.utils.AppLogger
-import vn.unlimit.vpngate.utils.DataUtil
-import vn.unlimit.vpngate.utils.DataUtil.Companion.isOnline
-import vn.unlimit.vpngate.utils.InsetUtils
-import vn.unlimit.vpngate.viewmodels.ConnectionListViewModel
+import com.vpngater.app.App
+import com.vpngater.app.R
+import com.vpngater.app.databinding.ActivityMainBinding
+import com.vpngater.app.dialog.FilterBottomSheetDialog
+import com.vpngater.app.dialog.SortBottomSheetDialog
+import com.vpngater.app.fragment.HomeFragment
+import com.vpngater.app.fragment.LogFragment
+import com.vpngater.app.fragment.PrivacyPolicyFragment
+import com.vpngater.app.fragment.SettingFragment
+import com.vpngater.app.fragment.StatusFragment
+import com.vpngater.app.models.VPNGateConnectionList
+import com.vpngater.app.provider.BaseProvider
+import com.vpngater.app.utils.AppLogger
+import com.vpngater.app.utils.DataUtil
+import com.vpngater.app.utils.DataUtil.Companion.isOnline
+import com.vpngater.app.utils.InsetUtils
+import com.vpngater.app.viewmodels.ConnectionListViewModel
 
 class MainActivity : AppCompatActivity(), View.OnClickListener {
     var connectionListViewModel: ConnectionListViewModel? = null
