@@ -85,6 +85,6 @@
         app:itemPaddingBottom="8dp"
         app:itemTextColor="@color/selector_bottom_nav"
         app:labelVisibilityMode="labeled"
-        app:menu="@menu/menu_navigation" />
+        app:menu="@menu/menu_bottom_nav" />
 
 </LinearLayout>
