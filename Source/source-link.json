@@ -1,0 +1,29 @@
+{
+  "updated_at": "2026-12-18",
+  "mirrors": [
+    {
+      "id": "official",
+      "name": "VPN Gate Resmi (Auto HTTPS/HTTP)",
+      "type": "csv",
+      "url": "https://www.vpngate.net/api/iphone/"
+    },
+    {
+      "id": "svg8bit_csv",
+      "name": "svg8bit Mirror (CSV Standar)",
+      "type": "csv",
+      "url": "https://raw.githubusercontent.com/svg8bit/vpngate-pool/refs/heads/main/servers.csv"
+    },
+    {
+      "id": "fdciabdul_json",
+      "name": "fdciabdul Scraper (JSON Lengkap)",
+      "type": "json",
+      "url": "https://raw.githubusercontent.com/fdciabdul/Vpngate-Scraper-API/refs/heads/main/json/data.json"
+    },
+    {
+      "id": "badlucknoman_json",
+      "name": "badlucknoman API (JSON Ringan)",
+      "type": "json",
+      "url": "https://raw.githubusercontent.com/badlucknoman/vpngate-api/refs/heads/main/servers.json"
+    }
+  ]
+}
