@@ -37,6 +37,20 @@ import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import androidx.preference.PreferenceManager
 import com.bumptech.glide.Glide
+import com.vpngater.app.App
+import com.vpngater.app.BuildConfig
+import com.vpngater.app.R
+import com.vpngater.app.databinding.ActivityDetailBinding
+import com.vpngater.app.dialog.MessageDialog
+import com.vpngater.app.dialog.VpnProtocolSelectionDialog
+import com.vpngater.app.models.VPNGateConnection
+import com.vpngater.app.provider.BaseProvider
+import com.vpngater.app.utils.AppLogger
+import com.vpngater.app.utils.DataUtil
+import com.vpngater.app.utils.ExcludeAppsManager
+import com.vpngater.app.utils.InsetUtils
+import com.vpngater.app.utils.Ipv6Ula
+import com.vpngater.app.utils.NotificationUtil
 import de.blinkt.openvpn.VpnProfile
 import de.blinkt.openvpn.core.ConfigParser
 import de.blinkt.openvpn.core.ConfigParser.ConfigParseError
@@ -54,20 +68,6 @@ import kittoku.osc.service.SstpTrafficSnapshot
 import kittoku.osc.service.SstpVpnService
 import vn.unlimit.softether.SoftEtherTrafficSnapshot
 import vn.unlimit.softether.SoftEtherVpnService
-import com.vpngater.app.App
-import com.vpngater.app.BuildConfig
-import com.vpngater.app.R
-import com.vpngater.app.databinding.ActivityDetailBinding
-import com.vpngater.app.dialog.MessageDialog
-import com.vpngater.app.dialog.VpnProtocolSelectionDialog
-import com.vpngater.app.models.VPNGateConnection
-import com.vpngater.app.provider.BaseProvider
-import com.vpngater.app.utils.AppLogger
-import com.vpngater.app.utils.DataUtil
-import com.vpngater.app.utils.ExcludeAppsManager
-import com.vpngater.app.utils.InsetUtils
-import com.vpngater.app.utils.Ipv6Ula
-import com.vpngater.app.utils.NotificationUtil
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStreamReader
@@ -218,9 +218,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
 
     private fun startVpnSSTPService(action: String) {
         if (action == ACTION_VPN_CONNECT) {
-            val isStartUpDetail = dataUtil.getIntSetting(DataUtil.SETTING_STARTUP_SCREEN, 0) == 0
-            SstpVpnService.notificationTargetActivity =
-                if (isStartUpDetail) DetailActivity::class.java else MainActivity::class.java
+            SstpVpnService.notificationTargetActivity = DetailActivity::class.java
             SstpVpnService.mDisplaySpeed = dataUtil.getBooleanSetting(DataUtil.SETTING_NOTIFY_SPEED, true)
         }
         val intent = Intent(applicationContext, SstpVpnService::class.java).setAction(action)
@@ -263,7 +261,12 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                     AppLogger.success("MS-SSTP", "Terhubung ($connectedIp)")
                     dataUtil.setBooleanSetting(DataUtil.IS_LAST_CONNECTED_PAID, false)
                     val sstpHostName = prefs.getString(OscPrefKey.HOME_HOSTNAME.toString(), "")
-                    if (mVpnGateConnection != null && sstpHostName == mVpnGateConnection!!.calculateHostName) {
+                    val expectedHost = if (dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)) {
+                        mVpnGateConnection?.calculateHostName
+                    } else {
+                        mVpnGateConnection?.ip ?: mVpnGateConnection?.calculateHostName
+                    }
+                    if (mVpnGateConnection != null && sstpHostName == expectedHost) {
                         binding.txtStatus.text = getString(R.string.sstp_connected, connectedIp)
                         binding.txtCheckIp.visibility = View.VISIBLE
                         renderSstpTraffic(SstpVpnService.currentTrafficSnapshot)
@@ -275,8 +278,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         isSSTPConnected = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
-        val sstpHostName = prefs.getString(OscPrefKey.HOME_HOSTNAME.toString(), "")
-        if (isSSTPConnected && mVpnGateConnection != null && sstpHostName == mVpnGateConnection!!.calculateHostName) {
+        if (isSSTPConnected && mVpnGateConnection != null) {
             binding.txtCheckIp.visibility = View.VISIBLE
             renderSstpTraffic(SstpVpnService.currentTrafficSnapshot)
             setButtonState(R.drawable.selector_red_button, R.string.disconnect)
@@ -417,10 +419,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                             MessageDialog.newInstance(mVpnGateConnection!!.message, dataUtil)
                                 .show(supportFragmentManager, MessageDialog::class.java.name)
                         }
-                        val isStartUpDetail = dataUtil.getIntSetting(DataUtil.SETTING_STARTUP_SCREEN, 0) == 0
-                        OpenVPNService.setNotificationActivityClass(
-                            if (isStartUpDetail) DetailActivity::class.java else MainActivity::class.java
-                        )
+                        OpenVPNService.setNotificationActivityClass(DetailActivity::class.java)
                         dataUtil.setBooleanSetting(DataUtil.IS_LAST_CONNECTED_PAID, false)
                     }
                     isConnecting = false
@@ -667,19 +666,32 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         if (needToStopSoftEther) disconnectSoftEther()
 
         val excludedApps = App.instance?.excludedAppDao?.getAllExcludedApps().orEmpty().map { it.packageName }.toSet()
+        val useDomain = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
+        val targetHost = if (useDomain) mVpnGateConnection!!.calculateHostName else (mVpnGateConnection!!.ip ?: mVpnGateConnection!!.calculateHostName)
         val sstpPort = if (mVpnGateConnection!!.seTcpPort > 0) mVpnGateConnection!!.seTcpPort else 443
-        AppLogger.info("MS-SSTP", "Memulai koneksi ke ${mVpnGateConnection!!.calculateHostName}:$sstpPort")
+        val trustAll = dataUtil.isTrustAllCerts
+
+        AppLogger.info("MS-SSTP", "Memulai koneksi ke $targetHost:$sstpPort (IPv6=false, trustAllCerts=$trustAll)")
 
         prefs.edit {
-            putString(OscPrefKey.HOME_HOSTNAME.toString(), mVpnGateConnection!!.calculateHostName)
+            putString(OscPrefKey.HOME_HOSTNAME.toString(), targetHost)
             putString(OscPrefKey.HOME_COUNTRY.toString(), mVpnGateConnection!!.countryShort!!.uppercase())
             putString(OscPrefKey.HOME_SERVER_NAME.toString(), mVpnGateConnection!!.getName(false))
             putString(OscPrefKey.HOME_USERNAME.toString(), "vpn")
             putString(OscPrefKey.HOME_PASSWORD.toString(), "vpn")
             putString(OscPrefKey.SSL_PORT.toString(), sstpPort.toString())
             putStringSet(OscPrefKey.ROUTE_EXCLUDED_APPS.toString(), excludedApps)
-            putBoolean(OscPrefKey.PPP_IPv6_ENABLED.toString(), true)
+            putBoolean(OscPrefKey.PPP_IPv6_ENABLED.toString(), false)
             putString(OscPrefKey.HOME_ULA_V6.toString(), Ipv6Ula.getOrDerive(this@DetailActivity))
+
+            OscPrefKey.values().firstOrNull {
+                it.name.equals("SSL_DO_VERIFY", ignoreCase = true) ||
+                    it.name.equals("SSL_VERIFY", ignoreCase = true) ||
+                    it.name.equals("SSL_DO_VERIFY_HOSTNAME", ignoreCase = true)
+            }?.let { verifyKey ->
+                putBoolean(verifyKey.toString(), !trustAll)
+                AppLogger.info("MS-SSTP", "Set ${verifyKey.name}=${!trustAll}")
+            }
         }
 
         isConnecting = true
@@ -726,8 +738,13 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
 
     private fun handleSSTPBtn() {
         val sstpHostName = prefs.getString(OscPrefKey.HOME_HOSTNAME.toString(), "")
+        val expectedHost = if (dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)) {
+            mVpnGateConnection!!.calculateHostName
+        } else {
+            mVpnGateConnection!!.ip ?: mVpnGateConnection!!.calculateHostName
+        }
         when {
-            isSSTPConnected && sstpHostName != mVpnGateConnection!!.calculateHostName -> {
+            isSSTPConnected && sstpHostName != expectedHost -> {
                 isSSTPConnectOrDisconnecting = true
                 startVpnSSTPService(ACTION_VPN_DISCONNECT)
                 binding.txtCheckIp.visibility = View.GONE
@@ -943,8 +960,12 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             useTcp -> effectiveSeTcp
             else -> effectiveSeUdp
         }
+        val trustAll = dataUtil.isTrustAllCerts
 
-        AppLogger.info("SoftEther", "Memulai koneksi (${if (useTcp) "TCP" else "UDP"}) ke $serverHost:$serverPort")
+        AppLogger.info(
+            "SoftEther",
+            "Memulai koneksi (${if (useTcp) "TCP" else "UDP"}) ke $serverHost:$serverPort (trustAllCerts=$trustAll)"
+        )
 
         val config = vn.unlimit.softether.model.ConnectionConfig(
             serverHost = serverHost,
@@ -969,9 +990,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             clientBuild = BuildConfig.VERSION_CODE
         )
 
-        val isStartUpDetail = dataUtil.getIntSetting(DataUtil.SETTING_STARTUP_SCREEN, 0) == 0
-        SoftEtherVpnService.notificationTargetActivity =
-            if (isStartUpDetail) DetailActivity::class.java else MainActivity::class.java
+        SoftEtherVpnService.notificationTargetActivity = DetailActivity::class.java
 
         val intent = Intent(this, SoftEtherVpnService::class.java).apply {
             action = SoftEtherVpnService.ACTION_CONNECT

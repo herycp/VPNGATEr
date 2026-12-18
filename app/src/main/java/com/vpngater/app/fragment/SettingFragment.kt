@@ -1,367 +1,284 @@
 package com.vpngater.app.fragment
 
-import android.content.Context
-import android.content.Intent
-import android.content.SharedPreferences
-import android.net.InetAddresses.isNumericAddress
-import android.os.Build
 import android.os.Bundle
-import android.text.InputFilter
-import android.text.Spanned
-import android.util.Patterns
+import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
-import android.view.View.OnFocusChangeListener
 import android.view.ViewGroup
-import android.view.inputmethod.InputMethodManager
-import android.widget.AdapterView
-import android.widget.CompoundButton
+import android.widget.EditText
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
-import androidx.preference.PreferenceManager
-import com.google.firebase.analytics.FirebaseAnalytics
-import com.google.firebase.remoteconfig.FirebaseRemoteConfig
-import de.blinkt.openvpn.core.OpenVPNService
-import kittoku.osc.preference.OscPrefKey
+import androidx.lifecycle.lifecycleScope
 import com.vpngater.app.App
-import com.vpngater.app.App.Companion.instance
-import com.vpngater.app.R
-import com.vpngater.app.activities.DetailActivity
 import com.vpngater.app.activities.MainActivity
 import com.vpngater.app.databinding.FragmentSettingBinding
-import com.vpngater.app.provider.BaseProvider
+import com.vpngater.app.utils.AppLogger
 import com.vpngater.app.utils.DataUtil
-import com.vpngater.app.utils.SpinnerInit
-import com.vpngater.app.utils.SpinnerInit.OnItemSelectedIndexListener
-import java.text.DateFormat
+import com.vpngater.app.utils.MirrorParser
+import com.vpngater.app.utils.MirrorSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
 
-/**
- * Created by dongh on 31/01/2018.
- */
-class SettingFragment : Fragment(), View.OnClickListener, AdapterView.OnItemSelectedListener,
-    CompoundButton.OnCheckedChangeListener, OnFocusChangeListener {
+class SettingFragment : Fragment() {
+    private var _binding: FragmentSettingBinding? = null
+    private val binding get() = _binding!!
     private lateinit var dataUtil: DataUtil
-    private lateinit var mContext: Context
-    private lateinit var prefs: SharedPreferences
-
-    private lateinit var binding: FragmentSettingBinding
 
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
-        savedState: Bundle?
+        savedInstanceState: Bundle?
     ): View {
-        binding = FragmentSettingBinding.inflate(layoutInflater)
-        dataUtil = instance!!.dataUtil!!
-        prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
-        binding.spinCacheTime.onItemSelectedListener = this
-        binding.btnClearCache.setOnClickListener(this)
-        binding.lnBlockAds.setOnClickListener(this)
-        binding.swBlockAds.setChecked(dataUtil.getBooleanSetting(DataUtil.SETTING_BLOCK_ADS, false))
-        binding.swBlockAds.setOnCheckedChangeListener(this)
-        binding.lnUdp.setOnClickListener(this)
-        binding.swUdp.setChecked(dataUtil.getBooleanSetting(DataUtil.INCLUDE_UDP_SERVER, true))
-        binding.swUdp.setOnCheckedChangeListener(this)
-        val spinnerInit = SpinnerInit(context, binding.spinCacheTime)
-        val listCacheTime = resources.getStringArray(R.array.setting_cache_time)
-        spinnerInit.setStringArray(
-            listCacheTime,
-            listCacheTime[dataUtil.getIntSetting(DataUtil.SETTING_CACHE_TIME_KEY, 0)]
-        )
-        spinnerInit.onItemSelectedIndexListener = object : OnItemSelectedIndexListener {
-            override fun onItemSelected(name: String?, index: Int) {
-                val params = Bundle()
-                params.putString("selected_cache_value", listCacheTime[index])
-                FirebaseAnalytics.getInstance(mContext).logEvent("Change_Cache_Time_Setting", params)
-                dataUtil.setIntSetting(DataUtil.SETTING_CACHE_TIME_KEY, index)
-            }
-        }
-        onHiddenChanged(false)
-        binding.lnDns.setOnClickListener(this)
-        if (dataUtil.getBooleanSetting(DataUtil.USE_CUSTOM_DNS, false)) {
-            binding.swDns.setChecked(true)
-            binding.lnDnsIp.visibility = View.VISIBLE
-        } else {
-            binding.swDns.setChecked(false)
-            binding.lnDnsIp.visibility = View.GONE
-        }
-        binding.swDns.setOnCheckedChangeListener(this)
-        val inputFilters = this.ipInputFilters
-        binding.txtDns1.setFilters(inputFilters)
-        binding.txtDns1.setText(dataUtil.getStringSetting(DataUtil.CUSTOM_DNS_IP_1, "8.8.8.8"))
-        binding.txtDns1.onFocusChangeListener = this
-        binding.txtDns2.setFilters(inputFilters)
-        binding.txtDns2.setText(dataUtil.getStringSetting(DataUtil.CUSTOM_DNS_IP_2, ""))
-        binding.txtDns2.onFocusChangeListener = this
-        binding.lnDomain.setOnClickListener(this)
-        binding.swDomain.setChecked(dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false))
-        binding.swDomain.setOnCheckedChangeListener(this)
-        binding.lnNotifySpeed.setOnClickListener(this)
-        binding.swNotifySpeed.setChecked(dataUtil.getBooleanSetting(DataUtil.SETTING_NOTIFY_SPEED, true))
-        binding.swNotifySpeed.setOnCheckedChangeListener(this)
-        if (dataUtil.lastVPNConnection != null) {
-            binding.lnStartupScreen.visibility = View.VISIBLE
-            val listScreen = resources.getStringArray(R.array.startup_screen)
-            val spinnerInitScreen = SpinnerInit(context, binding.spinScreen)
-            spinnerInitScreen.setStringArray(
-                listScreen,
-                listScreen[dataUtil.getIntSetting(DataUtil.SETTING_STARTUP_SCREEN, 0)]
-            )
-            spinnerInitScreen.onItemSelectedIndexListener = object : OnItemSelectedIndexListener {
-                override fun onItemSelected(name: String?, index: Int) {
-                    val params = Bundle()
-                    params.putString("selected_screen", listScreen[index])
-                    FirebaseAnalytics.getInstance(mContext)
-                        .logEvent("Change_StartUp_Screen_Setting", params)
-                    dataUtil.setIntSetting(DataUtil.SETTING_STARTUP_SCREEN, index)
-                    OpenVPNService.setNotificationActivityClass(if (index == 0) DetailActivity::class.java else MainActivity::class.java)
-                }
-
-            }
-        } else {
-            binding.lnStartupScreen.visibility = View.GONE
-        }
-
+        _binding = FragmentSettingBinding.inflate(inflater, container, false)
         return binding.root
     }
 
-    private val ipInputFilters: Array<InputFilter?>
-        get() {
-            val filters = arrayOfNulls<InputFilter>(1)
-            filters[0] =
-                InputFilter { source: CharSequence, start: Int, end: Int, dest: Spanned, dstart: Int, dend: Int ->
-                    if (end > start) {
-                        val destTxt = dest.toString()
-                        val resultingTxt = destTxt.substring(0, dstart) + source.subSequence(
-                            start,
-                            end
-                        ) + destTxt.substring(dend)
-                        if (!resultingTxt.matches("^\\d{1,3}(\\.(\\d{1,3}(\\.(\\d{1,3}(\\.(\\d{1,3})?)?)?)?)?)?".toRegex())) {
-                            return@InputFilter ""
-                        } else {
-                            val splits =
-                                resultingTxt.split("\\.".toRegex()).dropLastWhile { it.isEmpty() }
-                                    .toTypedArray()
-                            for (`val` in splits) {
-                                if (`val`.toInt() > 255) {
-                                    return@InputFilter ""
-                                }
-                            }
-                        }
-                    }
-                    null
-                }
-            return filters
-        }
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        dataUtil = App.instance!!.dataUtil!!
 
-    override fun onFocusChange(view: View, isFocus: Boolean) {
-        if (!isFocus) {
-            val dnsIP: String
-            val settingKey: String
-            if (view == binding.txtDns1) {
-                dnsIP = binding.txtDns1.text.toString()
-                settingKey = DataUtil.CUSTOM_DNS_IP_1
-            } else {
-                dnsIP = binding.txtDns2.text.toString()
-                settingKey = DataUtil.CUSTOM_DNS_IP_2
-            }
-            val isValidIp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                isNumericAddress(dnsIP)
-            } else {
-                @Suppress("DEPRECATION")
-                Patterns.IP_ADDRESS.matcher(dnsIP).matches()
-            }
-            if (isValidIp) {
-                dataUtil.setStringSetting(settingKey, dnsIP)
-                if (settingKey == DataUtil.CUSTOM_DNS_IP_1) {
-                    val editor = prefs.edit()
-                    editor.putString(OscPrefKey.DNS_CUSTOM_ADDRESS.toString(), dnsIP)
-                    editor.apply()
-                } else if (settingKey == DataUtil.CUSTOM_DNS_IP_2) {
-                    val editor = prefs.edit()
-                    editor.putString(OscPrefKey.DNS_CUSTOM_ADDRESS_SECONDARY.toString(), dnsIP)
-                    editor.apply()
+        refreshUiValues()
+        bindListeners()
+    }
+
+    private fun refreshUiValues() {
+        val usingCustom = dataUtil.useCustomMirror && dataUtil.customMirrorUrl.isNotBlank()
+        binding.btnSelectMirror.text = if (usingCustom) "API Kustom" else dataUtil.selectedMirrorName
+        binding.txtActiveSourceUrl.text = dataUtil.effectiveApiUrl
+        binding.txtMirrorIndexUrl.text = dataUtil.mirrorIndexUrl
+
+        binding.swUseCustomMirror.isChecked = dataUtil.useCustomMirror
+        binding.rowCustomMirrorUrl.alpha = if (dataUtil.useCustomMirror) 1.0f else 0.5f
+        binding.txtCustomMirrorUrl.text = dataUtil.customMirrorUrl.ifBlank { "Belum diatur (ketuk untuk memasukkan URL)" }
+
+        binding.swIncludeUdp.isChecked = dataUtil.getBooleanSetting(DataUtil.INCLUDE_UDP_SERVER, true)
+        binding.swTrustAllCerts.isChecked = dataUtil.isTrustAllCerts
+        binding.swUseDomain.isChecked = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
+        binding.swNotifySpeed.isChecked = dataUtil.getBooleanSetting(DataUtil.SETTING_NOTIFY_SPEED, true)
+
+        val cachedCount = getAvailableMirrors().size
+        binding.txtMirrorIndexStatus.text = "Tersimpan $cachedCount pilihan sumber di lokal"
+        updateCacheInfo()
+    }
+
+    private fun updateCacheInfo() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val count = App.instance?.vpnGateItemDao?.count() ?: 0
+            withContext(Dispatchers.Main) {
+                if (_binding != null) {
+                    binding.txtCacheInfo.text = "Tersimpan $count server di database lokal"
                 }
             }
         }
     }
 
-    override fun onAttach(context: Context) {
-        super.onAttach(context)
-        mContext = context
-    }
-
-    override fun onHiddenChanged(hidden: Boolean) {
-        if (!hidden) {
-            if (dataUtil.connectionCacheExpires == null) {
-                binding.lnClearCache.visibility = View.GONE
-            } else {
-                binding.lnClearCache.visibility = View.VISIBLE
-                binding.txtCacheExpire.text =
-                    dataUtil.connectionCacheExpires?.let {
-                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(
-                            it
-                        )
-                    }
-            }
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (App.isImportToOpenVPN) {
-            binding.lnBlockAdsWrap.visibility = View.GONE
-            binding.lnDnsWrap.visibility = View.GONE
-        } else {
-            binding.lnBlockAdsWrap.visibility = View.VISIBLE
-            binding.lnDnsWrap.visibility = View.VISIBLE
-        }
-    }
-
-    private fun clearListServerCache(showToast: Boolean) {
-        val activity = activity as MainActivity?
-        if (dataUtil.clearConnectionCache()) {
-            if (showToast) {
-                Toast.makeText(
-                    activity,
-                    resources.getString(R.string.setting_clear_cache_success),
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-            binding.lnClearCache.visibility = View.GONE
-            sendClearCache()
-        } else if (showToast) {
-            Toast.makeText(
-                activity,
-                resources.getString(R.string.setting_clear_cache_error),
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
-
-    override fun onClick(view: View) {
-        when(view) {
-            binding.btnClearCache -> clearListServerCache(true)
-            binding.lnBlockAds -> binding.swBlockAds.isChecked = !binding.swBlockAds.isChecked
-            binding.lnUdp ->  binding.swUdp.isChecked = !binding.swUdp.isChecked
-            binding.lnDns -> binding.swDns.isChecked = !binding.swDns.isChecked
-            binding.lnDomain -> binding.swDomain.isChecked = !binding.swDomain.isChecked
-            binding.lnNotifySpeed -> binding.swNotifySpeed.isChecked = !binding.swNotifySpeed.isChecked
-        }
-    }
-
-    private fun hideKeyBroad() {
-        val imm = mContext.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.hideSoftInputFromWindow(
-            binding.txtDns1.windowToken,
-            InputMethodManager.HIDE_IMPLICIT_ONLY
+    private fun getAvailableMirrors(): List<MirrorSource> {
+        val list = mutableListOf(
+            MirrorSource(
+                id = "official",
+                name = DataUtil.DEFAULT_MIRROR_NAME,
+                type = "csv",
+                url = DataUtil.OFFICIAL_API_URL
+            )
         )
-    }
-
-    override fun onCheckedChanged(switchCompat: CompoundButton, isChecked: Boolean) {
-        val params = Bundle()
-        params.putString("enabled", isChecked.toString() + "")
-        if (switchCompat == binding.swUdp) {
-            dataUtil.setBooleanSetting(DataUtil.INCLUDE_UDP_SERVER, isChecked)
-            clearListServerCache(false)
-            FirebaseAnalytics.getInstance(mContext).logEvent("Change_Include_UDP_Setting", params)
-            return
-        }
-        val editor = prefs.edit()
-        if (switchCompat == binding.swDns) {
-            dataUtil.setBooleanSetting(DataUtil.USE_CUSTOM_DNS, isChecked)
-            if (isChecked) {
-                if (binding.swBlockAds.isChecked) {
-                    // Turn off Block Ads if custom DNS is enabled
-                    binding.swBlockAds.isChecked = false
-                    dataUtil.setBooleanSetting(DataUtil.SETTING_BLOCK_ADS, false)
+        val cached = dataUtil.cachedMirrorsJson
+        if (cached.isNotBlank()) {
+            try {
+                MirrorParser.parseMirrorIndex(cached).forEach { m ->
+                    if (list.none { it.url == m.url }) list.add(m)
                 }
-                binding.lnDnsIp.visibility = View.VISIBLE
-                binding.txtDns1.requestFocus()
-                val imm =
-                    mContext.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                imm.showSoftInput(binding.txtDns1, InputMethodManager.SHOW_IMPLICIT)
-                editor.putBoolean(OscPrefKey.DNS_DO_USE_CUSTOM_SERVER.toString(), true)
-                editor.putString(OscPrefKey.DNS_CUSTOM_ADDRESS.toString(), dataUtil.getStringSetting(DataUtil.CUSTOM_DNS_IP_1, "8.8.8.8"))
-                editor.putString(OscPrefKey.DNS_CUSTOM_ADDRESS_SECONDARY.toString(), dataUtil.getStringSetting(DataUtil.CUSTOM_DNS_IP_2, "8.8.4.4"))
-            } else {
-                hideKeyBroad()
-                binding.lnDnsIp.visibility = View.GONE
-                editor.remove(OscPrefKey.DNS_CUSTOM_ADDRESS.toString())
-                editor.remove(OscPrefKey.DNS_CUSTOM_ADDRESS_SECONDARY.toString())
-                editor.putBoolean(OscPrefKey.DNS_DO_USE_CUSTOM_SERVER.toString(), false)
+            } catch (_: Exception) {
             }
-            editor.apply()
-            FirebaseAnalytics.getInstance(mContext).logEvent("Change_Custom_DNS_Setting", params)
-            return
         }
-        if (switchCompat == binding.swDomain) {
+        return list
+    }
+
+    private fun bindListeners() {
+        binding.rowSelectMirror.setOnClickListener { showMirrorPickerDialog() }
+
+        binding.btnSyncMirrors.setOnClickListener { syncMirrorIndexFromGithub() }
+
+        binding.rowMirrorIndexUrl.setOnClickListener {
+            showUrlInputDialog(
+                title = "URL Indeks Mirror (GitHub JSON)",
+                currentValue = dataUtil.mirrorIndexUrl,
+                hint = DataUtil.DEFAULT_MIRROR_INDEX_URL
+            ) { newUrl ->
+                dataUtil.mirrorIndexUrl = newUrl.ifBlank { DataUtil.DEFAULT_MIRROR_INDEX_URL }
+                AppLogger.info("Setting", "URL indeks mirror diubah ke ${dataUtil.mirrorIndexUrl}")
+                refreshUiValues()
+            }
+        }
+
+        binding.swUseCustomMirror.setOnCheckedChangeListener { _, isChecked ->
+            dataUtil.useCustomMirror = isChecked
+            AppLogger.info("Setting", "Gunakan Link API Kustom: $isChecked")
+            refreshUiValues()
+        }
+
+        binding.rowCustomMirrorUrl.setOnClickListener {
+            showUrlInputDialog(
+                title = "Link API Kustom (CSV / JSON)",
+                currentValue = dataUtil.customMirrorUrl,
+                hint = "https://raw.githubusercontent.com/.../servers.csv"
+            ) { newUrl ->
+                dataUtil.customMirrorUrl = newUrl
+                if (newUrl.isNotBlank()) {
+                    dataUtil.useCustomMirror = true
+                }
+                AppLogger.info("Setting", "Link API kustom disimpan: $newUrl")
+                refreshUiValues()
+            }
+        }
+
+        binding.swIncludeUdp.setOnCheckedChangeListener { _, isChecked ->
+            dataUtil.setBooleanSetting(DataUtil.INCLUDE_UDP_SERVER, isChecked)
+            AppLogger.info("Setting", "Sertakan server UDP: $isChecked")
+        }
+
+        binding.swTrustAllCerts.setOnCheckedChangeListener { _, isChecked ->
+            dataUtil.isTrustAllCerts = isChecked
+            AppLogger.info("Setting", "Percayai semua sertifikat VPNGate: $isChecked")
+        }
+
+        binding.swUseDomain.setOnCheckedChangeListener { _, isChecked ->
             dataUtil.setBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, isChecked)
-            FirebaseAnalytics.getInstance(mContext)
-                .logEvent("Change_Use_Domain_To_Connect_Setting", params)
-            return
+            AppLogger.info("Setting", "Gunakan domain .opengw.net: $isChecked")
         }
-        if (switchCompat == binding.swNotifySpeed) {
-            Toast.makeText(
-                context,
-                getText(R.string.setting_apply_on_next_connection_time),
-                Toast.LENGTH_SHORT
-            ).show()
+
+        binding.swNotifySpeed.setOnCheckedChangeListener { _, isChecked ->
             dataUtil.setBooleanSetting(DataUtil.SETTING_NOTIFY_SPEED, isChecked)
-            FirebaseAnalytics.getInstance(mContext)
-                .logEvent("Change_Notify_Speed_Setting", params)
-            return
         }
-        if (dataUtil.hasAds() && isChecked) {
-            switchCompat.isChecked = false
-            Toast.makeText(context, getString(R.string.feature_available_in_pro), Toast.LENGTH_LONG)
-                .show()
-            return
-        }
-        //Only save setting in pro version
-        if (switchCompat == binding.swBlockAds) {
-            Toast.makeText(
-                context,
-                getText(R.string.setting_apply_on_next_connection_time),
-                Toast.LENGTH_SHORT
-            ).show()
-            dataUtil.setBooleanSetting(DataUtil.SETTING_BLOCK_ADS, isChecked)
-            if (isChecked && binding.swDns.isChecked) binding.swDns.isChecked = false
-            if (isChecked) {
-                editor.putBoolean(OscPrefKey.DNS_DO_USE_CUSTOM_SERVER.toString(), true)
-                editor.putString(
-                    OscPrefKey.DNS_CUSTOM_ADDRESS.toString(),
-                    FirebaseRemoteConfig.getInstance()
-                        .getString(getString(R.string.dns_block_ads_primary_cfg_key))
-                )
-                editor.putString(
-                    OscPrefKey.DNS_CUSTOM_ADDRESS_SECONDARY.toString(),
-                    FirebaseRemoteConfig.getInstance()
-                        .getString(getString(R.string.dns_block_ads_alternative_cfg_key))
-                )
-            } else {
-                editor.putBoolean(OscPrefKey.DNS_DO_USE_CUSTOM_SERVER.toString(), false)
-                editor.remove(OscPrefKey.DNS_CUSTOM_ADDRESS.toString())
-                editor.remove(OscPrefKey.DNS_CUSTOM_ADDRESS_SECONDARY.toString())
+
+        binding.btnClearCache.setOnClickListener {
+            lifecycleScope.launch(Dispatchers.IO) {
+                App.instance?.vpnGateItemDao?.deleteAll()
+                dataUtil.clearConnectionCache()
+                withContext(Dispatchers.Main) {
+                    if (!isAdded) return@withContext
+                    Toast.makeText(requireContext(), "Cache dibersihkan, memuat ulang server...", Toast.LENGTH_SHORT).show()
+                    updateCacheInfo()
+                    (activity as? MainActivity)?.connectionListViewModel?.getAPIData()
+                }
             }
-            editor.apply()
-            FirebaseAnalytics.getInstance(mContext).logEvent("Change_Block_Ads_Setting", params)
         }
     }
 
-    private fun sendClearCache() {
-        try {
-            val intent = Intent(BaseProvider.ACTION.ACTION_CLEAR_CACHE)
-            mContext.sendBroadcast(intent)
-        } catch (e: Exception) {
-            e.printStackTrace()
+    private fun showMirrorPickerDialog() {
+        val mirrors = getAvailableMirrors()
+        val labels = mirrors.map { "${it.name} [${it.type.uppercase()}]" }.toTypedArray()
+        val activeUrl = dataUtil.selectedMirrorUrl
+        val checked = mirrors.indexOfFirst { it.url == activeUrl }.coerceAtLeast(0)
+
+        AlertDialog.Builder(requireContext())
+            .setTitle("Pilih Sumber Daftar Server")
+            .setSingleChoiceItems(labels, checked) { dialog, which ->
+                val picked = mirrors[which]
+                dataUtil.useCustomMirror = false
+                dataUtil.selectedMirrorUrl = picked.url
+                dataUtil.selectedMirrorName = picked.name
+                AppLogger.info("Setting", "Sumber mirror dipilih: ${picked.name} (${picked.url})")
+                refreshUiValues()
+                dialog.dismiss()
+                (activity as? MainActivity)?.connectionListViewModel?.getAPIData()
+            }
+            .setNeutralButton("Segarkan Indeks") { _, _ ->
+                syncMirrorIndexFromGithub()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun showUrlInputDialog(
+        title: String,
+        currentValue: String,
+        hint: String,
+        onSave: (String) -> Unit
+    ) {
+        val input = EditText(requireContext()).apply {
+            inputType = InputType.TYPE_TEXT_VARIATION_URI
+            setText(currentValue)
+            this.hint = hint
+            setPadding(48, 32, 48, 32)
+        }
+        AlertDialog.Builder(requireContext())
+            .setTitle(title)
+            .setView(input)
+            .setPositiveButton("Simpan") { _, _ ->
+                val text = input.text.toString().trim()
+                if (text.isNotEmpty() && !text.startsWith("http://") && !text.startsWith("https://")) {
+                    Toast.makeText(requireContext(), "URL harus diawali http:// atau https://", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                onSave(text)
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun syncMirrorIndexFromGithub() {
+        val indexUrl = dataUtil.mirrorIndexUrl
+        binding.btnSyncMirrors.isEnabled = false
+        binding.txtMirrorIndexStatus.text = "Mengunduh indeks mirror dari GitHub..."
+        AppLogger.info("Mirror", "Mengunduh indeks: $indexUrl")
+
+        lifecycleScope.launch {
+            try {
+                val mirrors = withContext(Dispatchers.IO) {
+                    val raw = fetchText(indexUrl)
+                    MirrorParser.parseMirrorIndex(raw)
+                }
+                if (mirrors.isEmpty()) {
+                    binding.txtMirrorIndexStatus.text = "Indeks kosong atau format JSON tidak sesuai"
+                    AppLogger.warn("Mirror", "0 mirror ditemukan dari $indexUrl")
+                } else {
+                    dataUtil.cachedMirrorsJson = MirrorParser.serializeMirrors(mirrors)
+                    AppLogger.success("Mirror", "Berhasil memperbarui ${mirrors.size} mirror dari GitHub")
+                    if (isAdded) {
+                        Toast.makeText(requireContext(), "Berhasil memuat ${mirrors.size} mirror", Toast.LENGTH_SHORT).show()
+                        refreshUiValues()
+                        showMirrorPickerDialog()
+                    }
+                }
+            } catch (e: Exception) {
+                AppLogger.error("Mirror", "Gagal memuat indeks mirror: ${e.message}")
+                if (_binding != null) {
+                    binding.txtMirrorIndexStatus.text = "Gagal: ${e.message}"
+                }
+            } finally {
+                if (_binding != null) {
+                    binding.btnSyncMirrors.isEnabled = true
+                }
+            }
         }
     }
 
-    override fun onItemSelected(parent: AdapterView<*>?, view: View, position: Int, id: Long) {
-        dataUtil.setIntSetting(DataUtil.SETTING_CACHE_TIME_KEY, position)
+    private fun fetchText(targetUrl: String): String {
+        val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15000
+            readTimeout = 20000
+            setRequestProperty("User-Agent", "VPNGATEr-Android/1.0")
+        }
+        return try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                throw IOException("HTTP ${conn.responseCode}")
+            }
+            BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
     }
 
-    override fun onNothingSelected(parent: AdapterView<*>?) {
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
     }
 }

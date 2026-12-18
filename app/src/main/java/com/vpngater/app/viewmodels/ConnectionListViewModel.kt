@@ -5,19 +5,17 @@ import android.util.Log
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import com.vpngater.app.App
-import com.vpngater.app.models.VPNGateConnection
 import com.vpngater.app.models.VPNGateConnectionList
 import com.vpngater.app.utils.AppLogger
 import com.vpngater.app.utils.DataUtil
+import com.vpngater.app.utils.MirrorParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
-import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
@@ -25,8 +23,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 class ConnectionListViewModel(application: Application) : BaseViewModel(application) {
     companion object {
         const val TAG = "VPNGateViewModel"
-        private const val PRIMARY_API_URL = "https://www.vpngate.net/api/iphone/"
-        private const val FALLBACK_API_URL = "http://www.vpngate.net/api/iphone/"
     }
 
     var dataUtil: DataUtil = App.instance!!.dataUtil!!
@@ -43,43 +39,7 @@ class ConnectionListViewModel(application: Application) : BaseViewModel(applicat
         vpnGateConnectionList.value = dataUtil.connectionsCache
     }
 
-    private fun parseConnectionList(str: String?): VPNGateConnectionList {
-        val list = VPNGateConnectionList()
-        if (str.isNullOrBlank()) return list
-
-        val rawLines = str.lineSequence()
-            .filter { it.isNotBlank() && !it.startsWith("*") && !it.startsWith("#") }
-            .toList()
-        val total = rawLines.size.coerceAtLeast(1)
-
-        var br: BufferedReader? = null
-        try {
-            rawLines.forEachIndexed { index, currentLine ->
-                val connection = VPNGateConnection.fromCsv(currentLine)
-                if (connection != null) {
-                    list.add(connection)
-                }
-                if (index % 5 == 0 || index == total - 1) {
-                    val percent = 60 + ((index + 1) * 25 / total)
-                    loadProgress.postValue(percent)
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error when get connection list from csv", e)
-            AppLogger.error("API", "Gagal parse CSV: ${e.message}")
-        } finally {
-            if (br != null) {
-                try {
-                    br.close()
-                } catch (e: IOException) {
-                    e.printStackTrace()
-                }
-            }
-        }
-        return list
-    }
-
-    private fun fetchCsvFromUrl(targetUrl: String): String {
+    private fun fetchRawFromUrl(targetUrl: String): String {
         val url = URL(targetUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -109,7 +69,6 @@ class ConnectionListViewModel(application: Application) : BaseViewModel(applicat
                     val dlPercent = if (totalBytes > 0) {
                         ((downloadedBytes * 60) / totalBytes).toInt().coerceIn(1, 60)
                     } else {
-                        // Estimasi jika server tidak mengirim Content-Length (~1.2 MB)
                         ((downloadedBytes * 60) / (1200 * 1024)).toInt().coerceIn(1, 58)
                     }
 
@@ -126,14 +85,20 @@ class ConnectionListViewModel(application: Application) : BaseViewModel(applicat
         }
     }
 
+    /**
+     * Saat aplikasi dibuka, LANGSUNG muat dari URL yang tersimpan di Setting (effectiveApiUrl).
+     * Tidak mengunduh source-link.json otomatis agar loading cepat dan hemat kuota.
+     */
     fun getAPIData() {
         if (!isFetching.compareAndSet(false, true)) {
             Log.d(TAG, "Skip duplicate getAPIData() call while already loading")
             return
         }
 
-        Log.d(TAG, "Start vpnItem from API")
-        AppLogger.info("API", "Meminta daftar server dari $PRIMARY_API_URL")
+        val activeUrl = dataUtil.effectiveApiUrl
+        val isCustom = dataUtil.useCustomMirror && dataUtil.customMirrorUrl.isNotBlank()
+        AppLogger.info("API", "Meminta daftar server dari ${if (isCustom) "[Kustom] " else ""}$activeUrl")
+
         isLoading.value = true
         isError.value = false
         loadProgress.value = 0
@@ -141,19 +106,29 @@ class ConnectionListViewModel(application: Application) : BaseViewModel(applicat
 
         fetchJob = viewModelScope.launch {
             try {
-                val csvString = withContext(Dispatchers.IO) {
+                val rawResponse = withContext(Dispatchers.IO) {
                     try {
-                        fetchCsvFromUrl(PRIMARY_API_URL)
+                        fetchRawFromUrl(activeUrl)
                     } catch (primaryErr: Exception) {
-                        AppLogger.warn("API", "HTTPS gagal (${primaryErr.message}), coba HTTP...")
+                        AppLogger.warn("API", "Sumber utama gagal (${primaryErr.message}), fallback ke resmi...")
                         loadProgress.postValue(5)
-                        fetchCsvFromUrl(FALLBACK_API_URL)
+                        if (activeUrl != DataUtil.OFFICIAL_API_URL) {
+                            try {
+                                fetchRawFromUrl(DataUtil.OFFICIAL_API_URL)
+                            } catch (_: Exception) {
+                                fetchRawFromUrl(DataUtil.OFFICIAL_API_FALLBACK_URL)
+                            }
+                        } else {
+                            fetchRawFromUrl(DataUtil.OFFICIAL_API_FALLBACK_URL)
+                        }
                     }
                 }
 
                 loadStage.value = "Memproses data server..."
                 val connectionList = withContext(Dispatchers.Default) {
-                    parseConnectionList(csvString)
+                    MirrorParser.parseServers(rawResponse) { progress ->
+                        loadProgress.postValue(progress)
+                    }
                 }
 
                 if (connectionList.size() == 0) {

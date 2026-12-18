@@ -8,10 +8,10 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.util.Log
 import com.google.android.gms.tasks.Task
-import com.google.gson.reflect.TypeToken
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import com.google.firebase.remoteconfig.FirebaseRemoteConfigSettings
 import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonWriter
 import com.vpngater.app.App
@@ -58,11 +58,6 @@ class DataUtil(context: Context?) {
     }
 
     var connectionsCache: VPNGateConnectionList?
-        /**
-         * Get connection cache
-         *
-         * @return VPNGateConnectionList
-         */
         get() {
             try {
                 Log.d(TAG, "get connectionsCache")
@@ -72,8 +67,7 @@ class DataUtil(context: Context?) {
                 } else {
                     val fileInputStream = FileInputStream(inFile)
                     val reader = JsonReader(InputStreamReader(fileInputStream))
-                    val cacheType = object : TypeToken<Cache?>() {
-                    }.type
+                    val cacheType = object : TypeToken<Cache?>() {}.type
                     val cache = gson!!.fromJson<Cache>(reader, cacheType)
                     if (cache.isExpires()) {
                         reader.close()
@@ -90,15 +84,10 @@ class DataUtil(context: Context?) {
             }
             return null
         }
-        /**
-         * Set connection cache
-         *
-         */
         set(_) {
             try {
                 val cache = Cache()
                 val calendar = Calendar.getInstance()
-                //Cache in minute get from setting
                 val cacheTime = intArrayOf(15, 30, 60, 120, 240, 480, 960)
                 val minute = cacheTime[getIntSetting(SETTING_CACHE_TIME_KEY, 0)]
                 calendar.add(Calendar.MINUTE, minute)
@@ -114,11 +103,6 @@ class DataUtil(context: Context?) {
             }
         }
 
-    /**
-     * Clear connection cache
-     *
-     * @return boolean
-     */
     fun clearConnectionCache(): Boolean {
         val inFile = File(mContext!!.filesDir, CONNECTION_CACHE_KEY)
         return inFile.isFile && inFile.delete()
@@ -131,11 +115,6 @@ class DataUtil(context: Context?) {
     }
 
     val connectionCacheExpires: Date?
-        /**
-         * Get connection cache from shared preferences
-         *
-         * @return
-         */
         get() {
             try {
                 val jsonString =
@@ -157,25 +136,12 @@ class DataUtil(context: Context?) {
         return sharedPreferencesSetting!!.getString(key, defVal)
     }
 
-    /**
-     * Set int setting value
-     *
-     * @param key   setting key
-     * @param value setting value
-     */
     fun setIntSetting(key: String?, value: Int) {
         val editor = sharedPreferencesSetting!!.edit()
         editor.putInt(key, value)
         editor.apply()
     }
 
-    /**
-     * Get int setting value
-     *
-     * @param key    setting key
-     * @param defVal default value
-     * @return int
-     */
     fun getIntSetting(key: String, defVal: Int): Int {
         var retVal = sharedPreferencesSetting!!.getInt(key, defVal)
         if (key == SETTING_HIDE_OPERATOR_MESSAGE_COUNT && retVal > 0) {
@@ -221,10 +187,51 @@ class DataUtil(context: Context?) {
         editor.apply()
     }
 
+    // --- Preferensi Keamanan & Mirror API ---
+
+    var isTrustAllCerts: Boolean
+        get() = getBooleanSetting(TRUST_ALL_VPNGATE_CERTS, true)
+        set(value) = setBooleanSetting(TRUST_ALL_VPNGATE_CERTS, value)
+
+    var mirrorIndexUrl: String
+        get() = getStringSetting(MIRROR_INDEX_URL, DEFAULT_MIRROR_INDEX_URL) ?: DEFAULT_MIRROR_INDEX_URL
+        set(value) = setStringSetting(MIRROR_INDEX_URL, value.trim())
+
+    var selectedMirrorUrl: String
+        get() = getStringSetting(SELECTED_MIRROR_URL, OFFICIAL_API_URL) ?: OFFICIAL_API_URL
+        set(value) = setStringSetting(SELECTED_MIRROR_URL, value.trim())
+
+    var selectedMirrorName: String
+        get() = getStringSetting(SELECTED_MIRROR_NAME, DEFAULT_MIRROR_NAME) ?: DEFAULT_MIRROR_NAME
+        set(value) = setStringSetting(SELECTED_MIRROR_NAME, value.trim())
+
+    var useCustomMirror: Boolean
+        get() = getBooleanSetting(USE_CUSTOM_MIRROR, false)
+        set(value) = setBooleanSetting(USE_CUSTOM_MIRROR, value)
+
+    var customMirrorUrl: String
+        get() = getStringSetting(CUSTOM_MIRROR_URL, "") ?: ""
+        set(value) = setStringSetting(CUSTOM_MIRROR_URL, value.trim())
+
+    var cachedMirrorsJson: String
+        get() = getStringSetting(CACHED_MIRRORS_JSON, "") ?: ""
+        set(value) = setStringSetting(CACHED_MIRRORS_JSON, value)
+
+    /**
+     * URL efektif yang langsung dipakai saat aplikasi dibuka (tanpa download indeks GitHub).
+     */
+    val effectiveApiUrl: String
+        get() = if (useCustomMirror && customMirrorUrl.isNotBlank()) {
+            customMirrorUrl
+        } else {
+            selectedMirrorUrl.ifBlank { OFFICIAL_API_URL }
+        }
+
     fun hasAds(): Boolean {
         return false
     }
 
+    @Suppress("unused")
     private val adMobId: String?
         get() {
             try {
@@ -243,8 +250,8 @@ class DataUtil(context: Context?) {
 
     fun hasProInstalled(): Boolean {
         try {
-            val mPm = mContext!!.packageManager // 1
-            val info = mPm.getPackageInfo("com.vpngater.apppro", 0) // 2,3
+            val mPm = mContext!!.packageManager
+            val info = mPm.getPackageInfo("com.vpngater.apppro", 0)
             return info != null
         } catch (e: Exception) {
             e.printStackTrace()
@@ -254,8 +261,8 @@ class DataUtil(context: Context?) {
 
     fun hasOpenVPNInstalled(): Boolean {
         try {
-            val mPm = mContext!!.packageManager // 1
-            val info = mPm.getPackageInfo("net.openvpn.openvpn", 0) // 2,3
+            val mPm = mContext!!.packageManager
+            val info = mPm.getPackageInfo("net.openvpn.openvpn", 0)
             return info != null
         } catch (e: Exception) {
             e.printStackTrace()
@@ -305,6 +312,8 @@ class DataUtil(context: Context?) {
         const val CUSTOM_DNS_IP_1: String = "CUSTOM_DNS_IP_1"
         const val CUSTOM_DNS_IP_2: String = "CUSTOM_DNS_IP_2"
         const val USE_DOMAIN_TO_CONNECT: String = "USE_DOMAIN_TO_CONNECT"
+
+        @Deprecated("Opsi Startup screen sudah dihapus dari tampilan Setting")
         const val SETTING_STARTUP_SCREEN: String = "SETTING_STARTUP_SCREEN"
         const val SETTING_NOTIFY_SPEED: String = "SETTING_NOTIFY_SPEED"
         const val IS_LAST_CONNECTED_PAID: String = "IS_LAST_CONNECTED_PAID"
@@ -312,12 +321,21 @@ class DataUtil(context: Context?) {
         private const val ACCEPTED_PRIVACY_POLICY = "ACCEPTED_PRIVACY_POLICY"
         const val CONNECTION_CACHE_KEY = "CONNECTION_CACHE_KEY"
 
-        /**
-         * Check device connect to a network or not
-         *
-         * @param context
-         * @return connect to network result
-         */
+        // Konstanta Preferensi Baru
+        const val TRUST_ALL_VPNGATE_CERTS: String = "TRUST_ALL_VPNGATE_CERTS"
+        const val MIRROR_INDEX_URL: String = "MIRROR_INDEX_URL"
+        const val SELECTED_MIRROR_URL: String = "SELECTED_MIRROR_URL"
+        const val SELECTED_MIRROR_NAME: String = "SELECTED_MIRROR_NAME"
+        const val USE_CUSTOM_MIRROR: String = "USE_CUSTOM_MIRROR"
+        const val CUSTOM_MIRROR_URL: String = "CUSTOM_MIRROR_URL"
+        const val CACHED_MIRRORS_JSON: String = "CACHED_MIRRORS_JSON"
+
+        const val OFFICIAL_API_URL = "https://www.vpngate.net/api/iphone/"
+        const val OFFICIAL_API_FALLBACK_URL = "http://www.vpngate.net/api/iphone/"
+        const val DEFAULT_MIRROR_NAME = "VPN Gate Resmi"
+        const val DEFAULT_MIRROR_INDEX_URL =
+            "https://raw.githubusercontent.com/herycp/VPNGATEr/refs/heads/master/Source/source-link.json"
+
         @JvmStatic
         fun isOnline(context: Context): Boolean {
             var result = false
@@ -337,9 +355,7 @@ class DataUtil(context: Context?) {
                 cm?.run {
                     @Suppress("DEPRECATION")
                     cm.activeNetworkInfo?.run {
-                        if (type == ConnectivityManager.TYPE_WIFI) {
-                            result = true
-                        } else if (type == ConnectivityManager.TYPE_MOBILE) {
+                        if (type == ConnectivityManager.TYPE_WIFI || type == ConnectivityManager.TYPE_MOBILE) {
                             result = true
                         }
                     }
