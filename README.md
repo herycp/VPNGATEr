@@ -1,85 +1,49 @@
-# VPN Gate Connector
-[![Android CI](https://github.com/hoang-rio/vpngate-connector/actions/workflows/android-ci.yml/badge.svg)](https://github.com/hoang-rio/vpngate-connector/actions/workflows/android-ci.yml)
+VPNGATEr
+Klien VPN Android multi-protokol untuk daftar server publik VPN Gate (vpngate.net) yang mendukung OpenVPN (TCP/UDP), SoftEther (TCP/UDP), MS-SSTP, serta opsi L2TP (pada Android versi yang didukung).
+> ⚠️ Catatan Keamanan & Penggunaan
+> Server VPN Gate dioperasikan oleh relawan publik. Mengaktifkan opsi Percayai Semua Sertifikat VPNGate melewati validasi otoritas sertifikat (CA) untuk membantu koneksi dengan sertifikat self-signed, namun meningkatkan risiko man-in-the-middle (MITM)—gunakan secara bijak.
+> 
+Fitur Utama
+ * Multi-Protokol VPN: Koneksi lewat OpenVPN, SoftEther, MS-SSTP, dan L2TP (dengan split-tunneling / pengecualian aplikasi).
+ * Sumber API & Mirror Fleksibel: Mendukung endpoint resmi ([https://www.vpngate.net/api/iphone/](https://www.vpngate.net/api/iphone/) / fallback HTTP) serta indeks mirror berbasis JSON/CSV (seperti skema servers.csv dan JSON servers dari repositori komunitas).
+ * Filter & Urutan Server: Penyaringan negara bawaan, pengaturan sertakan server UDP, serta pengurutan berbasis skor/performa di sisi klien.
+ * Preferensi Modern & Diagnostik: Pengaturan terkelompok (API & Filter, Koneksi & Keamanan, Notifikasi & Cache), pemantauan status/statistik trafik, serta pencatatan log diagnostik.
+Struktur Proyek (Ringkas)
+VPNGATEr/
+├── .github/workflows/          # Workflow CI/CD (build, release APK, GitHub Pages)
+├── app/src/main/
+│   ├── java/com/vpngater/app/
+│   │   ├── activities/         # MainActivity, DetailActivity, L2TPConnectActivity
+│   │   ├── fragment/           # SettingFragment, LogFragment, StatusFragment
+│   │   ├── models/             # VPNGateConnection, VPNGateConnectionList
+│   │   ├── utils/              # DataUtil, AppPrefs, MirrorParser, AppLogger
+│   │   └── viewmodels/         # ConnectionListViewModel
+│   └── res/layout/             # Layout XML (termasuk fragment_setting.xml)
+└── README.md
 
-## A VPN Gate Client for android
+Build & Rilis
+Build Lokal (Gradle)
+chmod +x gradlew
+./gradlew assembleFreeDebug
 
-Supports multiple VPN protocols — **SoftEther VPN** (native implementation, no third-party client required), **OpenVPN**, **MS-SSTP**, and **L2TP/IPsec** (Android 12 and below only) — across both free and paid VPN Gate servers.
+Otomatisasi GitHub Actions
+ * Release APK: Dorong tag v* (misalnya v1.0.0) atau jalankan workflow manual untuk memublikasikan APK ke GitHub Releases.
+ * GitHub Pages (Opsional): Publikasikan aset statis/indeks mirror (seperti mirrors.json / source-link.json) dari folder docs/.
+Konfigurasi Mirror (mirrors.json)
+Contoh struktur indeks mirror untuk memperbarui daftar sumber tanpa rebuild APK:
+{
+  "updated_at": "2026-12-19",
+  "mirrors": [
+    {
+      "id": "official",
+      "name": "VPN Gate Resmi (Auto HTTPS/HTTP)",
+      "type": "csv",
+      "url": "https://www.vpngate.net/api/iphone/"
+    }
+  ]
+}
 
-**Available in Google Play Store**
-
-<img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" style="width: 300px;">
-
-
-Free Version: https://play.google.com/store/apps/details?id=vn.unlimit.vpngate
-
-Pro Version: https://play.google.com/store/apps/details?id=vn.unlimit.vpngatepro
-
-# Protocol Support
-
-| Protocol | Transport | Free Server | Paid Server |
-|----------|-----------|:-----------:|:-----------:|
-| SoftEther VPN | TCP | ✅ | ✅ |
-| SoftEther VPN | UDP | ✅ | ✅ |
-| OpenVPN | TCP | ✅ | ✅ |
-| OpenVPN | UDP | ✅ | ✅ |
-| MS-SSTP | TCP | ✅ | ✅ |
-| L2TP/IPsec | — | ✅ ⚠️ | ✅ ⚠️ |
-
-### SoftEther VPN
-Native SoftEther VPN protocol implementation via the [SoftEther-Android-Module](https://github.com/hoang-rio/SoftEther-Android-Module) submodule (no third-party VPN client required).
-
-Supports TCP and UDP (RUDP V1 + V2) transports. V2 uses ChaCha20-Poly1305 AEAD with automatic fallback to V1 on servers that don't support it.
-
-**Authentication methods:**
-
-| Method | Free Server | Paid Server |
-|--------|:-----------:|:-----------:|
-| Anonymous | ✅ | — |
-| Hashed Password | ✅ | — |
-| Plain Password (RADIUS) | — | ✅ |
-
-- Free servers authenticate as `vpn`/`vpn` against the `vpngate` virtual hub
-- Paid servers authenticate with user credentials against the `VPNGatePaid` virtual hub via RADIUS
-
-### OpenVPN
-Powered by [OpenVPN for Android](https://github.com/schwabe/ics-openvpn). Supports TCP and UDP transports with automatic or user-selected protocol.
-
-### MS-SSTP
-Powered by [Open SSTP Client](https://github.com/kittoku/Open-SSTP-Client). Connects over HTTPS/TLS using the standard Microsoft SSTP protocol with username/password authentication.
-
-### L2TP/IPsec
-Uses the Android OS built-in L2TP/IPsec client. Available on both free and paid servers.
-
-> ⚠️ **Deprecated by Android**: Google deprecated the built-in L2TP/IPsec VPN in **Android 12** (API 31) and fully removed it in **Android 13** (API 33). This protocol only works on devices running **Android 12 or below**. For Android 13+, please use SoftEther VPN, OpenVPN, or MS-SSTP instead.
-
-# Source code (Corresponding Source)
-
-This repository is the public source for the VPN Gate Connector app releases distributed on Google Play.
-
-- Free flavor (`vn.unlimit.vpngate`): tag `f<versionName>` (latest: `f2.4.0`, versionCode 143)
-- Pro flavor (`vn.unlimit.vpngatepro`): tag `p<versionName>` (latest: `p2.3.1`, versionCode 132)
-
-To obtain the exact source for a released version (including submodules):
-
-```bash
-git clone --recurse-submodules https://github.com/hoang-rio/vpngate-connector.git
-cd vpngate-connector
-git checkout f2.4.0   # or p2.3.1 / the tag matching the installed version
-git submodule update --init --recursive
-```
-
-Release tags are published in this repository; the checked-out tag corresponds to the Play release with the same version.
-
-# LICENSE
-
-This project is under GPLv3 LICENSE. If you redistribute this project or a derivative work, you must comply with GPLv3 (including providing the Corresponding Source).
-
-This project uses third-party components. Key components include:
-* [**OpenVPN for Android (ics-openvpn)**](https://github.com/schwabe/ics-openvpn) (vpnLib, modified) — distributed under GPLv3; based on upstream ics-openvpn v0.7.69 (GPLv2-or-later) and retains upstream copyright/linking-exception notices. See [vpnLib/LICENSE](https://github.com/hoang-rio/vpnLib/blob/main/LICENSE), [vpnLib/doc/ICS-OPENVPN-LICENSE.txt](https://github.com/hoang-rio/vpnLib/blob/main/doc/ICS-OPENVPN-LICENSE.txt), and [vpnLib/README.md](https://github.com/hoang-rio/vpnLib/blob/main/README.md).
-* [**Open SSTP Client for Android**](https://github.com/kittoku/Open-SSTP-Client) (sstpClient submodule) — MIT License. See [sstpClient/LICENSE](https://github.com/hoang-rio/Open-SSTP-Client/blob/vpngate-connector/LICENSE).
-* [**SoftEther-Android-Module**](https://github.com/hoang-rio/SoftEther-Android-Module) (SoftEtherClient submodule) — Apache License 2.0 for original code; includes SoftEtherVPN (Apache-2.0) and OpenSSL 3.6.5 (Apache-2.0) binaries. See [SoftEtherClient/LICENSE](https://github.com/hoang-rio/SoftEther-Android-Module/blob/main/LICENSE), [SoftEtherClient/README.md](https://github.com/hoang-rio/SoftEther-Android-Module/blob/main/README.md), and [SoftEtherClient/THIRD_PARTY_NOTICES.md](https://github.com/hoang-rio/SoftEther-Android-Module/blob/main/THIRD_PARTY_NOTICES.md).
-* [**glide**](https://github.com/bumptech/glide) — Apache License, Version 2.0.
-
-Other third-party dependencies (AndroidX/Google/Firebase/Play services, Gson, Guava, Retrofit, MPAndroidChart, etc.) are declared in Gradle manifests and retain their respective licenses/terms.
-
-Made with ♥ and a lot of coffee by [hoangrio](https://github.com/hoang-rio)
+Lisensi & Kredit
+ * Data server berasal dari proyek publik VPN Gate (vpngate.net).
+ * Komponen protokol pihak ketiga mengikuti lisensi masing-masing pustaka di dalam reposito
+ * ri.
