@@ -9,15 +9,20 @@ import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
+import android.telephony.TelephonyManager
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
+import com.bumptech.glide.Glide
 import com.vpngater.app.App
+import com.vpngater.app.R
 import com.vpngater.app.databinding.FragmentStatusBinding
+import com.vpngater.app.utils.AppLogger
 import com.vpngater.app.utils.DataUtil
 import de.blinkt.openvpn.core.ConnectionStatus
 import de.blinkt.openvpn.core.OpenVPNManagement
@@ -45,9 +50,17 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private lateinit var prefs: SharedPreferences
 
     private var currentMapQuery = "Japan"
+    private var isMapLoaded = false
     private var isOpenVpnConnected = false
     private var isSoftEtherConnected = false
     private var isSstpConnected = false
+
+    private data class IpLookupResult(
+        val ip: String,
+        val isp: String,
+        val countryCode: String,
+        val source: String
+    )
 
     private val softEtherStateListener = object : SoftEtherVpnService.StateListener {
         override fun onSoftEtherStateChanged(state: String, assignedIp: String) {
@@ -104,10 +117,18 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         dataUtil = (requireActivity().application as App).dataUtil!!
         prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
 
+        isMapLoaded = false
         binding.webviewRouteMap.apply {
             settings.javaScriptEnabled = true
             setInitialScale(0)
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    if (!isAdded || _binding == null) return
+                    isMapLoaded = true
+                    refreshConnectionSummary()
+                }
+            }
+            loadUrl("file:///android_asset/world_route_map.html")
         }
 
         binding.btnCheckIp.setOnClickListener {
@@ -147,6 +168,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     }
 
     override fun onDestroyView() {
+        isMapLoaded = false
         super.onDestroyView()
         _binding = null
     }
@@ -216,25 +238,24 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             isOpenVpnConnected -> updateConnectedUi("CONNECTED • OpenVPN", lastConn?.ip.orEmpty())
             isSystemVpnActive() -> updateConnectedUi("CONNECTED • VPN", lastConn?.ip.orEmpty())
             else -> {
+                val localIsp = detectLocalIspFallback()
                 applySwitchState(connected = false)
                 b.txtStatusBadge.apply {
                     text = "DISCONNECTED"
                     setTextColor(Color.parseColor("#94A3B8"))
                 }
-                b.txtNetworkCircleCode.text = "ID"
-                b.txtCountryFlag.text = countryCodeToFlagEmoji("ID")
-                b.txtConnectedCountry.text = "Indonesia"
+                bindCircularFlag("ID", "Indonesia")
                 b.txtServerHost.text = "Server: -"
                 b.txtRemoteIp.text = "Remote IP: -"
-                b.txtServerIsp.text = "ISP: -"
+                b.txtServerIsp.text = "Server ISP: -"
                 b.txtPingScore.text = "Ping: - • Score: -"
-                b.txtClientIp.text = "Client IP: ${detectLocalIpv4()}"
-                b.txtClientIsp.text = "Client ISP: Mendeteksi..."
+                b.txtClientIp.text = "Local IP: ${detectLocalIpv4()}"
+                b.txtClientIsp.text = "Local ISP: $localIsp"
                 b.trafficGraphView.reset()
                 b.txtDownloadSpeed.text = "↓ 0.0 KB/s"
                 b.txtUploadSpeed.text = "↑ 0.0 KB/s"
                 loadRouteMap("ID", "ID", "ID", "Local", active = false)
-                fetchPublicIpInfo()
+                fetchPublicIpInfo(vpnActive = false)
             }
         }
     }
@@ -242,77 +263,147 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private fun updateConnectedUi(badge: String, assignedIp: String) {
         val b = _binding ?: return
         val lastConn = dataUtil.lastVPNConnection
-        val country = lastConn?.countryLong ?: "Unknown Location"
+        val country = lastConn?.countryLong?.takeIf { it.isNotBlank() } ?: "Unknown Location"
         val countryCode = normalizeCountryCode(lastConn?.countryShort)
         val serverHost = lastConn?.calculateHostName ?: "-"
         val remoteIp = lastConn?.ip ?: "-"
         val displayIp = assignedIp.ifEmpty { remoteIp }
         val pingText = lastConn?.pingAsString ?: "-"
         val scoreText = lastConn?.scoreAsString ?: "-"
-        val ispText = lastConn?.operator ?: "-"
+        val serverIsp = lastConn?.operator?.takeIf { it.isNotBlank() } ?: "-"
+        val localIsp = detectLocalIspFallback()
 
         applySwitchState(connected = true)
         b.txtStatusBadge.apply {
             text = badge
             setTextColor(Color.parseColor("#34D399"))
         }
-        b.txtNetworkCircleCode.text = countryCode
-        b.txtCountryFlag.text = countryCodeToFlagEmoji(countryCode)
-        b.txtConnectedCountry.text = country
+        bindCircularFlag(countryCode, country)
 
         b.txtServerHost.text = "Server: $serverHost"
         b.txtRemoteIp.text = "Remote IP: $displayIp"
-        b.txtServerIsp.text = "ISP: $ispText"
+        b.txtServerIsp.text = "Server ISP: $serverIsp"
         b.txtPingScore.text = "Ping: $pingText • Score: $scoreText"
-        b.txtClientIp.text = "Client IP: ${detectLocalIpv4()}"
-        b.txtClientIsp.text = "Client ISP: Memeriksa..."
+        b.txtClientIp.text = "Local IP: ${detectLocalIpv4()}"
+        b.txtClientIsp.text = "Local ISP: $localIsp • Exit: Memeriksa..."
 
         currentMapQuery = "$country $remoteIp".trim()
         loadRouteMap("ID", countryCode, "ID", countryCode, active = true)
-        fetchPublicIpInfo()
+        fetchPublicIpInfo(vpnActive = true)
     }
 
-    private fun fetchPublicIpInfo() {
-        if (!isAdded) return
-        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            val fallbackIp = detectLocalIpv4()
-            var publicIp = fallbackIp
-            var ispName = "Active Network"
-            var countryCode = "ID"
+    private fun detectLocalIspFallback(): String {
+        return try {
+            val cm = requireContext().getSystemService(ConnectivityManager::class.java)
+            val active = cm?.activeNetwork
+            val caps = active?.let { cm.getNetworkCapabilities(it) }
 
-            try {
-                val url = URL("https://ipwho.is/")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 4000
-                    readTimeout = 4000
-                }
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(body)
-                if (json.optBoolean("success", false)) {
-                    publicIp = json.optString("ip", fallbackIp).ifBlank { fallbackIp }
-                    val connObj = json.optJSONObject("connection")
-                    val isp = connObj?.optString("isp").orEmpty()
-                    val org = connObj?.optString("org").orEmpty()
-                    ispName = isp.ifBlank { org }.ifBlank { "Active Network" }
-                    countryCode = json.optString("country_code", "ID").ifBlank { "ID" }
-                }
-            } catch (_: Exception) {
-                // Pertahankan fallback lokal
+            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true) {
+                val tm = requireContext().getSystemService(TelephonyManager::class.java)
+                val carrier = tm?.networkOperatorName?.trim().orEmpty()
+                    .ifBlank { tm?.simOperatorName?.trim().orEmpty() }
+                if (carrier.isNotEmpty()) return "$carrier (Cellular)"
             }
+            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                return "Wi-Fi Network"
+            }
+            "Local Network"
+        } catch (_: Exception) {
+            "Local Network"
+        }
+    }
+
+    private fun queryIpWhoIs(): IpLookupResult? {
+        return try {
+            val conn = (URL("https://ipwho.is/").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3500
+                readTimeout = 3500
+                setRequestProperty("User-Agent", "VPNGATEr-Android")
+            }
+            val body = conn.inputStream.use { it.bufferedReader().readText() }
+            conn.disconnect()
+            val json = JSONObject(body)
+            if (!json.optBoolean("success", false)) return null
+            val ip = json.optString("ip", "").trim()
+            val connObj = json.optJSONObject("connection")
+            val isp = connObj?.optString("isp", "").orEmpty().trim()
+                .ifBlank { connObj?.optString("org", "").orEmpty().trim() }
+            val cc = json.optString("country_code", "ID").trim().ifBlank { "ID" }
+            if (ip.isEmpty() && isp.isEmpty()) null else IpLookupResult(ip, isp, cc, "ipwho.is")
+        } catch (e: Exception) {
+            AppLogger.warn("NET", "ipwho.is gagal: ${e.message}")
+            null
+        }
+    }
+
+    private fun queryIpApiCo(): IpLookupResult? {
+        return try {
+            val conn = (URL("https://ipapi.co/json/").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3500
+                readTimeout = 3500
+                setRequestProperty("User-Agent", "VPNGATEr-Android")
+            }
+            val body = conn.inputStream.use { it.bufferedReader().readText() }
+            conn.disconnect()
+            val json = JSONObject(body)
+            val ip = json.optString("ip", "").trim()
+            val isp = json.optString("org", "").trim()
+            val cc = json.optString("country_code", "ID").trim().ifBlank { "ID" }
+            if (ip.isEmpty() && isp.isEmpty()) null else IpLookupResult(ip, isp, cc, "ipapi.co")
+        } catch (e: Exception) {
+            AppLogger.warn("NET", "ipapi.co gagal: ${e.message}")
+            null
+        }
+    }
+
+    private fun fetchPublicIpInfo(vpnActive: Boolean) {
+        if (!isAdded) return
+        val localIp = detectLocalIpv4()
+        val localIsp = detectLocalIspFallback()
+
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val result = queryIpWhoIs() ?: queryIpApiCo()
 
             withContext(Dispatchers.Main) {
                 val b = _binding ?: return@withContext
-                b.txtClientIp.text = "Client IP: $publicIp"
-                b.txtClientIsp.text = "Client ISP: $ispName"
-
-                if (!isAnyVpnActive()) {
-                    val code = normalizeCountryCode(countryCode)
-                    b.txtNetworkCircleCode.text = code
-                    b.txtCountryFlag.text = countryCodeToFlagEmoji(code)
-                    b.txtConnectedCountry.text = Locale("", code).displayCountry.ifBlank { "Indonesia" }
+                if (vpnActive) {
+                    val exitIp = result?.ip?.ifBlank { "-" } ?: "-"
+                    val exitIsp = result?.isp?.ifBlank { "Tidak terdeteksi" } ?: "Tidak terdeteksi"
+                    b.txtClientIp.text = "Local IP: $localIp • Exit IP: $exitIp"
+                    b.txtClientIsp.text = "Local ISP: $localIsp • Exit ISP: $exitIsp"
+                } else {
+                    val finalIp = result?.ip?.ifBlank { localIp } ?: localIp
+                    val finalIsp = result?.isp?.ifBlank { localIsp } ?: localIsp
+                    val code = normalizeCountryCode(result?.countryCode ?: "ID")
+                    b.txtClientIp.text = "Public IP: $finalIp"
+                    b.txtClientIsp.text = "ISP: $finalIsp"
+                    bindCircularFlag(code, Locale("", code).displayCountry.ifBlank { "Indonesia" })
                     loadRouteMap("ID", code, "ID", code, active = false)
                 }
             }
+        }
+    }
+
+    private fun bindCircularFlag(countryCode: String, countryName: String) {
+        val b = _binding ?: return
+        val normalized = normalizeCountryCode(countryCode)
+        val lower = normalized.lowercase(Locale.US)
+
+        b.txtConnectedCountry.text = countryName
+
+        val resId = resources.getIdentifier("flag_$lower", "drawable", requireContext().packageName)
+        if (resId != 0) {
+            Glide.with(this)
+                .load(resId)
+                .circleCrop()
+                .into(b.imgFlagCircle)
+        } else {
+            Glide.with(this)
+                .load("https://flagcdn.com/w160/$lower.png")
+                .circleCrop()
+                .placeholder(R.drawable.bg_node_circle)
+                .error(R.drawable.bg_node_circle)
+                .into(b.imgFlagCircle)
         }
     }
 
@@ -331,14 +422,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             "UK" -> "GB"
             else -> cleaned.take(2)
         }
-    }
-
-    private fun countryCodeToFlagEmoji(code: String): String {
-        val normalized = normalizeCountryCode(code)
-        if (normalized.length != 2 || !normalized.all { it in 'A'..'Z' }) return "🌐"
-        val first = Character.codePointAt(normalized, 0) - 'A'.code + 0x1F1E6
-        val second = Character.codePointAt(normalized, 1) - 'A'.code + 0x1F1E6
-        return String(Character.toChars(first)) + String(Character.toChars(second))
     }
 
     private fun detectLocalIpv4(): String {
@@ -384,54 +467,15 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         serverLabel: String,
         active: Boolean
     ) {
+        val webView = _binding?.webviewRouteMap ?: return
+        if (!isMapLoaded) return
+
         val (x1, y1) = coordsForCode(clientCode)
         val (x2, y2) = coordsForCode(serverCode)
-        val ctrlX = (x1 + x2) / 2f
-        val ctrlY = (minOf(y1, y2) - 48f).coerceAtLeast(36f)
-        val arcStroke = if (active) "#22D3EE" else "#475569"
-        val pinColor = if (active) "#10B981" else "#64748B"
+        val safeClient = clientLabel.replace("\\", "\\\\").replace("'", "\\'")
+        val safeServer = serverLabel.replace("\\", "\\\\").replace("'", "\\'")
 
-        val html = """
-            <!DOCTYPE html>
-            <html>
-            <head>
-              <meta name="viewport" content="width=device-width, initial-scale=1.0">
-              <style>
-                html, body { margin:0; padding:0; width:100%; height:100%; background:#0B121D; overflow:hidden; }
-                svg { width:100%; height:100%; display:block; }
-                .land { fill:#1E293B; stroke:#334155; stroke-width:1.4; }
-                .arc { fill:none; stroke:$arcStroke; stroke-width:3.2; stroke-dasharray:7 5; }
-                .pin-ring { fill:none; stroke:$pinColor; stroke-width:2.5; }
-                .pin-core { fill:#22D3EE; }
-                .tag { fill:#0F172A; stroke:#38BDF8; stroke-width:1.2; rx:6; }
-                .tag-text { fill:#F8FAFC; font-family:sans-serif; font-size:13px; font-weight:700; }
-              </style>
-            </head>
-            <body>
-              <svg viewBox="0 0 960 320" preserveAspectRatio="xMidYMid meet">
-                <path class="land" d="M95,62 L265,48 L315,96 L275,144 L218,164 L150,136 Z" />
-                <path class="land" d="M278,170 L360,174 L412,218 L355,280 L308,266 L294,210 Z" />
-                <path class="land" d="M462,56 L568,52 L600,106 L538,132 L470,114 Z" />
-                <path class="land" d="M474,140 L570,142 L620,194 L578,264 L512,256 L484,194 Z" />
-                <path class="land" d="M608,62 L826,56 L915,104 L880,168 L792,182 L724,196 L645,158 Z" />
-                <path class="land" d="M726,184 L820,188 L832,214 L736,210 Z" />
-                <path class="land" d="M774,220 L880,218 L902,268 L808,280 L772,250 Z" />
-
-                <path class="arc" d="M $x1 $y1 Q $ctrlX $ctrlY $x2 $y2" />
-
-                <circle class="pin-ring" cx="$x1" cy="$y1" r="11" />
-                <circle class="pin-core" cx="$x1" cy="$y1" r="5" />
-                <rect class="tag" x="${x1 - 28}" y="${y1 + 14}" width="56" height="24" />
-                <text class="tag-text" x="$x1" y="${y1 + 31}" text-anchor="middle">$clientLabel</text>
-
-                <circle class="pin-ring" cx="$x2" cy="$y2" r="12" />
-                <circle class="pin-core" cx="$x2" cy="$y2" r="5.5" />
-                <rect class="tag" x="${x2 - 36}" y="${y2 - 38}" width="72" height="24" />
-                <text class="tag-text" x="$x2" y="${y2 - 21}" text-anchor="middle">$serverLabel</text>
-              </svg>
-            </body>
-            </html>
-        """.trimIndent()
-        _binding?.webviewRouteMap?.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+        val js = "if (window.updateRoute) window.updateRoute($x1, $y1, $x2, $y2, '$safeClient', '$safeServer', $active);"
+        webView.evaluateJavascript(js, null)
     }
 }

@@ -30,7 +30,7 @@
                 android:orientation="vertical"
                 android:padding="18dp">
 
-                <!-- Baris 1: Saklar + CONNECTED/DISCONNECTED • PROTOCOL + Check IP -->
+                <!-- Baris 1: Saklar Indikator + CONNECTED/DISCONNECTED • PROTOCOL + Check IP -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -55,28 +55,29 @@
                         android:layout_weight="1"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:text="CONNECTED • SoftEther"
-                        android:textColor="#34D399"
+                        android:text="DISCONNECTED"
+                        android:textColor="#94A3B8"
                         android:textSize="14sp"
                         android:textStyle="bold" />
 
                     <Button
                         android:id="@+id/btnCheckIp"
-                        style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="wrap_content"
                         android:layout_height="36dp"
+                        android:backgroundTint="#1E293B"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
-                        android:paddingHorizontal="12dp"
+                        android:minWidth="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
                         android:text="Check IP"
                         android:textAllCaps="false"
                         android:textColor="#38BDF8"
                         android:textSize="12sp"
-                        app:backgroundTint="#1E293B"
-                        app:cornerRadius="10dp" />
+                        android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Baris 2: Lingkaran status jaringan di kiri atas + Bendera & Negara + Keterangan -->
+                <!-- Baris 2: Lingkaran Bendera + Nama Negara di kiri, Detail Koneksi di kanan -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -84,55 +85,40 @@
                     android:gravity="top"
                     android:orientation="horizontal">
 
-                    <!-- Kolom Kiri: Lingkaran besar jaringan + Bendera -->
+                    <!-- Kolom Kiri: Lingkaran Bendera Gaya Bola + Nama Negara Saja -->
                     <LinearLayout
-                        android:layout_width="84dp"
+                        android:layout_width="96dp"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="14dp"
                         android:gravity="center_horizontal"
                         android:orientation="vertical">
 
                         <FrameLayout
-                            android:layout_width="72dp"
-                            android:layout_height="72dp"
-                            android:background="@drawable/bg_node_circle">
+                            android:layout_width="76dp"
+                            android:layout_height="76dp"
+                            android:background="@drawable/bg_node_circle"
+                            android:clipToOutline="true"
+                            android:padding="2dp">
 
-                            <TextView
-                                android:id="@+id/txtNetworkCircleCode"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_gravity="center"
-                                android:text="JP"
-                                android:textColor="#F8FAFC"
-                                android:textSize="20sp"
-                                android:textStyle="bold" />
+                            <ImageView
+                                android:id="@+id/imgFlagCircle"
+                                android:layout_width="match_parent"
+                                android:layout_height="match_parent"
+                                android:contentDescription="Bendera negara"
+                                android:scaleType="centerCrop" />
                         </FrameLayout>
 
-                        <LinearLayout
+                        <TextView
+                            android:id="@+id/txtConnectedCountry"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/txtCountryFlag"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginEnd="6dp"
-                                android:text="🇯🇵"
-                                android:textSize="20sp" />
-
-                            <TextView
-                                android:id="@+id/txtConnectedCountry"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:maxLines="2"
-                                android:text="Japan"
-                                android:textColor="#F8FAFC"
-                                android:textSize="18sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
+                            android:layout_marginTop="8dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="Indonesia"
+                            android:textColor="#F8FAFC"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
                     <!-- Kolom Kanan: 1 jenis keterangan = 1 baris (maks 2 baris jika panjang) -->
@@ -167,7 +153,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
                             android:maxLines="2"
-                            android:text="ISP: -"
+                            android:text="Server ISP: -"
                             android:textColor="#CBD5E1"
                             android:textSize="14sp" />
 
@@ -184,15 +170,16 @@
                         <View
                             android:layout_width="match_parent"
                             android:layout_height="1dp"
-                            android:layout_marginVertical="8dp"
+                            android:layout_marginTop="8dp"
+                            android:layout_marginBottom="8dp"
                             android:background="#1E293B" />
 
                         <TextView
                             android:id="@+id/txtClientIp"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:maxLines="1"
-                            android:text="Client IP: -"
+                            android:maxLines="2"
+                            android:text="Local IP: -"
                             android:textColor="#38BDF8"
                             android:textSize="14sp" />
 
@@ -202,7 +189,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
                             android:maxLines="2"
-                            android:text="Client ISP: -"
+                            android:text="Local ISP: -"
                             android:textColor="#94A3B8"
                             android:textSize="14sp" />
                     </LinearLayout>
