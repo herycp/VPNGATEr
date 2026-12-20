@@ -77,7 +77,7 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Baris 2: Lingkaran Bendera + Nama Negara di kiri, Detail Koneksi di kanan -->
+                <!-- Baris 2: Lingkaran Bendera + Nama Negara di kiri, Detail Server di kanan -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -85,7 +85,6 @@
                     android:gravity="top"
                     android:orientation="horizontal">
 
-                    <!-- Kolom Kiri: Lingkaran Bendera Gaya Bola + Nama Negara Saja -->
                     <LinearLayout
                         android:layout_width="96dp"
                         android:layout_height="wrap_content"
@@ -121,7 +120,6 @@
                             android:textStyle="bold" />
                     </LinearLayout>
 
-                    <!-- Kolom Kanan: 1 jenis keterangan = 1 baris (maks 2 baris jika panjang) -->
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -166,34 +164,37 @@
                             android:text="Ping: - • Score: -"
                             android:textColor="#94A3B8"
                             android:textSize="14sp" />
-
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:layout_marginTop="8dp"
-                            android:layout_marginBottom="8dp"
-                            android:background="#1E293B" />
-
-                        <TextView
-                            android:id="@+id/txtClientIp"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:maxLines="2"
-                            android:text="Local IP: -"
-                            android:textColor="#38BDF8"
-                            android:textSize="14sp" />
-
-                        <TextView
-                            android:id="@+id/txtClientIsp"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:maxLines="2"
-                            android:text="Local ISP: -"
-                            android:textColor="#94A3B8"
-                            android:textSize="14sp" />
                     </LinearLayout>
                 </LinearLayout>
+
+                <!-- Baris 3: Full-width & rata tengah -->
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="#1E293B" />
+
+                <TextView
+                    android:id="@+id/txtClientIp"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="Local IP: -"
+                    android:textAlignment="center"
+                    android:textColor="#38BDF8"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/txtClientIsp"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center"
+                    android:text="Local ISP: -"
+                    android:textAlignment="center"
+                    android:textColor="#94A3B8"
+                    android:textSize="14sp" />
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
@@ -298,7 +299,7 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <com.vpngater.app.view.TrafficGraphView
+                <com.vpngater.app.views.TrafficGraphView
                     android:id="@+id/trafficGraphView"
                     android:layout_width="match_parent"
                     android:layout_height="120dp" />

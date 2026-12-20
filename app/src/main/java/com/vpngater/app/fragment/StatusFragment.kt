@@ -313,12 +313,31 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         }
     }
 
+    private fun normalizeIspLabel(raw: String?): String {
+        val cleaned = raw.orEmpty().trim()
+        if (cleaned.isEmpty()) return ""
+        return cleaned.replace(Regex("^AS\\d+\\s+", RegexOption.IGNORE_CASE), "").trim()
+    }
+
+    private fun isLocalPlaceholderIsp(isp: String, localIsp: String): Boolean {
+        val norm = normalizeIspLabel(isp).lowercase(Locale.US)
+        val localNorm = normalizeIspLabel(localIsp)
+            .replace("(Cellular)", "", ignoreCase = true)
+            .trim()
+            .lowercase(Locale.US)
+        if (norm.isEmpty() || norm == "tidak terdeteksi" || norm == "local network" || norm == "wi-fi network") {
+            return true
+        }
+        return localNorm.isNotEmpty() && (norm == localNorm || norm.contains(localNorm))
+    }
+
     private fun queryIpWhoIs(): IpLookupResult? {
         return try {
-            val conn = (URL("https://ipwho.is/").openConnection() as HttpURLConnection).apply {
+            val conn = (URL("https://ipwho.is/?nocache=${System.currentTimeMillis()}").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 3500
                 readTimeout = 3500
                 setRequestProperty("User-Agent", "VPNGATEr-Android")
+                setRequestProperty("Cache-Control", "no-cache")
             }
             val body = conn.inputStream.use { it.bufferedReader().readText() }
             conn.disconnect()
@@ -326,8 +345,10 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             if (!json.optBoolean("success", false)) return null
             val ip = json.optString("ip", "").trim()
             val connObj = json.optJSONObject("connection")
-            val isp = connObj?.optString("isp", "").orEmpty().trim()
-                .ifBlank { connObj?.optString("org", "").orEmpty().trim() }
+            val isp = normalizeIspLabel(
+                connObj?.optString("isp", "").orEmpty()
+                    .ifBlank { connObj?.optString("org", "").orEmpty() }
+            )
             val cc = json.optString("country_code", "ID").trim().ifBlank { "ID" }
             if (ip.isEmpty() && isp.isEmpty()) null else IpLookupResult(ip, isp, cc, "ipwho.is")
         } catch (e: Exception) {
@@ -342,12 +363,13 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                 connectTimeout = 3500
                 readTimeout = 3500
                 setRequestProperty("User-Agent", "VPNGATEr-Android")
+                setRequestProperty("Cache-Control", "no-cache")
             }
             val body = conn.inputStream.use { it.bufferedReader().readText() }
             conn.disconnect()
             val json = JSONObject(body)
             val ip = json.optString("ip", "").trim()
-            val isp = json.optString("org", "").trim()
+            val isp = normalizeIspLabel(json.optString("org", ""))
             val cc = json.optString("country_code", "ID").trim().ifBlank { "ID" }
             if (ip.isEmpty() && isp.isEmpty()) null else IpLookupResult(ip, isp, cc, "ipapi.co")
         } catch (e: Exception) {
@@ -356,25 +378,55 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         }
     }
 
+    private fun queryIpApiCom(): IpLookupResult? {
+        return try {
+            val conn = (URL("http://ip-api.com/json/?fields=status,query,isp,org,countryCode").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3500
+                readTimeout = 3500
+                setRequestProperty("User-Agent", "VPNGATEr-Android")
+            }
+            val body = conn.inputStream.use { it.bufferedReader().readText() }
+            conn.disconnect()
+            val json = JSONObject(body)
+            if (json.optString("status") != "success") return null
+            val ip = json.optString("query", "").trim()
+            val isp = normalizeIspLabel(
+                json.optString("isp", "").ifBlank { json.optString("org", "") }
+            )
+            val cc = json.optString("countryCode", "ID").trim().ifBlank { "ID" }
+            if (ip.isEmpty() && isp.isEmpty()) null else IpLookupResult(ip, isp, cc, "ip-api.com")
+        } catch (e: Exception) {
+            AppLogger.warn("NET", "ip-api.com gagal: ${e.message}")
+            null
+        }
+    }
+
     private fun fetchPublicIpInfo(vpnActive: Boolean) {
         if (!isAdded) return
         val localIp = detectLocalIpv4()
         val localIsp = detectLocalIspFallback()
+        val serverIspFallback = normalizeIspLabel(dataUtil.lastVPNConnection?.operator)
 
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            val result = queryIpWhoIs() ?: queryIpApiCo()
+            val candidates = listOfNotNull(queryIpWhoIs(), queryIpApiCo(), queryIpApiCom())
+            val primary = candidates.firstOrNull { it.isp.isNotBlank() } ?: candidates.firstOrNull()
 
             withContext(Dispatchers.Main) {
                 val b = _binding ?: return@withContext
                 if (vpnActive) {
-                    val exitIp = result?.ip?.ifBlank { "-" } ?: "-"
-                    val exitIsp = result?.isp?.ifBlank { "Tidak terdeteksi" } ?: "Tidak terdeteksi"
+                    val exitIp = primary?.ip?.ifBlank { "-" } ?: "-"
+                    val exitIsp = when {
+                        primary != null && !isLocalPlaceholderIsp(primary.isp, localIsp) -> primary.isp
+                        serverIspFallback.isNotBlank() -> serverIspFallback
+                        primary != null && primary.isp.isNotBlank() -> primary.isp
+                        else -> "Tidak terdeteksi"
+                    }
                     b.txtClientIp.text = "Local IP: $localIp • Exit IP: $exitIp"
                     b.txtClientIsp.text = "Local ISP: $localIsp • Exit ISP: $exitIsp"
                 } else {
-                    val finalIp = result?.ip?.ifBlank { localIp } ?: localIp
-                    val finalIsp = result?.isp?.ifBlank { localIsp } ?: localIsp
-                    val code = normalizeCountryCode(result?.countryCode ?: "ID")
+                    val finalIp = primary?.ip?.ifBlank { localIp } ?: localIp
+                    val finalIsp = primary?.isp?.ifBlank { localIsp } ?: localIsp
+                    val code = normalizeCountryCode(primary?.countryCode ?: "ID")
                     b.txtClientIp.text = "Public IP: $finalIp"
                     b.txtClientIsp.text = "ISP: $finalIsp"
                     bindCircularFlag(code, Locale("", code).displayCountry.ifBlank { "Indonesia" })
@@ -407,7 +459,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                 .into(flagView)
         }
     }
-
 
     private fun applySwitchState(connected: Boolean) {
         val b = _binding ?: return
