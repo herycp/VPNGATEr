@@ -9,7 +9,6 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.google.android.gms.security.ProviderInstaller
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
-import de.blinkt.openvpn.core.OpenVPNService
 import com.vpngater.app.activities.DetailActivity
 import com.vpngater.app.activities.MainActivity
 import com.vpngater.app.db.AppDatabase
@@ -17,14 +16,11 @@ import com.vpngater.app.db.ExcludedAppDao
 import com.vpngater.app.db.VPNGateItemDao
 import com.vpngater.app.models.ExcludedApp
 import com.vpngater.app.utils.DataUtil
-import com.vpngater.app.utils.PaidServerUtil
+import de.blinkt.openvpn.core.OpenVPNService
 
 class App : Application() {
     var dataUtil: DataUtil? = null
         private set
-
-    @JvmField
-    var paidServerUtil: PaidServerUtil? = null
 
     private lateinit var appDatabase: AppDatabase
     lateinit var vpnGateItemDao: VPNGateItemDao
@@ -37,7 +33,6 @@ class App : Application() {
 
         instance = this
         dataUtil = DataUtil(this)
-        paidServerUtil = PaidServerUtil(this)
 
         val startUpDetail = dataUtil!!.getIntSetting(DataUtil.SETTING_STARTUP_SCREEN, 0) == 0
         OpenVPNService.setNotificationActivityClass(
