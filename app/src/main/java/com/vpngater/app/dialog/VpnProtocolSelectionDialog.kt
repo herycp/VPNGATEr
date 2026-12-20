@@ -13,13 +13,9 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.vpngater.app.R
 import com.vpngater.app.databinding.DialogVpnProtocolSelectionBinding
-import com.vpngater.app.models.PaidServer
 import com.vpngater.app.models.VPNGateConnection
 import com.vpngater.app.utils.InsetUtils
 
-/**
- * Bottom sheet dialog for selecting VPN protocol (SoftEther, OpenVPN, MS-SSTP)
- */
 class VpnProtocolSelectionDialog : BottomSheetDialogFragment() {
 
     private var _binding: DialogVpnProtocolSelectionBinding? = null
@@ -98,7 +94,6 @@ class VpnProtocolSelectionDialog : BottomSheetDialogFragment() {
         binding.txtServerName.text = serverName
         binding.txtServerLocation.text = serverCountry
 
-        // 1. SoftEther TCP (Default Port 443)
         val effectiveSeTcpPort = if (seTcpPort > 0) seTcpPort else 443
         if (isSoftEtherAvailable) {
             binding.cardSoftEtherTcp.visibility = View.VISIBLE
@@ -107,7 +102,6 @@ class VpnProtocolSelectionDialog : BottomSheetDialogFragment() {
             binding.cardSoftEtherTcp.visibility = View.GONE
         }
 
-        // 2. SoftEther UDP (RUDP)
         val effectiveSeUdpPort = if (seUdpPort > 0) seUdpPort else 443
         if (isSoftEtherAvailable) {
             binding.cardSoftEtherUdp.visibility = View.VISIBLE
@@ -117,7 +111,6 @@ class VpnProtocolSelectionDialog : BottomSheetDialogFragment() {
             binding.cardSoftEtherUdp.visibility = View.GONE
         }
 
-        // 3. OpenVPN TCP
         if (tcpPort > 0) {
             binding.cardOpenVpnTcp.visibility = View.VISIBLE
             binding.txtOpenVpnTcpStatus.text = getString(R.string.protocol_available_port, tcpPort)
@@ -128,7 +121,6 @@ class VpnProtocolSelectionDialog : BottomSheetDialogFragment() {
             binding.cardOpenVpnTcp.visibility = View.GONE
         }
 
-        // 4. OpenVPN UDP
         if (udpPort > 0) {
             binding.cardOpenVpnUdp.visibility = View.VISIBLE
             binding.txtOpenVpnUdpStatus.text = getString(R.string.protocol_available_port, udpPort)
@@ -136,7 +128,6 @@ class VpnProtocolSelectionDialog : BottomSheetDialogFragment() {
             binding.cardOpenVpnUdp.visibility = View.GONE
         }
 
-        // 5. MS-SSTP (Default Port 443)
         val effectiveSstpPort = if (seTcpPort > 0) seTcpPort else 443
         if (sstpSupport || isSoftEtherAvailable) {
             binding.cardMsSstp.visibility = View.VISIBLE
@@ -230,24 +221,6 @@ class VpnProtocolSelectionDialog : BottomSheetDialogFragment() {
                 sstpSupport = connection?.isSSTPSupport() == true
                 isUdpOnly = connection?.isUdpOnly == true
                 hasOvpnData = !connection?.openVpnConfigData.isNullOrEmpty()
-                setSoftEtherAvailable(isSoftEtherAvailable)
-            }
-        }
-
-        fun newInstance(
-            server: PaidServer?,
-            isSoftEtherAvailable: Boolean = true
-        ): VpnProtocolSelectionDialog {
-            return VpnProtocolSelectionDialog().apply {
-                serverName = server?.serverDomain ?: ""
-                serverCountry = server?.serverLocation ?: ""
-                tcpPort = server?.tcpPort ?: 0
-                udpPort = server?.udpPort ?: 0
-                seTcpPort = server?.tcpPort ?: 0
-                seUdpPort = server?.udpPort ?: 0
-                sstpSupport = server?.isSSTPSupport() == true
-                isUdpOnly = server?.isUdpOnly == true
-                hasOvpnData = true
                 setSoftEtherAvailable(isSoftEtherAvailable)
             }
         }

@@ -11,7 +11,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import com.bumptech.glide.Glide
@@ -20,7 +19,6 @@ import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError
 import com.vpngater.app.App
 import com.vpngater.app.R
 import com.vpngater.app.databinding.ActivityL2tpConnectBinding
-import com.vpngater.app.models.PaidServer
 import com.vpngater.app.models.VPNGateConnection
 import com.vpngater.app.provider.BaseProvider
 import com.vpngater.app.utils.DataUtil
@@ -91,45 +89,22 @@ class L2TPConnectActivity : AppCompatActivity(), View.OnClickListener {
                 .error(R.color.colorOverlay)
                 .into(binding.ivStep2)
             binding.btnBack.setOnClickListener(this)
-            val typeServer: Int = intent.getIntExtra(BaseProvider.L2TP_SERVER_TYPE, TYPE_FREE)
-            if (typeServer == TYPE_FREE) {
-                mVPNGateConnection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        intent.getParcelableExtra(BaseProvider.PASS_DETAIL_VPN_CONNECTION, VPNGateConnection::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(BaseProvider.PASS_DETAIL_VPN_CONNECTION)
-                }
-                binding.txtTitle.text =
-                    getString(R.string.l2tp_connect_title, mVPNGateConnection?.hostName)
-                binding.txtHint.text = getString(R.string.l2tp_connect_hint, mVPNGateConnection?.hostName)
-                if (dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)) {
-                    binding.txtEndPoint.text = mVPNGateConnection?.hostName + ".opengw.net"
-                } else {
-                    binding.txtEndPoint.text = mVPNGateConnection?.ip
-                }
-                loadBannerAds()
+
+            mVPNGateConnection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(BaseProvider.PASS_DETAIL_VPN_CONNECTION, VPNGateConnection::class.java)
             } else {
-                binding.navDetail.setBackgroundColor(resources.getColor(R.color.colorPaidServer, theme))
-                //Hide ad banner
-                val paidServerUtil = App.instance!!.paidServerUtil!!
-                binding.adContainerL2tp.visibility = View.GONE
-                binding.txtVpnShareSecret.text = getString(R.string.vpn_paid_shared_secret)
-                binding.txtVpnUser.text = paidServerUtil.getUserInfo()?.username
-                binding.txtVpnPw.text = getString(R.string.vpn_pw_hint)
-                val paidServer: PaidServer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(BaseProvider.PASS_DETAIL_VPN_CONNECTION, PaidServer::class.java)!!
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(BaseProvider.PASS_DETAIL_VPN_CONNECTION)!!
-                }
-                binding.txtTitle.text = getString(R.string.l2tp_connect_title, paidServer.serverName)
-                binding.txtHint.text = getString(R.string.l2tp_connect_hint, paidServer.serverName)
-                if (dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)) {
-                    binding.txtEndPoint.text = paidServer.serverDomain
-                } else {
-                    binding.txtEndPoint.text = paidServer.serverIp
-                }
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(BaseProvider.PASS_DETAIL_VPN_CONNECTION)
             }
+            binding.txtTitle.text =
+                getString(R.string.l2tp_connect_title, mVPNGateConnection?.hostName)
+            binding.txtHint.text = getString(R.string.l2tp_connect_hint, mVPNGateConnection?.hostName)
+            if (dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)) {
+                binding.txtEndPoint.text = mVPNGateConnection?.hostName + ".opengw.net"
+            } else {
+                binding.txtEndPoint.text = mVPNGateConnection?.ip
+            }
+            loadBannerAds()
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -182,5 +157,4 @@ class L2TPConnectActivity : AppCompatActivity(), View.OnClickListener {
             onBackPressedDispatcher.onBackPressed()
         }
     }
-
 }
