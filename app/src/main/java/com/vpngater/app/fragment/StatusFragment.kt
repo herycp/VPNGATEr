@@ -115,24 +115,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             }
         }
 
-        binding.switchBypassLan?.apply {
-            isChecked = prefs.getBoolean("setting_bypass_lan", false)
-            setOnCheckedChangeListener { _, isChecked ->
-                prefs.edit().putBoolean("setting_bypass_lan", isChecked).apply()
-            }
-        }
-
-        binding.switchCustomMtu?.apply {
-            isChecked = prefs.getBoolean("setting_custom_mtu", false)
-            setOnCheckedChangeListener { _, isChecked ->
-                prefs.edit().putBoolean("setting_custom_mtu", isChecked).apply()
-            }
-        }
-
-        binding.btnAppFilter?.setOnClickListener {
-            excludeAppsManager.openExcludeAppsManager(parentFragmentManager)
-        }
-
         refreshConnectionSummary()
     }
 

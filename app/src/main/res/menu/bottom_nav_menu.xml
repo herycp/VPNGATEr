@@ -1,24 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
-
     <item
-        android:id="@+id/navigation_home"
-        android:icon="@drawable/ic_home_black"
-        android:title="@string/title_home" />
-
+        android:id="@+id/nav_home"
+        android:icon="@drawable/ic_nav_home_outline"
+        android:title="Home" />
     <item
-        android:id="@+id/navigation_server_list"
-        android:icon="@drawable/ic_servers_back"
-        android:title="@string/title_servers" />
-
+        android:id="@+id/nav_status"
+        android:icon="@drawable/ic_nav_status_shield"
+        android:title="Status" />
     <item
-        android:id="@+id/navigation_free_server"
-        android:icon="@drawable/ic_free_server_black"
-        android:title="@string/title_free_server" />
-
+        android:id="@+id/nav_log"
+        android:icon="@drawable/ic_nav_log_doc"
+        android:title="Log" />
     <item
-        android:id="@+id/navigation_personal"
-        android:icon="@drawable/ic_personal_black"
-        android:title="@string/title_personal" />
-
+        android:id="@+id/nav_setting"
+        android:icon="@drawable/ic_nav_setting_gear"
+        android:title="Setting" />
 </menu>
