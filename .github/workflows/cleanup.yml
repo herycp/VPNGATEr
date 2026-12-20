@@ -1,28 +1,27 @@
-name: Cleanup Legacy Files & Test Compile
+name: Cleanup, Build APK & Check Errors
 
 on:
   workflow_dispatch:
     inputs:
       branch_name:
-        description: 'Nama branch baru untuk hasil pembersihan'
+        description: 'Nama branch hasil pembersihan'
         required: true
         default: 'cleanup-legacy'
       dry_run:
-        description: 'Simulasi saja (tanpa menghapus, commit, atau push)?'
+        description: 'Simulasi saja (tanpa hapus/commit/push)?'
         required: true
         type: boolean
         default: true
-      run_compile_test:
-        description: 'Jalankan tes compile ./gradlew assembleFreeDebug?'
+      build_variant:
+        description: 'Task Gradle APK (contoh: assembleFreeDebug)'
         required: true
-        type: boolean
-        default: true
+        default: 'assembleFreeDebug'
 
 permissions:
   contents: write
 
 jobs:
-  cleanup-and-verify:
+  cleanup-and-build:
     runs-on: ubuntu-latest
 
     steps:
@@ -39,9 +38,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
-          echo "Working on branch: $BRANCH"
 
-      - name: Remove legacy VIP/Paid/Billing/FCM files & duplicate folders
+      - name: Remove legacy VIP/Paid/Billing/FCM & duplicate folders
         run: |
           set -e
           DRY_RUN="${{ inputs.dry_run }}"
@@ -50,22 +48,22 @@ jobs:
             local target="$1"
             if [ -e "$target" ]; then
               if [ "$DRY_RUN" = "true" ]; then
-                echo "[DRY-RUN] Akan dihapus: $target"
+                echo "[DRY-RUN] $target"
               else
-                echo "[DELETE] Menghapus: $target"
+                echo "[DELETE]  $target"
                 rm -rf "$target"
               fi
             fi
           }
 
-          echo "=== 1. Folder duplikat bernomor & snapshot ==="
+          # Folder duplikat bernomor & snapshot[span_2](start_span)[span_2](end_span)
           find . -maxdepth 5 -type d -regextype posix-extended -regex '.* \([0-9]+\)$' -not -path './.git/*' | sort | while read -r dir; do
             remove_path "$dir"
           done
           remove_path "tree.txt"
 
-          echo "=== 2. Kode Kotlin sisa Paid Server / VIP / Akun / Billing / FCM ==="
           JAVA_ROOT="app/src/main/java/com/vpngater/app"
+          RES_ROOT="app/src/main/res"
 
           for f in \
             "$JAVA_ROOT/activities/paid/ActivateActivity.kt" \
@@ -103,15 +101,7 @@ jobs:
             "$JAVA_ROOT/viewmodels/PurchaseViewModel.kt" \
             "$JAVA_ROOT/viewmodels/ServerViewModel.kt" \
             "$JAVA_ROOT/viewmodels/SessionViewModel.kt" \
-            "$JAVA_ROOT/viewmodels/UserViewModel.kt"
-          do
-            remove_path "$f"
-          done
-
-          echo "=== 3. Layout XML & resource sisa Paid Server / VIP / Drawer ==="
-          RES_ROOT="app/src/main/res"
-
-          for f in \
+            "$JAVA_ROOT/viewmodels/UserViewModel.kt" \
             "$RES_ROOT/layout/activity_activate.xml" \
             "$RES_ROOT/layout/activity_forgot_pass.xml" \
             "$RES_ROOT/layout/activity_login.xml" \
@@ -134,65 +124,44 @@ jobs:
             "$RES_ROOT/layout-v28" \
             "$RES_ROOT/layout/layout_data_chart.xml" \
             "$RES_ROOT/layout/layout_loading_paid.xml" \
-            "$RES_ROOT/layout/layout_session_list.xml" \
-            "$RES_ROOT/drawable/border_buy_data.xml" \
-            "$RES_ROOT/drawable/border_buy_data_focused.xml" \
-            "$RES_ROOT/drawable/border_data.xml" \
-            "$RES_ROOT/drawable-night/border_data.xml" \
-            "$RES_ROOT/drawable/border_delete.xml" \
-            "$RES_ROOT/drawable/border_delete_focused.xml" \
-            "$RES_ROOT/drawable/border_purchase_history.xml" \
-            "$RES_ROOT/drawable/border_purchase_history_focused.xml" \
-            "$RES_ROOT/drawable/paid_home_bg.xml" \
-            "$RES_ROOT/drawable/selector_paid_button.xml" \
-            "$RES_ROOT/drawable-v21/selector_paid_button.xml" \
-            "$RES_ROOT/drawable/ic_cart_add_white.xml" \
-            "$RES_ROOT/drawable/ic_cash_black.xml" \
-            "$RES_ROOT/drawable/ic_purchase_history_white.xml" \
-            "$RES_ROOT/drawable/ic_personal_black.xml" \
-            "$RES_ROOT/drawable/ic_personal_white.xml" \
-            "$RES_ROOT/drawable/ic_key_white.xml" \
-            "$RES_ROOT/drawable/ic_notification_white.xml" \
-            "$RES_ROOT/drawable/ic_servers_back.xml" \
-            "$RES_ROOT/drawable/ic_no_ads_grey.xml" \
-            "$RES_ROOT/drawable/selector_drawer.xml" \
-            "$RES_ROOT/drawable/ic_free_server_black.xml" \
-            "$RES_ROOT/drawable/ic_help_black.xml" \
-            "$RES_ROOT/drawable/ic_home_black.xml" \
-            "$RES_ROOT/drawable/ic_info_black.xml" \
-            "$RES_ROOT/drawable/ic_info_white.xml" \
-            "$RES_ROOT/drawable/ic_setting_black.xml"
+            "$RES_ROOT/layout/layout_session_list.xml"
           do
             remove_path "$f"
           done
 
-          echo "=== 4. Cek cepat referensi file sensitif (tidak dihapus otomatis) ==="
-          grep -rnE "EdgeToEdgeActivity|BaseViewModel|VPNGateApiService|RequestListener|ConnectionUseProtocol|SoftEtherConnectionHelper|SpinnerInit|SafeNestedScrollView|PrivacyPolicyFragment|mobile_navigation|bottom_nav_menu|activity_splash_vpngater|selector_chip_" app/src/main/ || true
-
-      - name: Commit & push cleanup branch
+      - name: Commit & push branch
         if: ${{ !inputs.dry_run }}
         run: |
           BRANCH="${{ inputs.branch_name }}"
           git add -A
-          if git diff --cached --quiet; then
-            echo "Tidak ada perubahan yang perlu di-commit."
-          else
-            git commit -m "chore: remove legacy paid/VIP/FCM files and duplicate folders"
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: remove legacy paid/VIP files and duplicate folders"
             git push -u origin "$BRANCH" --force-with-lease
           fi
 
       - name: Set up JDK 17
-        if: ${{ inputs.run_compile_test }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
           cache: gradle
 
-      - name: Grant execute permission for gradlew
-        if: ${{ inputs.run_compile_test }}
-        run: chmod +x gradlew
+      - name: Build APK & capture log
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          ./gradlew "${{ inputs.build_variant }}" --stacktrace 2>&1 | tee build.log
 
-      - name: Test compile (assembleFreeDebug)
-        if: ${{ inputs.run_compile_test }}
-        run: ./gradlew assembleFreeDebug --stacktrace
+      - name: Summarize errors & warnings from build log
+        if: always()
+        run: |
+          echo "=== Ringkasan Error / Unresolved / Resource Linking ==="
+          grep -nE "error:|Unresolved reference|resource linking failed|Execution failed for task" build.log || echo "Tidak ada error fatal terdeteksi."
+
+      - name: Upload built APK artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vpngater-apk
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
