@@ -1,95 +1,198 @@
-name: Cleanup Unused Files
+name: Cleanup Legacy Files & Test Compile
 
 on:
-  workflow_dispatch: # Jalankan manual dari tab Actions di GitHub
+  workflow_dispatch:
     inputs:
-      dry_run:
-        description: 'Simulasi saja tanpa menghapus file (true/false)'
+      branch_name:
+        description: 'Nama branch baru untuk hasil pembersihan'
         required: true
-        default: 'true'
-        type: choice
-        options:
-          - 'true'
-          - 'false'
+        default: 'cleanup-legacy'
+      dry_run:
+        description: 'Simulasi saja (tanpa menghapus, commit, atau push)?'
+        required: true
+        type: boolean
+        default: true
+      run_compile_test:
+        description: 'Jalankan tes compile ./gradlew assembleFreeDebug?'
+        required: true
+        type: boolean
+        default: true
 
 permissions:
-  contents: write # Wajib agar bot bisa commit & push hasil penghapusan
+  contents: write
 
 jobs:
-  cleanup:
+  cleanup-and-verify:
     runs-on: ubuntu-latest
 
     steps:
-      - name: 1. Checkout Repository
+      - name: Checkout repository & submodules
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
 
-      - name: 2. Hapus File & Folder Tidak Diperlukan
+      - name: Create cleanup branch
+        if: ${{ !inputs.dry_run }}
         run: |
-          DRY_RUN="${{ github.event.inputs.dry_run }}"
+          BRANCH="${{ inputs.branch_name }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          echo "Working on branch: $BRANCH"
 
-          # Daftar folder yang aman dihapus
-          DIRS=(
-            "misc"
-            "server-setup"
-          )
+      - name: Remove legacy VIP/Paid/Billing/FCM files & duplicate folders
+        run: |
+          set -e
+          DRY_RUN="${{ inputs.dry_run }}"
 
-          # Daftar file yang aman dihapus
-          FILES=(
-            "AGENTS.md"
-            "approved-oss-list.md"
-            "tree.txt"
-            "app/google-services.json.gpg"
-            "keyStore/release.jks.gpg"
-
-            # Drawer & halaman lama (diganti Bottom Navigation)
-            "app/src/main/res/menu/menu_navigation.xml"
-            "app/src/main/res/layout/header_drawer.xml"
-            "app/src/main/res/layout/fragment_about.xml"
-            "app/src/main/res/layout/fragment_help.xml"
-            "app/src/main/java/vn/unlimit/vpngate/fragment/AboutFragment.kt"
-            "app/src/main/java/vn/unlimit/vpngate/fragment/HelpFragment.kt"
-
-            # Komponen iklan yang sudah dimatikan
-            "app/src/main/java/vn/unlimit/vpngate/utils/AppOpenManager.kt"
-            "app/src/main/java/vn/unlimit/vpngate/customview/ThreadSafeNativeAdView.kt"
-            "app/src/main/res/layout/item_native_ad.xml"
-            "app/src/main/res/drawable/bg_ad_badge.xml"
-            "app/src/main/res/drawable/bg_ad_border.xml"
-            "app/src/main/res/drawable-night/bg_ad_border.xml"
-          )
-
-          delete_item() {
+          remove_path() {
             local target="$1"
             if [ -e "$target" ]; then
               if [ "$DRY_RUN" = "true" ]; then
-                echo "[DRY-RUN] Akan menghapus: $target"
+                echo "[DRY-RUN] Akan dihapus: $target"
               else
+                echo "[DELETE] Menghapus: $target"
                 rm -rf "$target"
-                echo "[DELETED] $target"
               fi
-            else
-              echo "[SKIP] Tidak ditemukan: $target"
             fi
           }
 
-          for d in "${DIRS[@]}"; do
-            delete_item "$d"
+          echo "=== 1. Folder duplikat bernomor & snapshot ==="
+          find . -maxdepth 5 -type d -regextype posix-extended -regex '.* \([0-9]+\)$' -not -path './.git/*' | sort | while read -r dir; do
+            remove_path "$dir"
+          done
+          remove_path "tree.txt"
+
+          echo "=== 2. Kode Kotlin sisa Paid Server / VIP / Akun / Billing / FCM ==="
+          JAVA_ROOT="app/src/main/java/com/vpngater/app"
+
+          for f in \
+            "$JAVA_ROOT/activities/paid/ActivateActivity.kt" \
+            "$JAVA_ROOT/activities/paid/ForgotPassActivity.kt" \
+            "$JAVA_ROOT/activities/paid/LoginActivity.kt" \
+            "$JAVA_ROOT/activities/paid/PaidServerActivity.kt" \
+            "$JAVA_ROOT/activities/paid/ResetPassActivity.kt" \
+            "$JAVA_ROOT/activities/paid/ServerActivity.kt" \
+            "$JAVA_ROOT/activities/paid/SignUpActivity.kt" \
+            "$JAVA_ROOT/adapter/PaidServerAdapter.kt" \
+            "$JAVA_ROOT/adapter/PurchaseHistoryAdapter.kt" \
+            "$JAVA_ROOT/adapter/SessionAdapter.kt" \
+            "$JAVA_ROOT/adapter/SkuDetailsAdapter.kt" \
+            "$JAVA_ROOT/api/ChartApiService.kt" \
+            "$JAVA_ROOT/api/DeviceApiService.kt" \
+            "$JAVA_ROOT/api/PurchaseApiService.kt" \
+            "$JAVA_ROOT/api/ServerApiService.kt" \
+            "$JAVA_ROOT/api/SessionApiService.kt" \
+            "$JAVA_ROOT/api/UserApiService.kt" \
+            "$JAVA_ROOT/fragment/paidserver" \
+            "$JAVA_ROOT/models/Captcha.kt" \
+            "$JAVA_ROOT/models/ConnectedSession.kt" \
+            "$JAVA_ROOT/models/DeviceInfo.kt" \
+            "$JAVA_ROOT/models/PaidServer.kt" \
+            "$JAVA_ROOT/models/PurchaseHistory.kt" \
+            "$JAVA_ROOT/models/User.kt" \
+            "$JAVA_ROOT/models/UserRegister.kt" \
+            "$JAVA_ROOT/models/request" \
+            "$JAVA_ROOT/models/response" \
+            "$JAVA_ROOT/provider/PaidServerProvider.kt" \
+            "$JAVA_ROOT/services/PaidServerFCMService.kt" \
+            "$JAVA_ROOT/utils/PaidServerUtil.kt" \
+            "$JAVA_ROOT/viewmodels/ChartViewModel.kt" \
+            "$JAVA_ROOT/viewmodels/DeviceViewModel.kt" \
+            "$JAVA_ROOT/viewmodels/PurchaseViewModel.kt" \
+            "$JAVA_ROOT/viewmodels/ServerViewModel.kt" \
+            "$JAVA_ROOT/viewmodels/SessionViewModel.kt" \
+            "$JAVA_ROOT/viewmodels/UserViewModel.kt"
+          do
+            remove_path "$f"
           done
 
-          for f in "${FILES[@]}"; do
-            delete_item "$f"
+          echo "=== 3. Layout XML & resource sisa Paid Server / VIP / Drawer ==="
+          RES_ROOT="app/src/main/res"
+
+          for f in \
+            "$RES_ROOT/layout/activity_activate.xml" \
+            "$RES_ROOT/layout/activity_forgot_pass.xml" \
+            "$RES_ROOT/layout/activity_login.xml" \
+            "$RES_ROOT/layout/activity_paid_server.xml" \
+            "$RES_ROOT/layout/activity_reset_pass.xml" \
+            "$RES_ROOT/layout/activity_server.xml" \
+            "$RES_ROOT/layout/activity_sign_up.xml" \
+            "$RES_ROOT/layout/fragment_buy_data.xml" \
+            "$RES_ROOT/layout/fragment_change_pass.xml" \
+            "$RES_ROOT/layout/fragment_notification_setting.xml" \
+            "$RES_ROOT/layout/fragment_paid_server_home.xml" \
+            "$RES_ROOT/layout/fragment_personal.xml" \
+            "$RES_ROOT/layout/fragment_profile.xml" \
+            "$RES_ROOT/layout/fragment_purchase_history.xml" \
+            "$RES_ROOT/layout/fragment_server_list.xml" \
+            "$RES_ROOT/layout/item_paid_vpn.xml" \
+            "$RES_ROOT/layout/item_purchase_history.xml" \
+            "$RES_ROOT/layout/item_session.xml" \
+            "$RES_ROOT/layout/item_sku_details.xml" \
+            "$RES_ROOT/layout-v28" \
+            "$RES_ROOT/layout/layout_data_chart.xml" \
+            "$RES_ROOT/layout/layout_loading_paid.xml" \
+            "$RES_ROOT/layout/layout_session_list.xml" \
+            "$RES_ROOT/drawable/border_buy_data.xml" \
+            "$RES_ROOT/drawable/border_buy_data_focused.xml" \
+            "$RES_ROOT/drawable/border_data.xml" \
+            "$RES_ROOT/drawable-night/border_data.xml" \
+            "$RES_ROOT/drawable/border_delete.xml" \
+            "$RES_ROOT/drawable/border_delete_focused.xml" \
+            "$RES_ROOT/drawable/border_purchase_history.xml" \
+            "$RES_ROOT/drawable/border_purchase_history_focused.xml" \
+            "$RES_ROOT/drawable/paid_home_bg.xml" \
+            "$RES_ROOT/drawable/selector_paid_button.xml" \
+            "$RES_ROOT/drawable-v21/selector_paid_button.xml" \
+            "$RES_ROOT/drawable/ic_cart_add_white.xml" \
+            "$RES_ROOT/drawable/ic_cash_black.xml" \
+            "$RES_ROOT/drawable/ic_purchase_history_white.xml" \
+            "$RES_ROOT/drawable/ic_personal_black.xml" \
+            "$RES_ROOT/drawable/ic_personal_white.xml" \
+            "$RES_ROOT/drawable/ic_key_white.xml" \
+            "$RES_ROOT/drawable/ic_notification_white.xml" \
+            "$RES_ROOT/drawable/ic_servers_back.xml" \
+            "$RES_ROOT/drawable/ic_no_ads_grey.xml" \
+            "$RES_ROOT/drawable/selector_drawer.xml" \
+            "$RES_ROOT/drawable/ic_free_server_black.xml" \
+            "$RES_ROOT/drawable/ic_help_black.xml" \
+            "$RES_ROOT/drawable/ic_home_black.xml" \
+            "$RES_ROOT/drawable/ic_info_black.xml" \
+            "$RES_ROOT/drawable/ic_info_white.xml" \
+            "$RES_ROOT/drawable/ic_setting_black.xml"
+          do
+            remove_path "$f"
           done
 
-      - name: 3. Commit & Push Perubahan
-        if: github.event.inputs.dry_run == 'false'
+          echo "=== 4. Cek cepat referensi file sensitif (tidak dihapus otomatis) ==="
+          grep -rnE "EdgeToEdgeActivity|BaseViewModel|VPNGateApiService|RequestListener|ConnectionUseProtocol|SoftEtherConnectionHelper|SpinnerInit|SafeNestedScrollView|PrivacyPolicyFragment|mobile_navigation|bottom_nav_menu|activity_splash_vpngater|selector_chip_" app/src/main/ || true
+
+      - name: Commit & push cleanup branch
+        if: ${{ !inputs.dry_run }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          if [ -n "$(git status --porcelain)" ]; then
-            git add -A
-            git commit -m "chore: remove unused files, old drawer, ads, and misc assets"
-            git push
+          BRANCH="${{ inputs.branch_name }}"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Tidak ada perubahan yang perlu di-commit."
           else
-            echo "Tidak ada perubahan untuk di-commit."
+            git commit -m "chore: remove legacy paid/VIP/FCM files and duplicate folders"
+            git push -u origin "$BRANCH" --force-with-lease
           fi
+
+      - name: Set up JDK 17
+        if: ${{ inputs.run_compile_test }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        if: ${{ inputs.run_compile_test }}
+        run: chmod +x gradlew
+
+      - name: Test compile (assembleFreeDebug)
+        if: ${{ inputs.run_compile_test }}
+        run: ./gradlew assembleFreeDebug --stacktrace
