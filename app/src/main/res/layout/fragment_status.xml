@@ -60,7 +60,7 @@
                         android:textSize="14sp"
                         android:textStyle="bold" />
 
-                    <com.google.android.material.button.MaterialButton
+                    <Button
                         android:id="@+id/btnCheckIp"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="wrap_content"
