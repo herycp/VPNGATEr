@@ -1,4 +1,4 @@
-package com.vpngater.app.views
+package com.vpngater.app.view
 
 import android.content.Context
 import android.graphics.Canvas
