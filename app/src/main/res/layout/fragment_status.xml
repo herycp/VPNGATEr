@@ -1,161 +1,188 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0D1117"
-    android:fillViewport="true">
+    android:background="#0B1120"
+    android:clipToPadding="false"
+    android:paddingBottom="28dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="16dp">
+        android:paddingStart="16dp"
+        android:paddingTop="16dp"
+        android:paddingEnd="16dp">
 
-        <TextView
-            android:id="@+id/txt_status_badge"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="#112A2E"
-            android:paddingHorizontal="14dp"
-            android:paddingVertical="6dp"
-            android:text="DISCONNECTED"
-            android:textColor="#2DD4BF"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
+        <!-- HERO STATUS CARD -->
         <androidx.cardview.widget.CardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            app:cardBackgroundColor="#131B26"
-            app:cardCornerRadius="16dp"
+            android:layout_marginBottom="16dp"
+            app:cardBackgroundColor="#131C31"
+            app:cardCornerRadius="18dp"
             app:cardElevation="0dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:padding="16dp">
+                android:orientation="vertical"
+                android:padding="18dp">
 
-                <FrameLayout
-                    android:layout_width="82dp"
-                    android:layout_height="82dp"
-                    android:background="#10292A">
-
-                    <ImageView
-                        android:id="@+id/img_status_rocket"
-                        android:layout_width="46dp"
-                        android:layout_height="46dp"
-                        android:layout_gravity="center"
-                        android:contentDescription="@string/app_name"
-                        android:src="@drawable/ic_vpngater_logo"
-                        app:tint="#34D399" />
-                </FrameLayout>
-
+                <!-- Baris atas: Saklar Indikator Koneksi + Tombol Peta -->
                 <LinearLayout
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="14dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-                    <TextView
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchConnectionIndicator"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Connected to"
-                        android:textColor="#94A3B8"
-                        android:textSize="13sp" />
+                        android:contentDescription="Status saklar koneksi VPN"
+                        android:thumbTint="#F8FAFC"
+                        app:trackTint="#10B981" />
 
                     <TextView
-                        android:id="@+id/txt_connected_country"
+                        android:id="@+id/txtConnectionStateLabel"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="Not Connected"
-                        android:textColor="#F8FAFC"
-                        android:textSize="22sp"
+                        android:layout_marginStart="8dp"
+                        android:text="Active"
+                        android:textColor="#34D399"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/txt_server_detail"
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="0dp"
+                        android:layout_weight="1" />
+
+                    <Button
+                        android:id="@+id/btnShowMaps"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:lineSpacingExtra="4dp"
-                        android:text="Server: -\nRemote IP: -\nISP: -\nPing: - • Score: -"
-                        android:textColor="#E2E8F0"
-                        android:textSize="14sp" />
+                        android:layout_height="34dp"
+                        android:backgroundTint="#1E293B"
+                        android:minWidth="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="Show Maps"
+                        android:textAllCaps="false"
+                        android:textColor="#38BDF8"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Badge CONNECTED • PROTOCOL tepat di atas nama negara -->
+                <TextView
+                    android:id="@+id/txtStatusBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="#0F2926"
+                    android:letterSpacing="0.06"
+                    android:paddingStart="10dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="10dp"
+                    android:paddingBottom="4dp"
+                    android:text="CONNECTED • MS-SSTP"
+                    android:textColor="#34D399"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <!-- Bendera di kiri + Nama negara -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:id="@+id/imgCountryFlag"
+                        android:layout_width="32dp"
+                        android:layout_height="22dp"
+                        android:layout_marginEnd="10dp"
+                        android:background="#1E293B"
+                        android:contentDescription="Bendera negara server"
+                        android:scaleType="centerCrop" />
 
                     <TextView
-                        android:id="@+id/txt_client_info"
-                        android:layout_width="wrap_content"
+                        android:id="@+id/txtConnectedCountry"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:lineSpacingExtra="3dp"
-                        android:text="Client IP: -\nClient ISP: -"
-                        android:textColor="#94A3B8"
-                        android:textSize="13sp" />
+                        android:layout_weight="1"
+                        android:text="Japan"
+                        android:textColor="#F8FAFC"
+                        android:textSize="24sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
+
+                <TextView
+                    android:id="@+id/txtServerDetail"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Server: -\nRemote IP: -\nISP: -\nPing: - • Score: -"
+                    android:textColor="#94A3B8"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/txtClientInfo"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Client IP: -\nClient ISP: -"
+                    android:textColor="#64748B"
+                    android:textSize="12sp" />
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
+        <!-- RUTE NODE -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
+            android:layout_marginStart="4dp"
+            android:layout_marginBottom="8dp"
+            android:letterSpacing="0.06"
             android:text="RUTE NODE"
             android:textColor="#38BDF8"
-            android:textSize="13sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <androidx.cardview.widget.CardView
             android:layout_width="match_parent"
-            android:layout_height="210dp"
-            android:layout_marginTop="8dp"
-            app:cardBackgroundColor="#131B26"
+            android:layout_height="180dp"
+            android:layout_marginBottom="16dp"
+            app:cardBackgroundColor="#0F172A"
             app:cardCornerRadius="16dp"
             app:cardElevation="0dp">
 
-            <FrameLayout
+            <WebView
+                android:id="@+id/webviewRouteMap"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent">
-
-                <WebView
-                    android:id="@+id/webview_route_map"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:background="#0F172A" />
-
-                <Button
-                    android:id="@+id/btn_show_maps"
-                    android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_gravity="bottom|end"
-                    android:layout_margin="12dp"
-                    android:backgroundTint="#1E293B"
-                    android:text="Show Maps"
-                    android:textAllCaps="false"
-                    android:textColor="#E2E8F0"
-                    android:textSize="13sp" />
-            </FrameLayout>
+                android:layout_height="match_parent"
+                android:background="#0F172A" />
         </androidx.cardview.widget.CardView>
 
+        <!-- TRAFIK JARINGAN -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
+            android:layout_marginStart="4dp"
+            android:layout_marginBottom="8dp"
+            android:letterSpacing="0.06"
             android:text="TRAFIK JARINGAN"
-            android:textColor="#10B981"
-            android:textSize="13sp"
+            android:textColor="#34D399"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <androidx.cardview.widget.CardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            app:cardBackgroundColor="#131B26"
+            app:cardBackgroundColor="#131C31"
             app:cardCornerRadius="16dp"
             app:cardElevation="0dp">
 
@@ -168,6 +195,8 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <LinearLayout
@@ -181,7 +210,7 @@
                             android:layout_height="wrap_content"
                             android:text="Real-Time Traffic"
                             android:textColor="#F8FAFC"
-                            android:textSize="16sp"
+                            android:textSize="15sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -193,32 +222,30 @@
                     </LinearLayout>
 
                     <TextView
-                        android:id="@+id/txt_download_speed"
+                        android:id="@+id/txtDownloadSpeed"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="14dp"
-                        android:text="↓ 0.0 KB/s"
+                        android:layout_marginEnd="10dp"
+                        android:text="↓ 0.1 KB/s"
                         android:textColor="#22D3EE"
-                        android:textSize="14sp"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
 
                     <TextView
-                        android:id="@+id/txt_upload_speed"
+                        android:id="@+id/txtUploadSpeed"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="↑ 0.0 KB/s"
-                        android:textColor="#10B981"
-                        android:textSize="14sp"
+                        android:textColor="#34D399"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <com.vpngater.app.views.TrafficGraphView
-                    android:id="@+id/traffic_graph_view"
+                <com.vpngater.app.view.TrafficGraphView
+                    android:id="@+id/trafficGraphView"
                     android:layout_width="match_parent"
-                    android:layout_height="145dp"
-                    android:layout_marginTop="12dp" />
+                    android:layout_height="120dp" />
             </LinearLayout>
         </androidx.cardview.widget.CardView>
-
     </LinearLayout>
-</androidx.core.widget.NestedScrollView>
+</ScrollView>

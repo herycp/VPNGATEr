@@ -3,8 +3,10 @@ package com.vpngater.app.fragment
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.LinkProperties
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -177,9 +179,21 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         currentBinding.txtUploadSpeed?.text = String.format(Locale.US, "↑ %.1f KB/s", upKbps)
     }
 
+    private fun isSystemVpnActive(): Boolean {
+        return try {
+            val cm = requireContext().getSystemService(ConnectivityManager::class.java) ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun refreshConnectionSummary() {
         val currentBinding = _binding ?: return
-        isSstpConnected = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
+        val sstpIp = prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
+        isSstpConnected = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false) || sstpIp.isNotEmpty()
         isOpenVpnConnected = try {
             VpnStatus.isVPNActive()
         } catch (_: Exception) {
@@ -189,8 +203,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val lastConn = dataUtil.lastVPNConnection
         when {
             isSstpConnected -> {
-                val ip = prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
-                updateConnectedUi("CONNECTED • MS-SSTP", ip)
+                updateConnectedUi("CONNECTED • MS-SSTP", sstpIp)
             }
             isSoftEtherConnected -> {
                 updateConnectedUi("CONNECTED • SoftEther", lastConn?.ip.orEmpty())
@@ -198,9 +211,17 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             isOpenVpnConnected -> {
                 updateConnectedUi("CONNECTED • OpenVPN", lastConn?.ip.orEmpty())
             }
+            isSystemVpnActive() -> {
+                updateConnectedUi("CONNECTED • VPN", lastConn?.ip.orEmpty())
+            }
             else -> {
-                currentBinding.txtStatusBadge?.text = "DISCONNECTED"
+                applySwitchState(connected = false)
+                currentBinding.txtStatusBadge?.apply {
+                    text = "DISCONNECTED"
+                    setTextColor(Color.parseColor("#94A3B8"))
+                }
                 currentBinding.txtConnectedCountry?.text = "Not Connected"
+                currentBinding.imgCountryFlag?.setImageDrawable(null)
                 currentBinding.txtServerDetail?.text = "Server: -\nRemote IP: -\nISP: -\nPing: - • Score: -"
                 currentBinding.txtClientInfo?.text = "Client IP: ${detectLocalIpv4()}\nClient ISP: Local Network"
                 currentBinding.trafficGraphView?.reset()
@@ -215,7 +236,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val currentBinding = _binding ?: return
         val lastConn = dataUtil.lastVPNConnection
         val country = lastConn?.countryLong ?: "Unknown Location"
-        val countryCode = (lastConn?.countryShort ?: "JP").uppercase(Locale.US)
+        val countryCode = normalizeCountryCode(lastConn?.countryShort)
         val serverHost = lastConn?.calculateHostName ?: "-"
         val remoteIp = lastConn?.ip ?: "-"
         val displayIp = assignedIp.ifEmpty { remoteIp }
@@ -223,8 +244,14 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val scoreText = lastConn?.scoreAsString ?: "-"
         val ispText = lastConn?.operator ?: "-"
 
-        currentBinding.txtStatusBadge?.text = badge
+        applySwitchState(connected = true)
+        currentBinding.txtStatusBadge?.apply {
+            text = badge
+            setTextColor(Color.parseColor("#34D399"))
+        }
         currentBinding.txtConnectedCountry?.text = country
+        bindCountryFlag(countryCode)
+
         currentBinding.txtServerDetail?.text =
             "Server: $serverHost\nRemote IP: $displayIp\nISP: $ispText\nPing: $pingText • Score: $scoreText"
         currentBinding.txtClientInfo?.text =
@@ -232,6 +259,54 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
         currentMapQuery = "$country $remoteIp".trim()
         loadRouteMap("ID", countryCode, "ID", country, active = true)
+    }
+
+    private fun applySwitchState(connected: Boolean) {
+        val currentBinding = _binding ?: return
+        currentBinding.switchConnectionIndicator?.apply {
+            isChecked = connected
+            isClickable = false
+        }
+        currentBinding.txtConnectionStateLabel?.apply {
+            text = if (connected) "Active" else "Off"
+            setTextColor(
+                if (connected) Color.parseColor("#34D399") else Color.parseColor("#94A3B8")
+            )
+        }
+    }
+
+    private fun normalizeCountryCode(rawCode: String?): String {
+        val cleaned = rawCode.orEmpty().trim().uppercase(Locale.US)
+        return when (cleaned) {
+            "", "UNKNOWN", "ZZ" -> "JP"
+            "UK" -> "GB"
+            else -> cleaned.take(2)
+        }
+    }
+
+    private fun countryCodeToFlagEmoji(code: String): String {
+        val normalized = normalizeCountryCode(code)
+        if (normalized.length != 2 || !normalized.all { it in 'A'..'Z' }) return "🌐"
+        val first = Character.codePointAt(normalized, 0) - 'A'.code + 0x1F1E6
+        val second = Character.codePointAt(normalized, 1) - 'A'.code + 0x1F1E6
+        return String(Character.toChars(first)) + String(Character.toChars(second))
+    }
+
+    private fun bindCountryFlag(countryCode: String) {
+        val currentBinding = _binding ?: return
+        val flagView = currentBinding.imgCountryFlag ?: return
+
+        // Jika Anda memiliki drawable bendera berformat flag_<cc> (mis. flag_jp), pakai otomatis;
+        // jika tidak ada, fallback ke null agar tidak memicu error resource.
+        val resName = "flag_${countryCode.lowercase(Locale.US)}"
+        val resId = resources.getIdentifier(resName, "drawable", requireContext().packageName)
+        if (resId != 0) {
+            flagView.setImageResource(resId)
+            flagView.contentDescription = countryCodeToFlagEmoji(countryCode)
+        } else {
+            flagView.setImageDrawable(null)
+            flagView.contentDescription = countryCodeToFlagEmoji(countryCode)
+        }
     }
 
     private fun detectLocalIpv4(): String {
@@ -249,7 +324,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     }
 
     private fun coordsForCode(code: String): Pair<Float, Float> {
-        return when (code.uppercase(Locale.US)) {
+        return when (normalizeCountryCode(code)) {
             "ID" -> 765f to 175f
             "JP" -> 845f to 112f
             "KR" -> 818f to 115f
@@ -259,7 +334,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             "VN" -> 776f to 142f
             "US" -> 215f to 108f
             "CA" -> 205f to 74f
-            "GB", "UK" -> 482f to 78f
+            "GB" -> 482f to 78f
             "DE" -> 514f to 84f
             "FR" -> 496f to 92f
             "NL" -> 502f to 80f
@@ -301,7 +376,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             </head>
             <body>
               <svg viewBox="0 0 1000 280" preserveAspectRatio="xMidYMid slice">
-                <!-- Siluet benua ringkas (offline) -->
                 <path class="land" d="M95,55 L260,42 L310,85 L270,130 L215,148 L150,122 Z" />
                 <path class="land" d="M275,152 L355,156 L405,198 L350,256 L305,244 L292,190 Z" />
                 <path class="land" d="M465,48 L565,44 L595,95 L535,118 L472,102 Z" />
@@ -310,16 +384,13 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                 <path class="land" d="M735,164 L825,168 L836,192 L744,188 Z" />
                 <path class="land" d="M785,198 L885,196 L905,242 L815,254 L782,226 Z" />
 
-                <!-- Jalur lengkung Client -> Server -->
                 <path class="arc" d="M $x1 $y1 Q $ctrlX $ctrlY $x2 $y2" />
 
-                <!-- Pin Client -->
                 <circle class="pin-ring" cx="$x1" cy="$y1" r="11" />
                 <circle class="pin-core" cx="$x1" cy="$y1" r="5" />
                 <rect class="tag" x="${x1 - 24}" y="${y1 + 14}" width="48" height="22" />
                 <text class="tag-text" x="$x1" y="${y1 + 29}" text-anchor="middle">$clientLabel</text>
 
-                <!-- Pin Server -->
                 <circle class="pin-ring" cx="$x2" cy="$y2" r="12" />
                 <circle class="pin-core" cx="$x2" cy="$y2" r="5.5" />
                 <rect class="tag" x="${x2 - 42}" y="${y2 - 34}" width="84" height="22" />
