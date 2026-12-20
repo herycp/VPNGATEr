@@ -1,48 +1,49 @@
-name: Cleanup, Build APK & Check Errors
+name: Cleanup Legacy & Build VPN Gate APK
 
 on:
   workflow_dispatch:
     inputs:
       branch_name:
-        description: 'Nama branch hasil pembersihan'
+        description: 'Nama branch baru untuk hasil pembersihan'
         required: true
         default: 'cleanup-legacy'
       dry_run:
-        description: 'Simulasi saja (tanpa hapus/commit/push)?'
+        description: 'Simulasi saja (tanpa hapus, commit, atau push)?'
         required: true
         type: boolean
         default: true
-      build_variant:
-        description: 'Task Gradle APK (contoh: assembleFreeDebug)'
-        required: true
-        default: 'assembleFreeDebug'
 
 permissions:
   contents: write
 
 jobs:
-  cleanup-and-build:
+  build-android:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository & submodules
+      - name: 1. Checkout Repository Utama
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          fetch-depth: 0
 
-      - name: Create cleanup branch
-        if: ${{ !inputs.dry_run }}
+      - name: 2. Perbaiki URL Submodules & Unduh Semua Modul VPN
         run: |
-          BRANCH="${{ inputs.branch_name }}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B "$BRANCH"
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git config --file=.gitmodules submodule.vpnLib.url https://github.com/hoang-rio/vpnLib.git
+          git config --file=.gitmodules submodule.sstpClient.url https://github.com/hoang-rio/Open-SSTP-Client.git
+          git config --file=.gitmodules submodule.SoftEtherClient.url https://github.com/hoang-rio/SoftEther-Android-Module.git
+          git submodule sync --recursive
+          git submodule update --init --recursive
 
-      - name: Remove legacy VIP/Paid/Billing/FCM & duplicate folders
+      - name: 3. Buat Branch & Hapus File Sisa Paid/VIP/Duplikat
         run: |
           set -e
           DRY_RUN="${{ inputs.dry_run }}"
+          BRANCH="${{ inputs.branch_name }}"
+
+          if [ "$DRY_RUN" = "false" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout -B "$BRANCH"
+          fi
 
           remove_path() {
             local target="$1"
@@ -56,7 +57,7 @@ jobs:
             fi
           }
 
-          # Folder duplikat bernomor & snapshot[span_2](start_span)[span_2](end_span)
+          # Folder duplikat bernomor & tree.txt
           find . -maxdepth 5 -type d -regextype posix-extended -regex '.* \([0-9]+\)$' -not -path './.git/*' | sort | while read -r dir; do
             remove_path "$dir"
           done
@@ -129,39 +130,72 @@ jobs:
             remove_path "$f"
           done
 
-      - name: Commit & push branch
-        if: ${{ !inputs.dry_run }}
-        run: |
-          BRANCH="${{ inputs.branch_name }}"
-          git add -A
-          if ! git diff --cached --quiet; then
-            git commit -m "chore: remove legacy paid/VIP files and duplicate folders"
-            git push -u origin "$BRANCH" --force-with-lease
+          if [ "$DRY_RUN" = "false" ]; then
+            git add -A
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: remove legacy paid/VIP files and duplicate folders"
+              git push -u origin "$BRANCH" --force-with-lease
+            fi
           fi
 
-      - name: Set up JDK 17
+      - name: 4. Setup JDK 21
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: '17'
+          java-version: '21'
+          distribution: 'temurin'
           cache: gradle
 
-      - name: Build APK & capture log
+      - name: 5. Setup Android SDK, NDK & CMake
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0 ndk;26.1.10909125 cmake;3.22.1"
+
+      - name: 6. Install Build Dependencies (OpenSSL / Perl / Swig)
         run: |
-          chmod +x gradlew
+          sudo apt-get update
+          sudo apt-get install -y swig cmake ninja-build libssl-dev perl
+
+      - name: 7. Generate OpenSSL Headers untuk SoftEtherClient
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/26.1.10909125"
+          export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          if [ -d "SoftEtherClient/src/main/cpp/openssl" ]; then
+            cd SoftEtherClient/src/main/cpp/openssl
+            ./Configure android-arm64 -D__ANDROID_API__=23 no-shared no-stdio no-tests || true
+            make build_generated || true
+          fi
+          find . -name "configuration.h" 2>/dev/null || echo "configuration.h tidak ditemukan di workspace"
+
+      - name: 8. Buat Keystore (key0) & Override Signing Config untuk CI
+        run: |
+          mkdir -p keyStore
+          keytool -genkey -v -keystore keyStore/release.jks -alias key0 -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=VPNGate, OU=Dev, O=App, L=Jakarta, S=ID, C=ID"
+          cat << 'EOF' >> app/build.gradle
+
+          android {
+              signingConfigs {
+                  free {
+                      storeFile file('../keyStore/release.jks')
+                      storePassword 'android'
+                      keyAlias 'key0'
+                      keyPassword 'android'
+                  }
+              }
+          }
+          EOF
+
+      - name: 9. Grant Execute Permission for Gradlew
+        run: chmod +x gradlew
+
+      - name: 10. Build Free Debug APK & Capture Log
+        run: |
           set -o pipefail
-          ./gradlew "${{ inputs.build_variant }}" --stacktrace 2>&1 | tee build.log
+          ./gradlew assembleFreeDebug --stacktrace 2>&1 | tee build.log
 
-      - name: Summarize errors & warnings from build log
-        if: always()
-        run: |
-          echo "=== Ringkasan Error / Unresolved / Resource Linking ==="
-          grep -nE "error:|Unresolved reference|resource linking failed|Execution failed for task" build.log || echo "Tidak ada error fatal terdeteksi."
-
-      - name: Upload built APK artifact
+      - name: 11. Upload APK ke GitHub Artifacts
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: vpngater-apk
-          path: app/build/outputs/apk/**/*.apk
+          name: VPNGate-Redesigned-APK
+          path: app/build/outputs/apk/free/debug/*.apk
           if-no-files-found: error
