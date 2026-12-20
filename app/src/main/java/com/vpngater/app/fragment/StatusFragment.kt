@@ -1,4 +1,4 @@
-package com.vpngater.app.fragments
+package com.vpngater.app.fragment
 
 import android.annotation.SuppressLint
 import android.content.Intent
