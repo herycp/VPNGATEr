@@ -386,26 +386,28 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
     private fun bindCircularFlag(countryCode: String, countryName: String) {
         val b = _binding ?: return
+        val flagView = b.imgFlagCircle ?: return
         val normalized = normalizeCountryCode(countryCode)
         val lower = normalized.lowercase(Locale.US)
 
-        b.txtConnectedCountry.text = countryName
+        b.txtConnectedCountry?.text = countryName
 
         val resId = resources.getIdentifier("flag_$lower", "drawable", requireContext().packageName)
         if (resId != 0) {
             Glide.with(this)
                 .load(resId)
                 .circleCrop()
-                .into(b.imgFlagCircle)
+                .into(flagView)
         } else {
             Glide.with(this)
                 .load("https://flagcdn.com/w160/$lower.png")
                 .circleCrop()
                 .placeholder(R.drawable.bg_node_circle)
                 .error(R.drawable.bg_node_circle)
-                .into(b.imgFlagCircle)
+                .into(flagView)
         }
     }
+
 
     private fun applySwitchState(connected: Boolean) {
         val b = _binding ?: return
