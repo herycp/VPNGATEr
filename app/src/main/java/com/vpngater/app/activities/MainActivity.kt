@@ -28,10 +28,6 @@ import androidx.fragment.app.commit
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
-import kittoku.osc.preference.OscPrefKey
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import com.vpngater.app.App
 import com.vpngater.app.R
 import com.vpngater.app.databinding.ActivityMainBinding
@@ -49,6 +45,10 @@ import com.vpngater.app.utils.DataUtil
 import com.vpngater.app.utils.DataUtil.Companion.isOnline
 import com.vpngater.app.utils.InsetUtils
 import com.vpngater.app.viewmodels.ConnectionListViewModel
+import kittoku.osc.preference.OscPrefKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity(), View.OnClickListener {
     var connectionListViewModel: ConnectionListViewModel? = null
@@ -136,6 +136,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
 
     private fun observeViewModel() {
         connectionListViewModel!!.isLoading.observe(this) { loading ->
+            isLoading = loading
             if (loading) {
                 if (vpnGateConnectionList == null || vpnGateConnectionList!!.size() == 0) {
                     binding.incLoading.lnLoading.visibility = View.VISIBLE
@@ -181,19 +182,22 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                 Toast.makeText(this, getText(R.string.must_accept_privacy_policy), Toast.LENGTH_LONG).show()
                 return@setOnItemSelectedListener false
             }
-            disallowLoadHome = true
             when (menuItem.itemId) {
                 R.id.nav_home -> {
-                    if (vpnGateConnectionList == null || vpnGateConnectionList!!.size() == 0) {
+                    disallowLoadHome = false
+                    replaceFragment("home")
+                    if ((vpnGateConnectionList == null || vpnGateConnectionList!!.size() == 0) &&
+                        !isLoading &&
+                        connectionListViewModel?.isLoading?.value != true
+                    ) {
                         callDataServer()
                     }
-                    replaceFragment("home")
-                    disallowLoadHome = false
                     binding.toolbar.collapseActionView()
                     true
                 }
 
                 R.id.nav_status -> {
+                    disallowLoadHome = true
                     val prefs = PreferenceManager.getDefaultSharedPreferences(this)
                     val sstpHostName = prefs.getString(OscPrefKey.HOME_HOSTNAME.toString(), "")
                     val hasActiveSession = dataUtil!!.lastVPNConnection != null || !sstpHostName.isNullOrEmpty()
@@ -207,6 +211,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                 }
 
                 R.id.nav_log -> {
+                    disallowLoadHome = true
                     replaceFragment("log")
                     stopRequest()
                     binding.toolbar.collapseActionView()
@@ -214,6 +219,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                 }
 
                 R.id.nav_setting -> {
+                    disallowLoadHome = true
                     replaceFragment("setting")
                     stopRequest()
                     binding.toolbar.collapseActionView()
@@ -272,7 +278,12 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                 withContext(Dispatchers.Main) {
                     binding.incNoNetwork.lnNoNetwork.visibility = View.GONE
                     if (dataUtil?.connectionsCache == null) {
-                        if (!supportFragmentManager.isStateSaved) callDataServer()
+                        if (!supportFragmentManager.isStateSaved &&
+                            !isLoading &&
+                            connectionListViewModel?.isLoading?.value != true
+                        ) {
+                            callDataServer()
+                        }
                     } else {
                         AppLogger.info("Cache", "Memuat daftar server dari cache lokal")
                         displayHome()
@@ -313,6 +324,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     }
 
     fun callDataServer() {
+        if (isLoading || connectionListViewModel?.isLoading?.value == true) return
         isLoading = true
         AppLogger.info("API", "Meminta daftar server dari ${dataUtil?.baseUrl}")
         binding.incError.lnError.visibility = View.GONE

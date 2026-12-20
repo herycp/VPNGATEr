@@ -2,18 +2,18 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item
         android:id="@+id/nav_home"
-        android:icon="@android:drawable/ic_menu_compass"
-        android:title="@string/home" />
+        android:icon="@drawable/ic_nav_home_outline"
+        android:title="Home" />
     <item
         android:id="@+id/nav_status"
-        android:icon="@android:drawable/ic_menu_info_details"
-        android:title="@string/status" />
+        android:icon="@drawable/ic_nav_status_shield"
+        android:title="Status" />
     <item
         android:id="@+id/nav_log"
-        android:icon="@android:drawable/ic_menu_agenda"
+        android:icon="@drawable/ic_nav_log_doc"
         android:title="Log" />
     <item
         android:id="@+id/nav_setting"
-        android:icon="@android:drawable/ic_menu_preferences"
-        android:title="@string/setting" />
+        android:icon="@drawable/ic_nav_setting_gear"
+        android:title="Setting" />
 </menu>

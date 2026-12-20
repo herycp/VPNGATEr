@@ -3,6 +3,8 @@ package com.vpngater.app.fragment
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -14,7 +16,6 @@ import androidx.preference.PreferenceManager
 import com.vpngater.app.App
 import com.vpngater.app.databinding.FragmentStatusBinding
 import com.vpngater.app.utils.DataUtil
-import com.vpngater.app.utils.ExcludeAppsManager
 import de.blinkt.openvpn.core.ConnectionStatus
 import de.blinkt.openvpn.core.OpenVPNManagement
 import de.blinkt.openvpn.core.VpnStatus
@@ -23,6 +24,7 @@ import kittoku.osc.service.SstpTrafficSnapshot
 import kittoku.osc.service.SstpVpnService
 import vn.unlimit.softether.SoftEtherTrafficSnapshot
 import vn.unlimit.softether.SoftEtherVpnService
+import java.net.Inet4Address
 import java.util.Locale
 
 class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountListener {
@@ -32,7 +34,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
     private lateinit var dataUtil: DataUtil
     private lateinit var prefs: SharedPreferences
-    private lateinit var excludeAppsManager: ExcludeAppsManager
 
     private var currentMapQuery = "Japan"
     private var isOpenVpnConnected = false
@@ -93,7 +94,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
         dataUtil = (requireActivity().application as App).dataUtil!!
         prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
-        excludeAppsManager = ExcludeAppsManager(requireActivity())
 
         binding.webviewRouteMap?.apply {
             settings.javaScriptEnabled = true
@@ -201,12 +201,12 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             else -> {
                 currentBinding.txtStatusBadge?.text = "DISCONNECTED"
                 currentBinding.txtConnectedCountry?.text = "Not Connected"
-                currentBinding.txtServerDetail?.text = "Server: - • IP: -"
-                currentBinding.txtClientInfo?.text = "Pilih server di tab Home untuk memulai"
+                currentBinding.txtServerDetail?.text = "Server: -\nRemote IP: -\nISP: -\nPing: - • Score: -"
+                currentBinding.txtClientInfo?.text = "Client IP: ${detectLocalIpv4()}\nClient ISP: Local Network"
                 currentBinding.trafficGraphView?.reset()
                 currentBinding.txtDownloadSpeed?.text = "↓ 0.0 KB/s"
                 currentBinding.txtUploadSpeed?.text = "↑ 0.0 KB/s"
-                loadDarkMapPreview("World")
+                loadRouteMap("ID", "WORLD", "Indonesia", "World", active = false)
             }
         }
     }
@@ -215,55 +215,116 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val currentBinding = _binding ?: return
         val lastConn = dataUtil.lastVPNConnection
         val country = lastConn?.countryLong ?: "Unknown Location"
+        val countryCode = (lastConn?.countryShort ?: "JP").uppercase(Locale.US)
         val serverHost = lastConn?.calculateHostName ?: "-"
         val remoteIp = lastConn?.ip ?: "-"
         val displayIp = assignedIp.ifEmpty { remoteIp }
+        val pingText = lastConn?.pingAsString ?: "-"
+        val scoreText = lastConn?.scoreAsString ?: "-"
+        val ispText = lastConn?.operator ?: "-"
 
         currentBinding.txtStatusBadge?.text = badge
         currentBinding.txtConnectedCountry?.text = country
-        currentBinding.txtServerDetail?.text = "Server: $serverHost • IP: $displayIp"
-        currentBinding.txtClientInfo?.text = "ISP: ${lastConn?.operator ?: "-"}"
+        currentBinding.txtServerDetail?.text =
+            "Server: $serverHost\nRemote IP: $displayIp\nISP: $ispText\nPing: $pingText • Score: $scoreText"
+        currentBinding.txtClientInfo?.text =
+            "Client IP: ${detectLocalIpv4()}\nClient ISP: Active Network"
 
         currentMapQuery = "$country $remoteIp".trim()
-        loadDarkMapPreview(country)
+        loadRouteMap("ID", countryCode, "ID", country, active = true)
     }
 
-    private fun loadDarkMapPreview(location: String) {
+    private fun detectLocalIpv4(): String {
+        return try {
+            val cm = requireContext().getSystemService(ConnectivityManager::class.java)
+            val active = cm?.activeNetwork ?: return "-"
+            val props: LinkProperties = cm.getLinkProperties(active) ?: return "-"
+            props.linkAddresses
+                .map { it.address }
+                .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
+                ?.hostAddress ?: "-"
+        } catch (_: Exception) {
+            "-"
+        }
+    }
+
+    private fun coordsForCode(code: String): Pair<Float, Float> {
+        return when (code.uppercase(Locale.US)) {
+            "ID" -> 765f to 175f
+            "JP" -> 845f to 112f
+            "KR" -> 818f to 115f
+            "SG" -> 755f to 164f
+            "TW" -> 804f to 132f
+            "TH" -> 758f to 142f
+            "VN" -> 776f to 142f
+            "US" -> 215f to 108f
+            "CA" -> 205f to 74f
+            "GB", "UK" -> 482f to 78f
+            "DE" -> 514f to 84f
+            "FR" -> 496f to 92f
+            "NL" -> 502f to 80f
+            "AU" -> 835f to 218f
+            "BR" -> 325f to 198f
+            else -> 640f to 120f
+        }
+    }
+
+    private fun loadRouteMap(
+        clientCode: String,
+        serverCode: String,
+        clientLabel: String,
+        serverLabel: String,
+        active: Boolean
+    ) {
+        val (x1, y1) = coordsForCode(clientCode)
+        val (x2, y2) = coordsForCode(serverCode)
+        val ctrlX = (x1 + x2) / 2f
+        val ctrlY = minOf(y1, y2) - 48f
+        val arcStroke = if (active) "#22D3EE" else "#475569"
+        val pinColor = if (active) "#10B981" else "#64748B"
+
         val html = """
             <!DOCTYPE html>
             <html>
             <head>
               <meta name="viewport" content="width=device-width, initial-scale=1.0">
               <style>
-                body {
-                  margin: 0;
-                  background: radial-gradient(circle at 60% 45%, #163042 0%, #0F1117 70%);
-                  color: #22D3EE;
-                  font-family: sans-serif;
-                  display: flex;
-                  flex-direction: column;
-                  align-items: center;
-                  justify-content: center;
-                  height: 100vh;
-                }
-                .dot {
-                  width: 14px;
-                  height: 14px;
-                  background: #22D3EE;
-                  border-radius: 50%;
-                  box-shadow: 0 0 18px #22D3EE, 0 0 36px #10B981;
-                  margin-bottom: 10px;
-                }
-                .label {
-                  font-size: 13px;
-                  color: #E2E8F0;
-                  letter-spacing: 0.5px;
-                }
+                html, body { margin:0; padding:0; width:100%; height:100%; background:#0B121D; overflow:hidden; }
+                svg { width:100%; height:100%; display:block; }
+                .land { fill:#1E293B; stroke:#334155; stroke-width:1.2; }
+                .arc { fill:none; stroke:$arcStroke; stroke-width:3.2; stroke-dasharray:7 5; }
+                .pin-ring { fill:none; stroke:$pinColor; stroke-width:2.5; }
+                .pin-core { fill:#22D3EE; }
+                .tag { fill:#0F172A; stroke:#38BDF8; stroke-width:1; rx:5; }
+                .tag-text { fill:#F8FAFC; font-family:sans-serif; font-size:12px; font-weight:700; }
               </style>
             </head>
             <body>
-              <div class="dot"></div>
-              <div class="label">Route Node: $location</div>
+              <svg viewBox="0 0 1000 280" preserveAspectRatio="xMidYMid slice">
+                <!-- Siluet benua ringkas (offline) -->
+                <path class="land" d="M95,55 L260,42 L310,85 L270,130 L215,148 L150,122 Z" />
+                <path class="land" d="M275,152 L355,156 L405,198 L350,256 L305,244 L292,190 Z" />
+                <path class="land" d="M465,48 L565,44 L595,95 L535,118 L472,102 Z" />
+                <path class="land" d="M475,124 L568,126 L615,175 L575,242 L512,235 L485,176 Z" />
+                <path class="land" d="M605,54 L820,48 L915,92 L880,152 L795,165 L730,178 L645,142 Z" />
+                <path class="land" d="M735,164 L825,168 L836,192 L744,188 Z" />
+                <path class="land" d="M785,198 L885,196 L905,242 L815,254 L782,226 Z" />
+
+                <!-- Jalur lengkung Client -> Server -->
+                <path class="arc" d="M $x1 $y1 Q $ctrlX $ctrlY $x2 $y2" />
+
+                <!-- Pin Client -->
+                <circle class="pin-ring" cx="$x1" cy="$y1" r="11" />
+                <circle class="pin-core" cx="$x1" cy="$y1" r="5" />
+                <rect class="tag" x="${x1 - 24}" y="${y1 + 14}" width="48" height="22" />
+                <text class="tag-text" x="$x1" y="${y1 + 29}" text-anchor="middle">$clientLabel</text>
+
+                <!-- Pin Server -->
+                <circle class="pin-ring" cx="$x2" cy="$y2" r="12" />
+                <circle class="pin-core" cx="$x2" cy="$y2" r="5.5" />
+                <rect class="tag" x="${x2 - 42}" y="${y2 - 34}" width="84" height="22" />
+                <text class="tag-text" x="$x2" y="${y2 - 19}" text-anchor="middle">$serverLabel</text>
+              </svg>
             </body>
             </html>
         """.trimIndent()
