@@ -12,13 +12,11 @@ import android.webkit.WebViewClient
 import androidx.fragment.app.Fragment
 import androidx.preference.PreferenceManager
 import com.vpngater.app.App
-import com.vpngater.app.R
 import com.vpngater.app.databinding.FragmentStatusBinding
 import com.vpngater.app.utils.DataUtil
 import com.vpngater.app.utils.ExcludeAppsManager
 import de.blinkt.openvpn.core.ConnectionStatus
 import de.blinkt.openvpn.core.OpenVPNManagement
-import de.blinkt.openvpn.core.OpenVPNService
 import de.blinkt.openvpn.core.VpnStatus
 import kittoku.osc.preference.OscPrefKey
 import kittoku.osc.service.SstpTrafficSnapshot
@@ -97,12 +95,12 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
         excludeAppsManager = ExcludeAppsManager(requireActivity())
 
-        // Setup WebView peta gelap ringan
-        binding.webviewRouteMap.settings.javaScriptEnabled = true
-        binding.webviewRouteMap.webViewClient = WebViewClient()
+        binding.webviewRouteMap?.apply {
+            settings.javaScriptEnabled = true
+            webViewClient = WebViewClient()
+        }
 
-        // Tombol Show Maps
-        binding.btnShowMaps.setOnClickListener {
+        binding.btnShowMaps?.setOnClickListener {
             val uri = Uri.parse("geo:0,0?q=${Uri.encode(currentMapQuery)}")
             val mapIntent = Intent(Intent.ACTION_VIEW, uri)
             if (mapIntent.resolveActivity(requireContext().packageManager) != null) {
@@ -117,18 +115,21 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             }
         }
 
-        // Kontrol Tunneling
-        binding.switchBypassLan.isChecked = prefs.getBoolean("setting_bypass_lan", false)
-        binding.switchBypassLan.setOnCheckedChangeListener { _, isChecked ->
-            prefs.edit().putBoolean("setting_bypass_lan", isChecked).apply()
+        binding.switchBypassLan?.apply {
+            isChecked = prefs.getBoolean("setting_bypass_lan", false)
+            setOnCheckedChangeListener { _, isChecked ->
+                prefs.edit().putBoolean("setting_bypass_lan", isChecked).apply()
+            }
         }
 
-        binding.switchCustomMtu.isChecked = prefs.getBoolean("setting_custom_mtu", false)
-        binding.switchCustomMtu.setOnCheckedChangeListener { _, isChecked ->
-            prefs.edit().putBoolean("setting_custom_mtu", isChecked).apply()
+        binding.switchCustomMtu?.apply {
+            isChecked = prefs.getBoolean("setting_custom_mtu", false)
+            setOnCheckedChangeListener { _, isChecked ->
+                prefs.edit().putBoolean("setting_custom_mtu", isChecked).apply()
+            }
         }
 
-        binding.btnAppFilter.setOnClickListener {
+        binding.btnAppFilter?.setOnClickListener {
             excludeAppsManager.openExcludeAppsManager(parentFragmentManager)
         }
 
@@ -186,16 +187,16 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     }
 
     private fun updateTrafficGraph(`in`: Long, out: Long) {
-        if (_binding == null) return
+        val currentBinding = _binding ?: return
         val downKbps = `in` / 1024f
         val upKbps = out / 1024f
-        binding.trafficGraphView.addSample(downKbps, upKbps)
-        binding.txtDownloadSpeed.text = String.format(Locale.US, "↓ %.1f KB/s", downKbps)
-        binding.txtUploadSpeed.text = String.format(Locale.US, "↑ %.1f KB/s", upKbps)
+        currentBinding.trafficGraphView?.addSample(downKbps, upKbps)
+        currentBinding.txtDownloadSpeed?.text = String.format(Locale.US, "↓ %.1f KB/s", downKbps)
+        currentBinding.txtUploadSpeed?.text = String.format(Locale.US, "↑ %.1f KB/s", upKbps)
     }
 
     private fun refreshConnectionSummary() {
-        if (_binding == null) return
+        val currentBinding = _binding ?: return
         isSstpConnected = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
         isOpenVpnConnected = try {
             VpnStatus.isVPNActive()
@@ -216,29 +217,30 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                 updateConnectedUi("CONNECTED • OpenVPN", lastConn?.ip.orEmpty())
             }
             else -> {
-                binding.txtStatusBadge.text = "DISCONNECTED"
-                binding.txtConnectedCountry.text = "Not Connected"
-                binding.txtServerDetail.text = "Server: - • IP: -"
-                binding.txtClientInfo.text = "Pilih server di tab Home untuk memulai"
-                binding.trafficGraphView.reset()
-                binding.txtDownloadSpeed.text = "↓ 0.0 KB/s"
-                binding.txtUploadSpeed.text = "↑ 0.0 KB/s"
+                currentBinding.txtStatusBadge?.text = "DISCONNECTED"
+                currentBinding.txtConnectedCountry?.text = "Not Connected"
+                currentBinding.txtServerDetail?.text = "Server: - • IP: -"
+                currentBinding.txtClientInfo?.text = "Pilih server di tab Home untuk memulai"
+                currentBinding.trafficGraphView?.reset()
+                currentBinding.txtDownloadSpeed?.text = "↓ 0.0 KB/s"
+                currentBinding.txtUploadSpeed?.text = "↑ 0.0 KB/s"
                 loadDarkMapPreview("World")
             }
         }
     }
 
     private fun updateConnectedUi(badge: String, assignedIp: String) {
+        val currentBinding = _binding ?: return
         val lastConn = dataUtil.lastVPNConnection
         val country = lastConn?.countryLong ?: "Unknown Location"
         val serverHost = lastConn?.calculateHostName ?: "-"
         val remoteIp = lastConn?.ip ?: "-"
         val displayIp = assignedIp.ifEmpty { remoteIp }
 
-        binding.txtStatusBadge.text = badge
-        binding.txtConnectedCountry.text = country
-        binding.txtServerDetail.text = "Server: $serverHost • IP: $displayIp"
-        binding.txtClientInfo.text = "ISP: ${lastConn?.operator ?: "-"}"
+        currentBinding.txtStatusBadge?.text = badge
+        currentBinding.txtConnectedCountry?.text = country
+        currentBinding.txtServerDetail?.text = "Server: $serverHost • IP: $displayIp"
+        currentBinding.txtClientInfo?.text = "ISP: ${lastConn?.operator ?: "-"}"
 
         currentMapQuery = "$country $remoteIp".trim()
         loadDarkMapPreview(country)
@@ -279,10 +281,10 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             </head>
             <body>
               <div class="dot"></div>
-              <div class="label">Route Node: ${location}</div>
+              <div class="label">Route Node: $location</div>
             </body>
             </html>
         """.trimIndent()
-        binding.webviewRouteMap.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+        _binding?.webviewRouteMap?.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
     }
 }
