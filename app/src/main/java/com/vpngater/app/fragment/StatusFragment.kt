@@ -13,17 +13,15 @@ import android.telephony.TelephonyManager
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
-import com.bumptech.glide.Glide
 import com.vpngater.app.App
-import com.vpngater.app.R
 import com.vpngater.app.databinding.FragmentStatusBinding
 import com.vpngater.app.utils.AppLogger
 import com.vpngater.app.utils.DataUtil
+import com.vpngater.app.view.TrafficGraphView
 import de.blinkt.openvpn.core.ConnectionStatus
 import de.blinkt.openvpn.core.OpenVPNManagement
 import de.blinkt.openvpn.core.VpnStatus
@@ -50,7 +48,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private lateinit var prefs: SharedPreferences
 
     private var currentMapQuery = "Japan"
-    private var isMapLoaded = false
     private var isOpenVpnConnected = false
     private var isSoftEtherConnected = false
     private var isSstpConnected = false
@@ -117,21 +114,13 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         dataUtil = (requireActivity().application as App).dataUtil!!
         prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
 
-        isMapLoaded = false
-        binding.webviewRouteMap.apply {
+        binding.webviewRouteMap?.apply {
             settings.javaScriptEnabled = true
             setInitialScale(0)
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    if (!isAdded || _binding == null) return
-                    isMapLoaded = true
-                    refreshConnectionSummary()
-                }
-            }
-            loadUrl("file:///android_asset/world_route_map.html")
+            webViewClient = WebViewClient()
         }
 
-        binding.btnCheckIp.setOnClickListener {
+        binding.btnCheckIp?.setOnClickListener {
             val checkUrl = if (isAnyVpnActive()) {
                 "https://ipleak.net/"
             } else {
@@ -168,7 +157,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     }
 
     override fun onDestroyView() {
-        isMapLoaded = false
         super.onDestroyView()
         _binding = null
     }
@@ -201,9 +189,9 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val b = _binding ?: return
         val downKbps = `in` / 1024f
         val upKbps = out / 1024f
-        b.trafficGraphView.addSample(downKbps, upKbps)
-        b.txtDownloadSpeed.text = String.format(Locale.US, "↓ %.1f KB/s", downKbps)
-        b.txtUploadSpeed.text = String.format(Locale.US, "↑ %.1f KB/s", upKbps)
+        (b.trafficGraphView as? TrafficGraphView)?.addSample(downKbps, upKbps)
+        b.txtDownloadSpeed?.text = String.format(Locale.US, "↓ %.1f KB/s", downKbps)
+        b.txtUploadSpeed?.text = String.format(Locale.US, "↑ %.1f KB/s", upKbps)
     }
 
     private fun isAnyVpnActive(): Boolean {
@@ -240,20 +228,22 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             else -> {
                 val localIsp = detectLocalIspFallback()
                 applySwitchState(connected = false)
-                b.txtStatusBadge.apply {
+                b.txtStatusBadge?.apply {
                     text = "DISCONNECTED"
                     setTextColor(Color.parseColor("#94A3B8"))
                 }
-                bindCircularFlag("ID", "Indonesia")
-                b.txtServerHost.text = "Server: -"
-                b.txtRemoteIp.text = "Remote IP: -"
-                b.txtServerIsp.text = "Server ISP: -"
-                b.txtPingScore.text = "Ping: - • Score: -"
-                b.txtClientIp.text = "Local IP: ${detectLocalIpv4()}"
-                b.txtClientIsp.text = "Local ISP: $localIsp"
-                b.trafficGraphView.reset()
-                b.txtDownloadSpeed.text = "↓ 0.0 KB/s"
-                b.txtUploadSpeed.text = "↑ 0.0 KB/s"
+                b.txtNetworkCircleCode?.text = "ID"
+                b.txtCountryFlag?.text = countryCodeToFlagEmoji("ID")
+                b.txtConnectedCountry?.text = "Indonesia"
+                b.txtServerHost?.text = "Server: -"
+                b.txtRemoteIp?.text = "Remote IP: -"
+                b.txtServerIsp?.text = "Server ISP: -"
+                b.txtPingScore?.text = "Ping: - • Score: -"
+                b.txtClientIp?.text = "Local IP: ${detectLocalIpv4()}"
+                b.txtClientIsp?.text = "Local ISP: $localIsp"
+                (b.trafficGraphView as? TrafficGraphView)?.reset()
+                b.txtDownloadSpeed?.text = "↓ 0.0 KB/s"
+                b.txtUploadSpeed?.text = "↑ 0.0 KB/s"
                 loadRouteMap("ID", "ID", "ID", "Local", active = false)
                 fetchPublicIpInfo(vpnActive = false)
             }
@@ -274,18 +264,20 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val localIsp = detectLocalIspFallback()
 
         applySwitchState(connected = true)
-        b.txtStatusBadge.apply {
+        b.txtStatusBadge?.apply {
             text = badge
             setTextColor(Color.parseColor("#34D399"))
         }
-        bindCircularFlag(countryCode, country)
+        b.txtNetworkCircleCode?.text = countryCode
+        b.txtCountryFlag?.text = countryCodeToFlagEmoji(countryCode)
+        b.txtConnectedCountry?.text = country
 
-        b.txtServerHost.text = "Server: $serverHost"
-        b.txtRemoteIp.text = "Remote IP: $displayIp"
-        b.txtServerIsp.text = "Server ISP: $serverIsp"
-        b.txtPingScore.text = "Ping: $pingText • Score: $scoreText"
-        b.txtClientIp.text = "Local IP: ${detectLocalIpv4()}"
-        b.txtClientIsp.text = "Local ISP: $localIsp • Exit: Memeriksa..."
+        b.txtServerHost?.text = "Server: $serverHost"
+        b.txtRemoteIp?.text = "Remote IP: $displayIp"
+        b.txtServerIsp?.text = "Server ISP: $serverIsp"
+        b.txtPingScore?.text = "Ping: $pingText • Score: $scoreText"
+        b.txtClientIp?.text = "Local IP: ${detectLocalIpv4()}"
+        b.txtClientIsp?.text = formatLocalAndExitIsp(localIsp, "Memeriksa...")
 
         currentMapQuery = "$country $remoteIp".trim()
         loadRouteMap("ID", countryCode, "ID", countryCode, active = true)
@@ -329,6 +321,20 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             return true
         }
         return localNorm.isNotEmpty() && (norm == localNorm || norm.contains(localNorm))
+    }
+
+    private fun formatLocalAndExitIsp(localIsp: String, exitIsp: String): String {
+        val localText = "Local ISP: $localIsp"
+        val exitText = "Exit ISP: $exitIsp"
+        val combined = "$localText • $exitText"
+
+        val tv = _binding?.txtClientIsp ?: return combined
+        val availableWidth = (tv.width - tv.paddingLeft - tv.paddingRight).takeIf { it > 0 }
+        if (availableWidth != null) {
+            val measured = tv.paint.measureText(combined)
+            return if (measured <= availableWidth * 0.96f) combined else "$localText\n$exitText"
+        }
+        return if (combined.length <= 54) combined else "$localText\n$exitText"
     }
 
     private fun queryIpWhoIs(): IpLookupResult? {
@@ -421,48 +427,26 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                         primary != null && primary.isp.isNotBlank() -> primary.isp
                         else -> "Tidak terdeteksi"
                     }
-                    b.txtClientIp.text = "Local IP: $localIp • Exit IP: $exitIp"
-                    b.txtClientIsp.text = "Local ISP: $localIsp • Exit ISP: $exitIsp"
+                    b.txtClientIp?.text = "Local IP: $localIp • Exit IP: $exitIp"
+                    b.txtClientIsp?.text = formatLocalAndExitIsp(localIsp, exitIsp)
                 } else {
                     val finalIp = primary?.ip?.ifBlank { localIp } ?: localIp
                     val finalIsp = primary?.isp?.ifBlank { localIsp } ?: localIsp
                     val code = normalizeCountryCode(primary?.countryCode ?: "ID")
-                    b.txtClientIp.text = "Public IP: $finalIp"
-                    b.txtClientIsp.text = "ISP: $finalIsp"
-                    bindCircularFlag(code, Locale("", code).displayCountry.ifBlank { "Indonesia" })
+                    b.txtClientIp?.text = "Public IP: $finalIp"
+                    b.txtClientIsp?.text = "ISP: $finalIsp"
+                    b.txtNetworkCircleCode?.text = code
+                    b.txtCountryFlag?.text = countryCodeToFlagEmoji(code)
+                    b.txtConnectedCountry?.text = Locale("", code).displayCountry.ifBlank { "Indonesia" }
                     loadRouteMap("ID", code, "ID", code, active = false)
                 }
             }
         }
     }
 
-    private fun bindCircularFlag(countryCode: String, countryName: String) {
-        val b = _binding ?: return
-        val flagView = b.imgFlagCircle ?: return
-        val normalized = normalizeCountryCode(countryCode)
-        val lower = normalized.lowercase(Locale.US)
-
-        b.txtConnectedCountry?.text = countryName
-
-        val resId = resources.getIdentifier("flag_$lower", "drawable", requireContext().packageName)
-        if (resId != 0) {
-            Glide.with(this)
-                .load(resId)
-                .circleCrop()
-                .into(flagView)
-        } else {
-            Glide.with(this)
-                .load("https://flagcdn.com/w160/$lower.png")
-                .circleCrop()
-                .placeholder(R.drawable.bg_node_circle)
-                .error(R.drawable.bg_node_circle)
-                .into(flagView)
-        }
-    }
-
     private fun applySwitchState(connected: Boolean) {
         val b = _binding ?: return
-        b.switchConnectionIndicator.apply {
+        b.switchConnectionIndicator?.apply {
             isChecked = connected
             isClickable = false
         }
@@ -475,6 +459,14 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             "UK" -> "GB"
             else -> cleaned.take(2)
         }
+    }
+
+    private fun countryCodeToFlagEmoji(code: String): String {
+        val normalized = normalizeCountryCode(code)
+        if (normalized.length != 2 || !normalized.all { it in 'A'..'Z' }) return "🌐"
+        val first = Character.codePointAt(normalized, 0) - 'A'.code + 0x1F1E6
+        val second = Character.codePointAt(normalized, 1) - 'A'.code + 0x1F1E6
+        return String(Character.toChars(first)) + String(Character.toChars(second))
     }
 
     private fun detectLocalIpv4(): String {
@@ -520,15 +512,56 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         serverLabel: String,
         active: Boolean
     ) {
-        val webView = _binding?.webviewRouteMap ?: return
-        if (!isMapLoaded) return
-
         val (x1, y1) = coordsForCode(clientCode)
         val (x2, y2) = coordsForCode(serverCode)
-        val safeClient = clientLabel.replace("\\", "\\\\").replace("'", "\\'")
-        val safeServer = serverLabel.replace("\\", "\\\\").replace("'", "\\'")
+        val ctrlX = (x1 + x2) / 2f
+        val ctrlY = (minOf(y1, y2) - 48f).coerceAtLeast(36f)
+        val arcStroke = if (active) "#22D3EE" else "#64748B"
+        val pinColor = if (active) "#10B981" else "#94A3B8"
 
-        val js = "if (window.updateRoute) window.updateRoute($x1, $y1, $x2, $y2, '$safeClient', '$safeServer', $active);"
-        webView.evaluateJavascript(js, null)
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <style>
+                html, body { margin:0; padding:0; width:100%; height:100%; background:#131C31; overflow:hidden; }
+                svg { width:100%; height:100%; display:block; }
+                .land { fill:#64748B; stroke:#94A3B8; stroke-width:1.1; stroke-linejoin:round; }
+                .arc { fill:none; stroke:$arcStroke; stroke-width:3.2; stroke-dasharray:7 5; }
+                .pin-ring { fill:none; stroke:$pinColor; stroke-width:2.5; }
+                .pin-core { fill:#22D3EE; }
+                .tag { fill:#0F172A; stroke:#38BDF8; stroke-width:1.2; rx:6; }
+                .tag-text { fill:#F8FAFC; font-family:sans-serif; font-size:13px; font-weight:700; }
+              </style>
+            </head>
+            <body>
+              <svg viewBox="0 0 960 320" preserveAspectRatio="xMidYMid meet">
+                <path class="land" d="M68,72 L118,54 L182,50 L248,46 L296,60 L306,82 L274,98 L256,118 L234,132 L212,146 L186,154 L158,142 L134,126 L108,108 L82,92 Z" />
+                <path class="land" d="M318,34 L374,28 L398,48 L378,70 L338,64 Z" />
+                <path class="land" d="M256,162 L308,166 L354,186 L378,214 L356,248 L322,276 L298,286 L282,262 L270,224 L258,192 Z" />
+                <path class="land" d="M448,66 L486,52 L538,50 L578,60 L586,84 L562,104 L526,112 L494,118 L466,108 L446,90 Z" />
+                <path class="land" d="M452,126 L516,124 L568,140 L592,172 L578,214 L548,256 L518,266 L496,240 L478,198 L450,164 Z" />
+                <path class="land" d="M582,58 L674,48 L774,52 L858,68 L896,94 L872,124 L834,142 L796,158 L758,176 L716,174 L678,158 L642,144 L608,128 L586,102 Z" />
+                <path class="land" d="M846,108 L858,102 L866,114 L856,130 L842,134 Z" />
+                <path class="land" d="M712,188 L742,190 L768,198 L798,200 L822,196 L828,208 L794,214 L758,210 L724,202 Z" />
+                <path class="land" d="M768,222 L832,218 L874,234 L882,262 L852,282 L802,280 L768,260 Z" />
+
+                <path class="arc" d="M $x1 $y1 Q $ctrlX $ctrlY $x2 $y2" />
+
+                <circle class="pin-ring" cx="$x1" cy="$y1" r="11" />
+                <circle class="pin-core" cx="$x1" cy="$y1" r="5" />
+                <rect class="tag" x="${x1 - 28}" y="${y1 + 14}" width="56" height="24" />
+                <text class="tag-text" x="$x1" y="${y1 + 31}" text-anchor="middle">$clientLabel</text>
+
+                <circle class="pin-ring" cx="$x2" cy="$y2" r="12" />
+                <circle class="pin-core" cx="$x2" cy="$y2" r="5.5" />
+                <rect class="tag" x="${x2 - 36}" y="${y2 - 38}" width="72" height="24" />
+                <text class="tag-text" x="$x2" y="${y2 - 21}" text-anchor="middle">$serverLabel</text>
+              </svg>
+            </body>
+            </html>
+        """.trimIndent()
+        _binding?.webviewRouteMap?.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
     }
 }
