@@ -303,7 +303,7 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <com.vpngater.app.views.TrafficGraphView
+                <com.vpngater.app.view.TrafficGraphView
                     android:id="@+id/trafficGraphView"
                     android:layout_width="match_parent"
                     android:layout_height="130dp" />
