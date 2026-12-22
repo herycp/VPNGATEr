@@ -14,6 +14,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebViewClient
+import androidx.core.content.edit
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
@@ -50,11 +51,12 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
     private var isMapLoaded = false
     private var pendingRouteArgs: RouteArgs? = null
-    private var currentCheckIpUrl = "https://ipleak.net"
+    private var currentCheckIpUrl = "https://ipwho.is/"
 
     private var isOpenVpnConnected = false
     private var isSoftEtherConnected = false
     private var isSstpConnected = false
+    private var softEtherAssignedIp: String = ""
 
     private data class RouteArgs(
         val x1: Float,
@@ -79,11 +81,13 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             when (state) {
                 SoftEtherVpnService.STATE_CONNECTED -> {
                     isSoftEtherConnected = true
+                    softEtherAssignedIp = assignedIp
                     updateConnectedUi("CONNECTED • SoftEther", assignedIp)
                 }
                 SoftEtherVpnService.STATE_DISCONNECTED,
                 SoftEtherVpnService.STATE_ERROR -> {
                     isSoftEtherConnected = false
+                    softEtherAssignedIp = ""
                     refreshConnectionSummary()
                 }
             }
@@ -107,7 +111,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (!isAdded || _binding == null) return@OnSharedPreferenceChangeListener
         if (key == OscPrefKey.ROOT_STATE.toString() || key == OscPrefKey.HOME_CONNECTED_IP.toString()) {
-            isSstpConnected = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
+            syncSstpStateFromPrefs()
             refreshConnectionSummary()
         }
     }
@@ -147,6 +151,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentCheckIpUrl)))
         }
 
+        syncSstpStateFromPrefs()
         refreshConnectionSummary()
     }
 
@@ -158,6 +163,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         SoftEtherVpnService.addTrafficListener(softEtherTrafficListener)
         SstpVpnService.addTrafficListener(sstpTrafficListener)
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
+        syncSstpStateFromPrefs()
         refreshConnectionSummary()
     }
 
@@ -210,8 +216,18 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         b.txtUploadSpeed?.text = String.format(Locale.US, "↑ %.1f KB/s", upKbps)
     }
 
-    private fun isAnyVpnActive(): Boolean {
-        return isSstpConnected || isSoftEtherConnected || isOpenVpnConnected || isSystemVpnActive()
+    private fun syncSstpStateFromPrefs() {
+        val rootActive = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
+        if (!rootActive) {
+            isSstpConnected = false
+            // Bersihkan IP sesi lama yang tertinggal saat ROOT_STATE sudah mati
+            if (!prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").isNullOrEmpty()) {
+                prefs.edit { remove(OscPrefKey.HOME_CONNECTED_IP.toString()) }
+            }
+        } else {
+            val ip = prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
+            isSstpConnected = ip.isNotEmpty() || isSystemVpnActive()
+        }
     }
 
     private fun isSystemVpnActive(): Boolean {
@@ -227,20 +243,40 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
     private fun refreshConnectionSummary() {
         val b = _binding ?: return
-        val sstpIp = prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
-        isSstpConnected = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false) || sstpIp.isNotEmpty()
+        val systemVpnActive = isSystemVpnActive()
+
         isOpenVpnConnected = try {
-            VpnStatus.isVPNActive()
+            VpnStatus.isVPNActive() && systemVpnActive
         } catch (_: Exception) {
             false
         }
 
+        if (!systemVpnActive && !isSoftEtherConnected) {
+            isSstpConnected = false
+        }
+
+        val sstpIp = if (isSstpConnected) {
+            prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
+        } else {
+            ""
+        }
+
+        val lastMethod = dataUtil.getStringSetting(DataUtil.LAST_CONNECT_METHOD, "").orEmpty()
         val lastConn = dataUtil.lastVPNConnection
+
         when {
             isSstpConnected -> updateConnectedUi("CONNECTED • MS-SSTP", sstpIp)
-            isSoftEtherConnected -> updateConnectedUi("CONNECTED • SoftEther", lastConn?.ip.orEmpty())
+            isSoftEtherConnected -> updateConnectedUi("CONNECTED • SoftEther", softEtherAssignedIp.ifEmpty { lastConn?.ip.orEmpty() })
             isOpenVpnConnected -> updateConnectedUi("CONNECTED • OpenVPN", lastConn?.ip.orEmpty())
-            isSystemVpnActive() -> updateConnectedUi("CONNECTED • VPN", lastConn?.ip.orEmpty())
+            systemVpnActive && lastConn != null -> {
+                val badge = when (lastMethod) {
+                    "sstp" -> "CONNECTED • MS-SSTP"
+                    "softether" -> "CONNECTED • SoftEther"
+                    "openvpn" -> "CONNECTED • OpenVPN"
+                    else -> "CONNECTED • VPN"
+                }
+                updateConnectedUi(badge, lastConn.ip.orEmpty())
+            }
             else -> {
                 val localIsp = detectLocalIspFallback()
                 currentCheckIpUrl = "https://ipwho.is/"
@@ -490,7 +526,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private fun normalizeCountryCode(rawCode: String?): String {
         val cleaned = rawCode.orEmpty().trim().uppercase(Locale.US)
         return when (cleaned) {
-            "", "UNKNOWN", "ZZ" -> "JP"
+            "", "UNKNOWN", "ZZ" -> "ID"
             "UK" -> "GB"
             else -> cleaned.take(2)
         }
