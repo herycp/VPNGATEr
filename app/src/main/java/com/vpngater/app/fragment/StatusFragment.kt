@@ -508,7 +508,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
             withContext(Dispatchers.Main) {
                 val b = _binding ?: return@withContext
-                if (gen != expectedGen || vpnActive != isAnyVpnActive()) return@withContext
+                if (sessionGeneration != expectedGen || vpnActive != isAnyVpnActive()) return@withContext
 
                 if (vpnActive) {
                     val exitIp = primary?.ip?.ifBlank { "-" } ?: "-"
