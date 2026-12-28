@@ -5,7 +5,7 @@
     android:layout_height="match_parent"
     android:background="#0B1120"
     android:clipToPadding="false"
-    android:paddingBottom="24dp">
+    android:paddingBottom="28dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -15,7 +15,6 @@
         android:paddingTop="16dp"
         android:paddingEnd="16dp">
 
-        <!-- Header -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -29,18 +28,294 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:layout_marginBottom="16dp"
-            android:text="Kelola sumber API mirror, keamanan SSL, dan cache VPNGATEr"
+            android:text="Kelola sumber API mirror, profil filtering, DoH, MTU, dan keamanan koneksi"
             android:textColor="#94A3B8"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
 
-        <!-- SECTION 1: SUMBER API & MIRROR -->
+        <!-- SECTION 1: PROFIL APP FILTERING (BLACKLIST / WHITELIST) -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="4dp"
             android:layout_marginBottom="8dp"
             android:letterSpacing="0.06"
-            android:text="SUMBER API &amp; MIRROR"
+            android:text="PROFIL APP FILTERING (BLACKLIST / WHITELIST)"
+            android:textColor="#22D3EE"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <androidx.cardview.widget.CardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            app:cardBackgroundColor="#131C31"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="0dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Kelola Profil Aplikasi"
+                        android:textColor="#F1F5F9"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnAddAppProfile"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:backgroundTint="#0284C7"
+                        android:minWidth="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="+ Profil Baru"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="10dp"
+                    android:text="Blacklist = aplikasi ditandai bypass VPN • Whitelist = hanya aplikasi ditandai memakai VPN"
+                    android:textColor="#94A3B8"
+                    android:textSize="11sp" />
+
+                <LinearLayout
+                    android:id="@+id/containerAppProfiles"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </LinearLayout>
+        </androidx.cardview.widget.CardView>
+
+        <!-- SECTION 2: PROFIL IP / HOST FILTERING (BLACKLIST / WHITELIST) -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginBottom="8dp"
+            android:letterSpacing="0.06"
+            android:text="PROFIL IP / HOST FILTERING (BLACKLIST / WHITELIST)"
+            android:textColor="#FB923C"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <androidx.cardview.widget.CardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            app:cardBackgroundColor="#131C31"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="0dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Kelola Profil IP / Host"
+                        android:textColor="#F1F5F9"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnAddHostProfile"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:backgroundTint="#EA580C"
+                        android:minWidth="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="+ Profil Baru"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="10dp"
+                    android:text="Mendukung IPv4, CIDR, IPv6, dan domain hostname (resolusi otomatis via DoH)"
+                    android:textColor="#94A3B8"
+                    android:textSize="11sp" />
+
+                <LinearLayout
+                    android:id="@+id/containerHostProfiles"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </LinearLayout>
+        </androidx.cardview.widget.CardView>
+
+        <!-- SECTION 3: DNS OVER HTTPS & MTU -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginBottom="8dp"
+            android:letterSpacing="0.06"
+            android:text="DNS OVER HTTPS &amp; MTU"
+            android:textColor="#A78BFA"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <androidx.cardview.widget.CardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            app:cardBackgroundColor="#131C31"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="0dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:id="@+id/rowDohServerSetting"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="10dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Server DNS over HTTPS (DoH)"
+                            android:textColor="#F1F5F9"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/txtDohSettingValue"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Cloudflare (1.1.1.1)"
+                            android:textColor="#38BDF8"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="#1E293B"
+                        android:paddingStart="10dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="10dp"
+                        android:paddingBottom="6dp"
+                        android:text="Ubah"
+                        android:textColor="#E2E8F0"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#1E293B" />
+
+                <LinearLayout
+                    android:id="@+id/rowMtuSetting"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="4dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Nilai Custom MTU"
+                            android:textColor="#F1F5F9"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/txtMtuSettingValue"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="1420 (Rekomendasi 4G/5G)"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="#1E293B"
+                        android:paddingStart="10dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="10dp"
+                        android:paddingBottom="6dp"
+                        android:text="Atur"
+                        android:textColor="#E2E8F0"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+        </androidx.cardview.widget.CardView>
+
+        <!-- SECTION 4: SUMBER API & MIRROR -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginBottom="8dp"
+            android:letterSpacing="0.06"
+            android:text="SUMBER API &amp; MIRROR SERVER"
             android:textColor="#38BDF8"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -59,9 +334,8 @@
                 android:orientation="vertical"
                 android:padding="16dp">
 
-                <!-- Pilih Mirror Aktif -->
                 <LinearLayout
-                    android:id="@+id/row_select_mirror"
+                    android:id="@+id/rowSelectMirror"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="?attr/selectableItemBackground"
@@ -69,7 +343,6 @@
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingTop="4dp"
                     android:paddingBottom="10dp">
 
                     <LinearLayout
@@ -83,115 +356,99 @@
                             android:layout_height="wrap_content"
                             android:text="Sumber Daftar Server"
                             android:textColor="#F1F5F9"
-                            android:textSize="15sp"
+                            android:textSize="14sp"
                             android:textStyle="bold" />
 
                         <TextView
-                            android:id="@+id/txt_active_source_url"
+                            android:id="@+id/txtActiveSourceUrl"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:ellipsize="middle"
+                            android:ellipsize="end"
                             android:maxLines="1"
                             android:text="https://www.vpngate.net/api/iphone/"
                             android:textColor="#94A3B8"
-                            android:textSize="12sp" />
+                            android:textSize="11sp" />
                     </LinearLayout>
 
                     <TextView
-                        android:id="@+id/btn_select_mirror"
+                        android:id="@+id/btnSelectMirror"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
                         android:background="#1E293B"
-                        android:paddingStart="12dp"
+                        android:paddingStart="10dp"
                         android:paddingTop="6dp"
-                        android:paddingEnd="12dp"
+                        android:paddingEnd="10dp"
                         android:paddingBottom="6dp"
-                        android:text="VPN Gate Resmi"
+                        android:text="Resmi"
                         android:textColor="#38BDF8"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- Tombol Muat / Segarkan Daftar Mirror dari GitHub -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingBottom="10dp">
-
-                    <TextView
-                        android:id="@+id/txt_mirror_index_status"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Indeks GitHub dimuat hanya saat tombol ditekan"
-                        android:textColor="#64748B"
-                        android:textSize="11sp" />
-
-                    <Button
-                        android:id="@+id/btn_sync_mirrors"
-                        android:layout_width="wrap_content"
-                        android:layout_height="34dp"
-                        android:backgroundTint="#0284C7"
-                        android:paddingStart="12dp"
-                        android:paddingEnd="12dp"
-                        android:text="Segarkan Indeks"
-                        android:textAllCaps="false"
-                        android:textColor="#FFFFFF"
                         android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginTop="4dp"
-                    android:layout_marginBottom="4dp"
-                    android:background="#1E293B" />
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#1E293B" />
 
-                <!-- URL Indeks Mirror -->
                 <LinearLayout
-                    android:id="@+id/row_mirror_index_url"
+                    android:id="@+id/rowMirrorIndexUrl"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="?attr/selectableItemBackground"
                     android:clickable="true"
                     android:focusable="true"
-                    android:orientation="vertical"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
                     android:paddingTop="10dp"
                     android:paddingBottom="10dp">
 
-                    <TextView
-                        android:layout_width="wrap_content"
+                    <LinearLayout
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:text="URL Indeks Mirror (GitHub JSON)"
-                        android:textColor="#F1F5F9"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
+                        android:layout_weight="1"
+                        android:orientation="vertical">
 
-                    <TextView
-                        android:id="@+id/txt_mirror_index_url"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:ellipsize="middle"
-                        android:maxLines="1"
-                        android:text="https://raw.githubusercontent.com/herycp/VPNGATEr/refs/heads/master/Source/source-link.json"
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Indeks Mirror (GitHub JSON)"
+                            android:textColor="#F1F5F9"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/txtMirrorIndexUrl"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="URL indeks..."
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp" />
+
+                        <TextView
+                            android:id="@+id/txtMirrorIndexStatus"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Tersimpan 1 pilihan sumber"
+                            android:textColor="#34D399"
+                            android:textSize="10sp" />
+                    </LinearLayout>
+
+                    <Button
+                        android:id="@+id/btnSyncMirrors"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:backgroundTint="#1E293B"
+                        android:minWidth="0dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="Segarkan"
+                        android:textAllCaps="false"
                         android:textColor="#38BDF8"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
                 </LinearLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginTop="4dp"
-                    android:layout_marginBottom="4dp"
-                    android:background="#1E293B" />
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#1E293B" />
 
-                <!-- Toggle Custom API URL -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -200,115 +457,69 @@
                     android:paddingTop="10dp"
                     android:paddingBottom="6dp">
 
-                    <LinearLayout
+                    <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Gunakan Link API Kustom"
-                            android:textColor="#F1F5F9"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="Pakai URL CSV/JSON milik sendiri"
-                            android:textColor="#94A3B8"
-                            android:textSize="12sp" />
-                    </LinearLayout>
+                        android:text="Gunakan Link API Kustom"
+                        android:textColor="#F1F5F9"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
 
                     <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/sw_use_custom_mirror"
+                        android:id="@+id/swUseCustomMirror"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
                 </LinearLayout>
 
-                <!-- Edit Custom API URL -->
                 <LinearLayout
-                    android:id="@+id/row_custom_mirror_url"
+                    android:id="@+id/rowCustomMirrorUrl"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="?attr/selectableItemBackground"
                     android:clickable="true"
                     android:focusable="true"
                     android:orientation="vertical"
-                    android:paddingTop="4dp"
                     android:paddingBottom="10dp">
 
                     <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Link API Kustom (Ketuk untuk edit)"
-                        android:textColor="#CBD5E1"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/txt_custom_mirror_url"
+                        android:id="@+id/txtCustomMirrorUrl"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:ellipsize="middle"
+                        android:ellipsize="end"
                         android:maxLines="1"
-                        android:text="Belum diatur"
-                        android:textColor="#FBBF24"
-                        android:textSize="12sp" />
+                        android:text="Belum diatur (ketuk untuk memasukkan URL)"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginTop="4dp"
-                    android:layout_marginBottom="4dp"
-                    android:background="#1E293B" />
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#1E293B" />
 
-                <!-- Include UDP -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="4dp">
+                    android:paddingTop="10dp">
 
-                    <LinearLayout
+                    <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Sertakan Server UDP"
-                            android:textColor="#F1F5F9"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="Tampilkan server dengan dukungan protokol UDP"
-                            android:textColor="#94A3B8"
-                            android:textSize="12sp" />
-                    </LinearLayout>
+                        android:text="Sertakan Server UDP"
+                        android:textColor="#F1F5F9"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
 
                     <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/sw_include_udp"
+                        android:id="@+id/swIncludeUdp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
                 </LinearLayout>
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
-        <!-- SECTION 2: KONEKSI & KEAMANAN -->
+        <!-- SECTION 5: KONEKSI & KEAMANAN -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -334,13 +545,11 @@
                 android:orientation="vertical"
                 android:padding="16dp">
 
-                <!-- Trust All Certificates -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingTop="4dp"
                     android:paddingBottom="10dp">
 
                     <LinearLayout
@@ -354,72 +563,50 @@
                             android:layout_height="wrap_content"
                             android:text="Percayai Semua Sertifikat VPNGate"
                             android:textColor="#F1F5F9"
-                            android:textSize="15sp"
+                            android:textSize="14sp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="Paksa terima sertifikat SSL self-signed untuk MS-SSTP &amp; SoftEther"
+                            android:text="Lewati validasi CA self-signed untuk MS-SSTP &amp; SoftEther"
                             android:textColor="#FBBF24"
-                            android:textSize="12sp" />
+                            android:textSize="11sp" />
                     </LinearLayout>
 
                     <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/sw_trust_all_certs"
+                        android:id="@+id/swTrustAllCerts"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
                 </LinearLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginTop="4dp"
-                    android:layout_marginBottom="4dp"
-                    android:background="#1E293B" />
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#1E293B" />
 
-                <!-- Use Domain -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="4dp">
+                    android:paddingTop="10dp">
 
-                    <LinearLayout
+                    <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Gunakan Domain .opengw.net"
-                            android:textColor="#F1F5F9"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="Konek pakai hostname alih-alih alamat IP langsung"
-                            android:textColor="#94A3B8"
-                            android:textSize="12sp" />
-                    </LinearLayout>
+                        android:text="Gunakan Domain .opengw.net"
+                        android:textColor="#F1F5F9"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
 
                     <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/sw_use_domain"
+                        android:id="@+id/swUseDomain"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
                 </LinearLayout>
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
-        <!-- SECTION 3: NOTIFIKASI & CACHE -->
+        <!-- SECTION 6: NOTIFIKASI & CACHE -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -444,59 +631,36 @@
                 android:orientation="vertical"
                 android:padding="16dp">
 
-                <!-- Notify Speed -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingTop="4dp"
                     android:paddingBottom="10dp">
 
-                    <LinearLayout
+                    <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Kecepatan di Notifikasi"
-                            android:textColor="#F1F5F9"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="Tampilkan statistik laju data saat VPN aktif"
-                            android:textColor="#94A3B8"
-                            android:textSize="12sp" />
-                    </LinearLayout>
+                        android:text="Kecepatan di Notifikasi"
+                        android:textColor="#F1F5F9"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
 
                     <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/sw_notify_speed"
+                        android:id="@+id/swNotifySpeed"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
                 </LinearLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginTop="4dp"
-                    android:layout_marginBottom="4dp"
-                    android:background="#1E293B" />
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#1E293B" />
 
-                <!-- Clear Cache -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="4dp">
+                    android:paddingTop="10dp">
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -509,30 +673,29 @@
                             android:layout_height="wrap_content"
                             android:text="Cache Daftar Server"
                             android:textColor="#F1F5F9"
-                            android:textSize="15sp"
+                            android:textSize="14sp"
                             android:textStyle="bold" />
 
                         <TextView
-                            android:id="@+id/txt_cache_info"
+                            android:id="@+id/txtCacheInfo"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
                             android:text="Hapus cache lokal dan muat ulang data terbaru"
                             android:textColor="#94A3B8"
-                            android:textSize="12sp" />
+                            android:textSize="11sp" />
                     </LinearLayout>
 
                     <Button
-                        android:id="@+id/btn_clear_cache"
+                        android:id="@+id/btnClearCache"
                         android:layout_width="wrap_content"
-                        android:layout_height="38dp"
+                        android:layout_height="36dp"
                         android:backgroundTint="#EA580C"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
                         android:text="Bersihkan"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="12sp"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>

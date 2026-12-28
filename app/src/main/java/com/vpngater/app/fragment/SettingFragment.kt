@@ -1,11 +1,16 @@
 package com.vpngater.app.fragment
 
+import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
@@ -13,10 +18,13 @@ import androidx.lifecycle.lifecycleScope
 import com.vpngater.app.App
 import com.vpngater.app.activities.MainActivity
 import com.vpngater.app.databinding.FragmentSettingBinding
+import com.vpngater.app.dialog.TunnelFeatureDialogs
+import com.vpngater.app.models.FilterMode
 import com.vpngater.app.utils.AppLogger
 import com.vpngater.app.utils.DataUtil
 import com.vpngater.app.utils.MirrorParser
 import com.vpngater.app.utils.MirrorSource
+import com.vpngater.app.utils.TunnelConfigPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -26,6 +34,13 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 
+/**
+ * Halaman Pengaturan modern lengkap:
+ * - CRUD Profil App Filtering (Blacklist / Whitelist Mode)
+ * - CRUD Profil IP / Host Filtering (Blacklist / Whitelist Mode)
+ * - Pilihan Server DoH & Nilai Custom MTU
+ * - Manajemen Mirror API, Sertifikat VPNGate, Notifikasi & Cache
+ */
 class SettingFragment : Fragment() {
     private var _binding: FragmentSettingBinding? = null
     private val binding get() = _binding!!
@@ -48,7 +63,15 @@ class SettingFragment : Fragment() {
         bindListeners()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (_binding != null) {
+            refreshUiValues()
+        }
+    }
+
     private fun refreshUiValues() {
+        val ctx = requireContext()
         val usingCustom = dataUtil.useCustomMirror && dataUtil.customMirrorUrl.isNotBlank()
         binding.btnSelectMirror.text = if (usingCustom) "API Kustom" else dataUtil.selectedMirrorName
         binding.txtActiveSourceUrl.text = dataUtil.effectiveApiUrl
@@ -63,9 +86,137 @@ class SettingFragment : Fragment() {
         binding.swUseDomain.isChecked = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
         binding.swNotifySpeed.isChecked = dataUtil.getBooleanSetting(DataUtil.SETTING_NOTIFY_SPEED, true)
 
+        val doh = TunnelConfigPrefs.getEffectiveDohProvider(ctx)
+        binding.txtDohSettingValue.text = "${doh.name} (${TunnelConfigPrefs.getEffectiveDohUrl(ctx)})"
+        val mtu = TunnelConfigPrefs.getCustomMtuValue(ctx)
+        binding.txtMtuSettingValue.text = "$mtu bytes"
+
         val cachedCount = getAvailableMirrors().size
         binding.txtMirrorIndexStatus.text = "Tersimpan $cachedCount pilihan sumber di lokal"
+
+        renderAppFilterProfiles()
+        renderHostFilterProfiles()
         updateCacheInfo()
+    }
+
+    private fun renderAppFilterProfiles() {
+        val container = binding.containerAppProfiles
+        container.removeAllViews()
+        val ctx = requireContext()
+        val profiles = TunnelConfigPrefs.getAppFilterProfiles(ctx)
+        val activeId = TunnelConfigPrefs.getActiveAppProfileId(ctx)
+
+        profiles.forEach { profile ->
+            val row = buildProfileRowView(
+                title = profile.name,
+                subtitle = "${profile.packages.size} aplikasi${if (profile.id == activeId) " • Aktif di Dashboard" else ""}",
+                mode = profile.mode,
+                onEdit = {
+                    TunnelFeatureDialogs.showAppFilterProfileEditorDialog(
+                        context = ctx,
+                        scope = viewLifecycleOwner.lifecycleScope,
+                        existing = profile,
+                        onSaved = { renderAppFilterProfiles() },
+                        onDeleted = { renderAppFilterProfiles() }
+                    )
+                },
+                onUse = {
+                    TunnelConfigPrefs.setActiveAppProfileId(ctx, profile.id)
+                    TunnelConfigPrefs.setAppFilterEnabled(ctx, true)
+                    Toast.makeText(ctx, "Profil aktif: ${profile.name}", Toast.LENGTH_SHORT).show()
+                    renderAppFilterProfiles()
+                }
+            )
+            container.addView(row)
+        }
+    }
+
+    private fun renderHostFilterProfiles() {
+        val container = binding.containerHostProfiles
+        container.removeAllViews()
+        val ctx = requireContext()
+        val profiles = TunnelConfigPrefs.getHostFilterProfiles(ctx)
+        val activeId = TunnelConfigPrefs.getActiveHostProfileId(ctx)
+
+        profiles.forEach { profile ->
+            val row = buildProfileRowView(
+                title = profile.name,
+                subtitle = "${profile.entries.size} IP/Host${if (profile.id == activeId) " • Aktif di Dashboard" else ""}",
+                mode = profile.mode,
+                onEdit = {
+                    TunnelFeatureDialogs.showHostFilterProfileEditorDialog(
+                        context = ctx,
+                        existing = profile,
+                        onSaved = { renderHostFilterProfiles() },
+                        onDeleted = { renderHostFilterProfiles() }
+                    )
+                },
+                onUse = {
+                    TunnelConfigPrefs.setActiveHostProfileId(ctx, profile.id)
+                    TunnelConfigPrefs.setHostFilterEnabled(ctx, true)
+                    Toast.makeText(ctx, "Profil aktif: ${profile.name}", Toast.LENGTH_SHORT).show()
+                    renderHostFilterProfiles()
+                }
+            )
+            container.addView(row)
+        }
+    }
+
+    private fun buildProfileRowView(
+        title: String,
+        subtitle: String,
+        mode: FilterMode,
+        onEdit: () -> Unit,
+        onUse: () -> Unit
+    ): View {
+        val ctx = requireContext()
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            setPadding(24, 20, 20, 20)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = 12
+            }
+            setOnClickListener { onUse() }
+        }
+
+        val left = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val txtTitle = TextView(ctx).apply {
+            text = title
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 13f
+            paint.isFakeBoldText = true
+        }
+
+        val txtMeta = TextView(ctx).apply {
+            text = "${mode.displayLabel.uppercase()} • $subtitle"
+            setTextColor(
+                if (mode == FilterMode.BLACKLIST) Color.parseColor("#FB923C") else Color.parseColor("#22D3EE")
+            )
+            textSize = 11f
+        }
+
+        left.addView(txtTitle)
+        left.addView(txtMeta)
+
+        val btnEdit = Button(ctx).apply {
+            text = "Edit"
+            isAllCaps = false
+            textSize = 11f
+            setOnClickListener { onEdit() }
+        }
+
+        row.addView(left)
+        row.addView(btnEdit)
+        return row
     }
 
     private fun updateCacheInfo() {
@@ -101,8 +252,47 @@ class SettingFragment : Fragment() {
     }
 
     private fun bindListeners() {
-        binding.rowSelectMirror.setOnClickListener { showMirrorPickerDialog() }
+        // Profil App Filtering
+        binding.btnAddAppProfile.setOnClickListener {
+            TunnelFeatureDialogs.showAppFilterProfileEditorDialog(
+                context = requireContext(),
+                scope = viewLifecycleOwner.lifecycleScope,
+                existing = null,
+                onSaved = { created ->
+                    TunnelConfigPrefs.setActiveAppProfileId(requireContext(), created.id)
+                    renderAppFilterProfiles()
+                    Toast.makeText(requireContext(), "Profil '${created.name}' dibuat", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
 
+        // Profil IP / Host Filtering
+        binding.btnAddHostProfile.setOnClickListener {
+            TunnelFeatureDialogs.showHostFilterProfileEditorDialog(
+                context = requireContext(),
+                existing = null,
+                onSaved = { created ->
+                    TunnelConfigPrefs.setActiveHostProfileId(requireContext(), created.id)
+                    renderHostFilterProfiles()
+                    Toast.makeText(requireContext(), "Profil '${created.name}' dibuat", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+
+        // DoH & MTU
+        binding.rowDohServerSetting.setOnClickListener {
+            TunnelFeatureDialogs.showDohProviderDialog(requireContext(), viewLifecycleOwner.lifecycleScope) {
+                refreshUiValues()
+            }
+        }
+        binding.rowMtuSetting.setOnClickListener {
+            TunnelFeatureDialogs.showMtuDialog(requireContext()) {
+                refreshUiValues()
+            }
+        }
+
+        // Mirror & API
+        binding.rowSelectMirror.setOnClickListener { showMirrorPickerDialog() }
         binding.btnSyncMirrors.setOnClickListener { syncMirrorIndexFromGithub() }
 
         binding.rowMirrorIndexUrl.setOnClickListener {
@@ -130,9 +320,7 @@ class SettingFragment : Fragment() {
                 hint = "https://raw.githubusercontent.com/.../servers.csv"
             ) { newUrl ->
                 dataUtil.customMirrorUrl = newUrl
-                if (newUrl.isNotBlank()) {
-                    dataUtil.useCustomMirror = true
-                }
+                if (newUrl.isNotBlank()) dataUtil.useCustomMirror = true
                 AppLogger.info("Setting", "Link API kustom disimpan: $newUrl")
                 refreshUiValues()
             }
@@ -140,19 +328,14 @@ class SettingFragment : Fragment() {
 
         binding.swIncludeUdp.setOnCheckedChangeListener { _, isChecked ->
             dataUtil.setBooleanSetting(DataUtil.INCLUDE_UDP_SERVER, isChecked)
-            AppLogger.info("Setting", "Sertakan server UDP: $isChecked")
         }
-
         binding.swTrustAllCerts.setOnCheckedChangeListener { _, isChecked ->
             dataUtil.isTrustAllCerts = isChecked
             AppLogger.info("Setting", "Percayai semua sertifikat VPNGate: $isChecked")
         }
-
         binding.swUseDomain.setOnCheckedChangeListener { _, isChecked ->
             dataUtil.setBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, isChecked)
-            AppLogger.info("Setting", "Gunakan domain .opengw.net: $isChecked")
         }
-
         binding.swNotifySpeed.setOnCheckedChangeListener { _, isChecked ->
             dataUtil.setBooleanSetting(DataUtil.SETTING_NOTIFY_SPEED, isChecked)
         }
@@ -189,9 +372,7 @@ class SettingFragment : Fragment() {
                 dialog.dismiss()
                 (activity as? MainActivity)?.connectionListViewModel?.getAPIData()
             }
-            .setNeutralButton("Segarkan Indeks") { _, _ ->
-                syncMirrorIndexFromGithub()
-            }
+            .setNeutralButton("Segarkan Indeks") { _, _ -> syncMirrorIndexFromGithub() }
             .setNegativeButton("Tutup", null)
             .show()
     }
@@ -237,7 +418,6 @@ class SettingFragment : Fragment() {
                 }
                 if (mirrors.isEmpty()) {
                     binding.txtMirrorIndexStatus.text = "Indeks kosong atau format JSON tidak sesuai"
-                    AppLogger.warn("Mirror", "0 mirror ditemukan dari $indexUrl")
                 } else {
                     dataUtil.cachedMirrorsJson = MirrorParser.serializeMirrors(mirrors)
                     AppLogger.success("Mirror", "Berhasil memperbarui ${mirrors.size} mirror dari GitHub")
