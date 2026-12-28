@@ -19,7 +19,6 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
-import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -44,7 +43,6 @@ import com.vpngater.app.activities.MainActivity
 import com.vpngater.app.databinding.FragmentHomeBinding
 import com.vpngater.app.dialog.ServerListBottomSheetDialog
 import com.vpngater.app.dialog.TunnelFeatureDialogs
-import com.vpngater.app.dialog.VpnProtocolSelectionDialog
 import com.vpngater.app.models.AppFilterProfile
 import com.vpngater.app.models.FilterMode
 import com.vpngater.app.models.HostFilterProfile
@@ -75,14 +73,6 @@ import vn.unlimit.softether.model.ConnectionConfig
 import java.io.ByteArrayInputStream
 import java.io.InputStreamReader
 
-/**
- * Dashboard modern (HomeFragment) sesuai referensi Gambar 1:
- * - Daftar server VPN Gate disembunyikan dan dipicu lewat tombol ORANYE.
- * - Tombol hero roket TAP TO CONNECT terhubung langsung ke OpenVPN / SoftEther / MS-SSTP / L2TP.
- * - Panel lengkap Tunneling Rules: Bypass LAN, Private Network Routing, App Filter Profiles,
- *   IP/Host Filter Profiles, Cloudflare Routing, Client DNS, DoH Only + Pilihan Server DoH,
- *   IPv4 Only Routing, IPv6 Only Routing, dan Custom MTU.
- */
 class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     private var _binding: FragmentHomeBinding? = null
@@ -225,7 +215,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         } catch (_: Exception) {
         }
 
-        // Segarkan dropdown profil karena pengguna mungkin baru menambah profil di tab Settings.
         syncAllRuleControlsFromPrefs()
         refreshHeroState()
     }
@@ -246,10 +235,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         _binding = null
     }
 
-    // =========================================================================
-    // KOMPATIBILITAS METHOD DENGAN MainActivity (SEARCH / SORT / FILTER)
-    // =========================================================================
-
     fun filter(keyword: String) {
         activeFilterKeyword = keyword
         if (keyword.isNotEmpty() && isAdded) {
@@ -268,10 +253,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     fun advanceFilter(filter: VPNGateConnectionList.Filter?) {
         resolveInitialSelectedServer()
     }
-
-    // =========================================================================
-    // OBSERVASI & PEMILIHAN SERVER
-    // =========================================================================
 
     private fun observeServerListFromActivity() {
         val main = activity as? MainActivity ?: return
@@ -359,7 +340,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             b.txtCardPing.text = "Ping: -- ms"
             b.txtCardIpSpeed.text = "🌐 --   •   ⚡ Speed: --"
             b.txtCardLocation.text = "📍 Ketuk tombol oranye Servers di atas"
-            
+            b.txtCardSessions.text = "👥 -- sessions"
             b.txtCardOperator.text = "📶 Belum ada server aktif"
             b.txtHeroSub.text = selectedProtocol.label
             return
@@ -375,9 +356,13 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         b.txtCardSessions.text = "👥 ${conn.numVpnSessionAsString} sessions"
         b.txtCardOperator.text = "📶 ${conn.operator.orEmpty().ifBlank { "Volunteer Node" }}"
         b.txtHeroSub.text = selectedProtocol.label
-        val hasOvpn = conn.openVpnConfigData != null || conn.tcpPort > 0 || conn.udpPort > 0
-        b.pillOpenVpn.alpha = if (hasOvpn) 1f else 0.4f
-        b.pillSoftEther.alpha = 1f
+
+        val hasOvpnTcp = conn.openVpnConfigData != null || conn.tcpPort > 0
+        val hasOvpnUdp = conn.openVpnConfigDataUdp != null || conn.udpPort > 0
+        b.pillOpenVpnTcp.alpha = if (hasOvpnTcp) 1f else 0.4f
+        b.pillOpenVpnUdp.alpha = if (hasOvpnUdp) 1f else 0.4f
+        b.pillSoftEtherTcp.alpha = 1f
+        b.pillSoftEtherUdp.alpha = 1f
         b.pillSstp.alpha = 1f
         b.pillL2tp.alpha = if (conn.isL2TPSupport() && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) 1f else 0.35f
 
@@ -405,11 +390,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         stylePill(b.pillSstp, selectedProtocol == DashboardProtocol.MS_SSTP, "#34D399")
         stylePill(b.pillL2tp, selectedProtocol == DashboardProtocol.L2TP, "#FB923C")
     }
-
-
-    // =========================================================================
-    // AKSI HEADER, HERO ROCKET & PROTOKOL
-    // =========================================================================
 
     private fun bindHeaderAndHeroActions() {
         binding.btnOrangeServerTrigger.setOnClickListener { openServerListSheet() }
@@ -447,7 +427,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 prepareAndConnect(selectedProtocol)
             }
         }
-
     }
 
     private fun bindProtocolPills() {
@@ -503,13 +482,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         startActivity(intent)
     }
 
-    private fun navigateToStatusMaps() {
-        val bottomNav = requireActivity().findViewById<BottomNavigationView>(R.id.bottom_nav)
-        if (bottomNav != null) {
-            bottomNav.selectedItemId = R.id.nav_status
-        }
-    }
-
     private fun openLogFragmentDirectly() {
         try {
             val tx = parentFragmentManager.beginTransaction()
@@ -523,10 +495,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             AppLogger.error("UI", "Gagal membuka tab Log: ${e.message}")
         }
     }
-
-    // =========================================================================
-    // KONTROL TUNNELING RULES & DROPDOWN PROFIL
-    // =========================================================================
 
     private fun bindTunnelingControls() {
         // Bypass LAN
@@ -789,7 +757,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         b.swCustomMtu.isChecked = TunnelConfigPrefs.isCustomMtuEnabled(ctx)
         updateMtuLabel()
 
-        // Dropdown App Filter Profiles
         val appEnabled = TunnelConfigPrefs.isAppFilterEnabled(ctx)
         b.swAppFilter.isChecked = appEnabled
         b.spinnerAppFilterProfile.alpha = if (appEnabled) 1f else 0.5f
@@ -805,7 +772,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             updateAppProfileBadge(appProfilesCache[activeAppIdx])
         }
 
-        // Dropdown IP/Host Filter Profiles
         val hostEnabled = TunnelConfigPrefs.isHostFilterEnabled(ctx)
         b.swHostFilter.isChecked = hostEnabled
         b.spinnerHostFilterProfile.alpha = if (hostEnabled) 1f else 0.5f
@@ -846,10 +812,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         val value = TunnelConfigPrefs.getCustomMtuValue(requireContext())
         b.txtMtuValueLabel.text = if (enabled) "Aktif: $value bytes" else "Default: 1500 (ketuk ✎ untuk ubah)"
     }
-
-    // =========================================================================
-    // KONEKSI LANGSUNG DARI DASHBOARD (OPENVPN / SOFTETHER / MS-SSTP)
-    // =========================================================================
 
     private fun prepareAndConnect(protocol: DashboardProtocol) {
         val conn = selectedServer ?: return
