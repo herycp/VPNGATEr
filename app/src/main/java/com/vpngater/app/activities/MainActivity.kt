@@ -172,7 +172,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
             isLoading = loading
             if (loading) {
                 if (vpnGateConnectionList == null || vpnGateConnectionList!!.size() == 0) {
-                    binding.incLoading.lnLoading.visibility = View.VISIBLE
+                    binding.lnLoading.visibility = View.VISIBLE
                 }
             } else if (intent.getStringExtra(TARGET_FRAGMENT) == null) {
                 postVPNGateAPI()
@@ -299,7 +299,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                 withContext(Dispatchers.Main) {
                     setHeaderTitle(currentTitle)
                     binding.incError.lnError.visibility = View.GONE
-                    binding.incLoading.lnLoading.visibility = View.GONE
+                    binding.lnLoading.visibility = View.GONE
                 }
                 return@launch
             }
@@ -323,7 +323,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                 withContext(Dispatchers.Main) {
                     binding.incNoNetwork.lnNoNetwork.visibility = View.VISIBLE
                     binding.incError.lnError.visibility = View.GONE
-                    binding.incLoading.lnLoading.visibility = View.GONE
+                    binding.lnLoading.visibility = View.GONE
                     binding.frameContent.visibility = View.GONE
                 }
             }
@@ -384,7 +384,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
 
     private fun displayHome() {
         isLoading = false
-        binding.incLoading.lnLoading.visibility = View.GONE
+        binding.lnLoading.visibility = View.GONE
         if (vpnGateConnectionList != null && (currentUrl.isNullOrEmpty() || currentUrl == "home")) {
             replaceFragment("home")
         }
@@ -392,7 +392,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
 
     private fun stopRequest() {
         binding.incError.lnError.visibility = View.GONE
-        binding.incLoading.lnLoading.visibility = View.GONE
+        binding.lnLoading.visibility = View.GONE
         binding.incNoNetwork.lnNoNetwork.visibility = View.GONE
     }
 
@@ -499,7 +499,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     fun onError(error: String?) {
         AppLogger.error("API", error ?: "Gagal memuat daftar server")
         binding.frameContent.visibility = View.GONE
-        binding.incLoading.lnLoading.visibility = View.GONE
+        binding.lnLoading.visibility = View.GONE
         binding.incError.lnError.visibility = View.VISIBLE
         binding.incNoNetwork.lnNoNetwork.visibility = View.GONE
         Log.w(TAG, "MainActivity.onError: $error")
