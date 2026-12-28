@@ -21,7 +21,8 @@ import java.util.Locale
 
 /**
  * Daftar server VPN Gate tersembunyi yang dipicu melalui tombol berwarna oranye di Dashboard.
- * Mendukung pencarian, filter cepat negara, pengurutan Skor/Ping/Kecepatan, dan refresh API.
+ * Mendukung pencarian, panel filter lanjutan (Negara, Protokol, Ping maksimal),
+ * pengurutan (Skor/Ping/Speed/Negara), dan refresh API.
  */
 class ServerListBottomSheetDialog : BottomSheetDialogFragment() {
 
@@ -30,30 +31,48 @@ class ServerListBottomSheetDialog : BottomSheetDialogFragment() {
         fun onRefreshRequested()
     }
 
+    enum class SortMode { SCORE, PING, SPEED, COUNTRY }
+
+    enum class ProtocolFilter(val label: String) {
+        ALL("Protokol: Semua"),
+        OPENVPN_TCP("OVPN TCP"),
+        OPENVPN_UDP("OVPN UDP"),
+        SOFTETHER("SoftEther"),
+        SSTP("MS-SSTP"),
+        L2TP("L2TP")
+    }
+
     private var _binding: DialogServerListBinding? = null
     private val binding get() = _binding!!
 
     private var allServers: List<VPNGateConnection> = emptyList()
     private var selectedHost: String = ""
+    private var initialQuery: String = ""
     private var listener: Listener? = null
 
     private var currentSortMode: SortMode = SortMode.SCORE
     private var currentCountryFilter: String = "ALL"
+    private var currentProtocolFilter: ProtocolFilter = ProtocolFilter.ALL
+    private var maxPingFilter: Int = Int.MAX_VALUE
     private var currentQuery: String = ""
 
     private lateinit var adapter: ServerAdapter
 
-    enum class SortMode { SCORE, PING, SPEED, COUNTRY }
-
     fun setData(
         servers: List<VPNGateConnection>,
         selectedHostname: String,
+        initialSearch: String = "",
         callback: Listener
     ) {
         allServers = servers
         selectedHost = selectedHostname
+        initialQuery = initialSearch
         listener = callback
         if (_binding != null) {
+            if (initialQuery.isNotEmpty()) {
+                currentQuery = initialQuery
+                binding.edtSearchServer.setText(initialQuery)
+            }
             applyFilters()
         }
     }
@@ -107,6 +126,11 @@ class ServerListBottomSheetDialog : BottomSheetDialogFragment() {
             dismiss()
         }
 
+        if (initialQuery.isNotEmpty()) {
+            currentQuery = initialQuery
+            binding.edtSearchServer.setText(initialQuery)
+        }
+
         binding.edtSearchServer.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -116,12 +140,53 @@ class ServerListBottomSheetDialog : BottomSheetDialogFragment() {
             override fun afterTextChanged(s: Editable?) = Unit
         })
 
+        // Toggle panel Filter Lanjutan (minimalis / collapsible)
+        binding.btnToggleAdvancedFilter.setOnClickListener {
+            val visible = binding.panelAdvancedFilter.visibility == View.VISIBLE
+            binding.panelAdvancedFilter.visibility = if (visible) View.GONE else View.VISIBLE
+            binding.btnToggleAdvancedFilter.text = if (visible) "Filter ▾" else "Filter ▴"
+        }
+
+        binding.btnCountryChip.setOnClickListener { cycleCountryFilter() }
+
+        binding.btnProtocolFilter.setOnClickListener {
+            val modes = ProtocolFilter.entries
+            currentProtocolFilter = modes[(currentProtocolFilter.ordinal + 1) % modes.size]
+            binding.btnProtocolFilter.text = currentProtocolFilter.label
+            applyFilters()
+        }
+
+        binding.btnPingFilter.setOnClickListener {
+            maxPingFilter = when (maxPingFilter) {
+                Int.MAX_VALUE -> 50
+                50 -> 100
+                100 -> 200
+                else -> Int.MAX_VALUE
+            }
+            binding.btnPingFilter.text = if (maxPingFilter == Int.MAX_VALUE) {
+                "Ping: Semua"
+            } else {
+                "Ping ≤ ${maxPingFilter}ms"
+            }
+            applyFilters()
+        }
+
+        binding.btnResetFilters.setOnClickListener {
+            currentCountryFilter = "ALL"
+            currentProtocolFilter = ProtocolFilter.ALL
+            maxPingFilter = Int.MAX_VALUE
+            currentQuery = ""
+            binding.edtSearchServer.setText("")
+            binding.btnCountryChip.text = "Semua Negara"
+            binding.btnProtocolFilter.text = ProtocolFilter.ALL.label
+            binding.btnPingFilter.text = "Ping: Semua"
+            applyFilters()
+        }
+
         binding.chipSortScore.setOnClickListener { selectSort(SortMode.SCORE) }
         binding.chipSortPing.setOnClickListener { selectSort(SortMode.PING) }
         binding.chipSortSpeed.setOnClickListener { selectSort(SortMode.SPEED) }
         binding.chipSortCountry.setOnClickListener { selectSort(SortMode.COUNTRY) }
-
-        binding.btnCountryChip.setOnClickListener { cycleCountryFilter() }
 
         updateSortChipHighlight()
         applyFilters()
@@ -149,8 +214,23 @@ class ServerListBottomSheetDialog : BottomSheetDialogFragment() {
             .sorted()
         val idx = countries.indexOf(currentCountryFilter).let { if (it < 0) 0 else it }
         currentCountryFilter = countries[(idx + 1) % countries.size]
-        binding.btnCountryChip.text = if (currentCountryFilter == "ALL") "Semua Negara" else "Negara: $currentCountryFilter"
+        binding.btnCountryChip.text = if (currentCountryFilter == "ALL") {
+            "Semua Negara"
+        } else {
+            "Negara: $currentCountryFilter"
+        }
         applyFilters()
+    }
+
+    private fun matchesProtocol(conn: VPNGateConnection): Boolean {
+        return when (currentProtocolFilter) {
+            ProtocolFilter.ALL -> true
+            ProtocolFilter.OPENVPN_TCP -> conn.tcpPort > 0 || conn.openVpnConfigData != null
+            ProtocolFilter.OPENVPN_UDP -> conn.udpPort > 0 || conn.openVpnConfigDataUdp != null
+            ProtocolFilter.SOFTETHER -> true
+            ProtocolFilter.SSTP -> true
+            ProtocolFilter.L2TP -> conn.isL2TPSupport() && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+        }
     }
 
     private fun applyFilters() {
@@ -158,12 +238,19 @@ class ServerListBottomSheetDialog : BottomSheetDialogFragment() {
         var filtered = allServers.filter { conn ->
             val matchCountry = currentCountryFilter == "ALL" ||
                 conn.countryShort.orEmpty().equals(currentCountryFilter, ignoreCase = true)
+
+            val matchProtocol = matchesProtocol(conn)
+
+            val pingVal = parsePositivePing(conn.pingAsString)
+            val matchPing = maxPingFilter == Int.MAX_VALUE || pingVal <= maxPingFilter
+
             val matchQuery = q.isEmpty() ||
                 conn.calculateHostName.lowercase(Locale.getDefault()).contains(q) ||
                 conn.ip.orEmpty().lowercase(Locale.getDefault()).contains(q) ||
                 conn.countryLong.orEmpty().lowercase(Locale.getDefault()).contains(q) ||
                 conn.operator.orEmpty().lowercase(Locale.getDefault()).contains(q)
-            matchCountry && matchQuery
+
+            matchCountry && matchProtocol && matchPing && matchQuery
         }
 
         filtered = when (currentSortMode) {
@@ -221,7 +308,7 @@ class ServerListBottomSheetDialog : BottomSheetDialogFragment() {
                 txtFlag.text = countryToFlag(conn.countryShort)
                 txtHost.text = conn.calculateHostName
                 txtMeta.text = "${conn.ip.orEmpty()} • ${conn.countryLong.orEmpty()} • ${conn.calculateSpeed}"
-                txtPing.text = "${conn.pingAsString}"
+                txtPing.text = conn.pingAsString
 
                 val badges = mutableListOf<String>()
                 if (conn.openVpnConfigData != null || conn.tcpPort > 0 || conn.udpPort > 0) badges.add("OVPN")
