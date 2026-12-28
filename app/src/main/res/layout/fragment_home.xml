@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/scrollDashboard"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -166,7 +165,7 @@
                 android:textColor="#CBD5E1"
                 android:textSize="12sp" />
 
-            <!-- Baris 4: Negara & Session berdampingan di bawah Speed -->
+            <!-- Baris 4: Negara & Sessions -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -208,7 +207,7 @@
                 android:textColor="#94A3B8"
                 android:textSize="11sp" />
 
-            <!-- Baris 6: Pemilih Protokol & TCP/UDP Lengkap -->
+            <!-- Baris 6: Pemilih Protokol (hanya yang didukung server yang tampil) -->
             <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -335,7 +334,6 @@
             android:paddingEnd="12dp"
             android:paddingBottom="8dp">
 
-            <!-- 1. Bypass LAN -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -372,7 +370,6 @@
                 android:layout_height="1dp"
                 android:background="#1E293B" />
 
-            <!-- 2. Private Network Routing -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -432,7 +429,6 @@
                 android:layout_height="1dp"
                 android:background="#1E293B" />
 
-            <!-- 3. App Filter Profile -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -503,7 +499,6 @@
                 android:layout_height="1dp"
                 android:background="#1E293B" />
 
-            <!-- 4. IP / Host Filter Profile -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -574,7 +569,6 @@
                 android:layout_height="1dp"
                 android:background="#1E293B" />
 
-            <!-- 5. Cloudflare Routing -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -611,7 +605,6 @@
                 android:layout_height="1dp"
                 android:background="#1E293B" />
 
-            <!-- 6. Client DNS -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -648,7 +641,6 @@
                 android:layout_height="1dp"
                 android:background="#1E293B" />
 
-            <!-- 7. DoH Only + Provider Picker -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -708,7 +700,6 @@
                 android:layout_height="1dp"
                 android:background="#1E293B" />
 
-            <!-- 8. IPv4 Only Routing -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -745,7 +736,6 @@
                 android:layout_height="1dp"
                 android:background="#1E293B" />
 
-            <!-- 9. IPv6 Only Routing -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -782,7 +772,6 @@
                 android:layout_height="1dp"
                 android:background="#1E293B" />
 
-            <!-- 10. Custom MTU -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
