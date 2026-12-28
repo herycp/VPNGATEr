@@ -93,9 +93,12 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private var isUpdatingUi = false
     private var isConnecting = false
     private var connectTimeoutJob: Job? = null
+    private var statusPollJob: Job? = null
+
     private var isOpenVpnConnected = false
     private var isSoftEtherConnected = false
     private var isSstpConnected = false
+    private var statusDetailMessage: String = "Siap terhubung"
 
     private var pingJob: Job? = null
 
@@ -143,29 +146,56 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             if (!isAdded || _binding == null) return
             activity?.runOnUiThread {
                 when (state) {
-                    SoftEtherVpnService.STATE_CONNECTING,
-                    SoftEtherVpnService.STATE_TLS_HANDSHAKE,
-                    SoftEtherVpnService.STATE_PROTOCOL_HANDSHAKE,
-                    SoftEtherVpnService.STATE_AUTHENTICATING,
+                    SoftEtherVpnService.STATE_CONNECTING -> {
+                        isConnecting = true
+                        isSoftEtherConnected = false
+                        statusDetailMessage = "Menghubungkan ke server SoftEther..."
+                    }
+                    SoftEtherVpnService.STATE_TLS_HANDSHAKE -> {
+                        isConnecting = true
+                        isSoftEtherConnected = false
+                        statusDetailMessage = "TLS Handshake..."
+                    }
+                    SoftEtherVpnService.STATE_PROTOCOL_HANDSHAKE -> {
+                        isConnecting = true
+                        isSoftEtherConnected = false
+                        statusDetailMessage = "Protocol Handshake..."
+                    }
+                    SoftEtherVpnService.STATE_AUTHENTICATING -> {
+                        isConnecting = true
+                        isSoftEtherConnected = false
+                        statusDetailMessage = "Autentikasi ke Virtual Hub..."
+                    }
                     SoftEtherVpnService.STATE_SESSION_SETUP -> {
                         isConnecting = true
                         isSoftEtherConnected = false
-                        refreshHeroState()
+                        statusDetailMessage = "Membentuk sesi & tunnel VPN..."
                     }
                     SoftEtherVpnService.STATE_CONNECTED -> {
-                        connectTimeoutJob?.cancel()
-                        isConnecting = false
                         isSoftEtherConnected = true
-                        refreshHeroState()
-                    }
-                    SoftEtherVpnService.STATE_DISCONNECTED,
-                    SoftEtherVpnService.STATE_ERROR -> {
                         connectTimeoutJob?.cancel()
                         isConnecting = false
+                        statusDetailMessage = if (assignedIp.isNotBlank()) {
+                            "Terhubung • IP: $assignedIp"
+                        } else {
+                            "Terhubung melalui SoftEther"
+                        }
+                    }
+                    SoftEtherVpnService.STATE_DISCONNECTED -> {
                         isSoftEtherConnected = false
-                        refreshHeroState()
+                        if (!isSystemVpnActive()) {
+                            isConnecting = false
+                            statusDetailMessage = "Siap terhubung"
+                        }
+                    }
+                    SoftEtherVpnService.STATE_ERROR -> {
+                        isSoftEtherConnected = false
+                        isConnecting = false
+                        connectTimeoutJob?.cancel()
+                        statusDetailMessage = "Gagal terhubung ke SoftEther"
                     }
                 }
+                refreshHeroState()
             }
         }
     }
@@ -175,10 +205,18 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         if (key == OscPrefKey.ROOT_STATE.toString() || key == OscPrefKey.HOME_CONNECTED_IP.toString()) {
             val rootState = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
             val ip = prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
-            isSstpConnected = rootState || (ip.isNotEmpty() && isSystemVpnActive())
-            if (isSstpConnected) {
+            val tunnelUp = isSystemVpnActive()
+            if (rootState && !tunnelUp) {
+                isConnecting = true
+                isSstpConnected = false
+                statusDetailMessage = "Menunggu tunnel MS-SSTP terbentuk..."
+            } else if (rootState && tunnelUp) {
                 connectTimeoutJob?.cancel()
                 isConnecting = false
+                isSstpConnected = true
+                statusDetailMessage = if (ip.isNotBlank()) "Terhubung • IP: $ip" else "Terhubung melalui MS-SSTP"
+            } else {
+                isSstpConnected = false
             }
             refreshHeroState()
         }
@@ -227,6 +265,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         } catch (_: Exception) {
         }
 
+        startStatusPollLoop()
         syncAllRuleControlsFromPrefs()
         refreshHeroState()
     }
@@ -234,6 +273,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     override fun onPause() {
         super.onPause()
         stopRealtimePing()
+        stopStatusPollLoop()
         connectTimeoutJob?.cancel()
         VpnStatus.removeStateListener(this)
         SoftEtherVpnService.removeStateListener(softEtherStateListener)
@@ -246,9 +286,27 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     override fun onDestroyView() {
         stopRealtimePing()
+        stopStatusPollLoop()
         connectTimeoutJob?.cancel()
         super.onDestroyView()
         _binding = null
+    }
+
+    private fun startStatusPollLoop() {
+        stopStatusPollLoop()
+        statusPollJob = viewLifecycleOwner.lifecycleScope.launch {
+            while (isActive) {
+                if (isAdded && _binding != null) {
+                    refreshHeroState()
+                }
+                delay(800L)
+            }
+        }
+    }
+
+    private fun stopStatusPollLoop() {
+        statusPollJob?.cancel()
+        statusPollJob = null
     }
 
     fun openServerListFromHeader() {
@@ -325,7 +383,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     autoSelectSupportedProtocol(connection)
                     _binding?.pingSparkline?.reset()
                     renderSelectedServerCard()
-                    if (!isAnyVpnActive() && !isConnecting) {
+                    if (!isTunnelFullyConnected() && !isConnecting) {
                         startRealtimePing()
                     }
                     AppLogger.info("Dashboard", "Server dipilih: ${connection.calculateHostName} (${connection.countryLong})")
@@ -340,7 +398,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         sheet.show(parentFragmentManager, ServerListBottomSheetDialog.TAG)
     }
 
-    // Validasi ketat berdasarkan data aktual server (bukan fallback true)
+    // Validasi ketat dukungan protokol server (tanpa fallback true)
     private fun isOpenVpnTcpSupported(conn: VPNGateConnection): Boolean =
         conn.tcpPort > 0 || !conn.openVpnConfigData.isNullOrBlank()
 
@@ -452,10 +510,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         pingJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             while (isActive) {
-                if (isAnyVpnActive() || isConnecting) break
+                if (isTunnelFullyConnected() || isConnecting) break
                 val rttMs = measureServerPingMs(host, port)
                 withContext(Dispatchers.Main) {
-                    if (isAdded && _binding != null && !isAnyVpnActive() && !isConnecting) {
+                    if (isAdded && _binding != null && !isTunnelFullyConnected() && !isConnecting) {
                         updatePingUi(rttMs)
                     }
                 }
@@ -534,7 +592,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 resetConnectingState("Koneksi dibatalkan")
                 return@setOnClickListener
             }
-            if (isAnyVpnActive()) {
+            if (isTunnelFullyConnected()) {
                 disconnectAllVpns()
                 return@setOnClickListener
             }
@@ -882,6 +940,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private fun executeProtocolConnect(protocol: DashboardProtocol) {
         val conn = selectedServer ?: return
         isConnecting = true
+        statusDetailMessage = "Menyiapkan koneksi ${protocol.label}..."
         stopRealtimePing()
         dataUtil.lastVPNConnection = conn
         TunnelConfigPrefs.setSelectedServerHost(requireContext(), conn.calculateHostName)
@@ -889,9 +948,9 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         connectTimeoutJob?.cancel()
         connectTimeoutJob = viewLifecycleOwner.lifecycleScope.launch {
-            delay(20_000L)
-            if (isAdded && _binding != null && isConnecting && !isSystemVpnActive()) {
-                resetConnectingState("Koneksi belum tersambung — buka Detail Server untuk cek log")
+            delay(22_000L)
+            if (isAdded && _binding != null && isConnecting && !isTunnelFullyConnected()) {
+                resetConnectingState("Timeout — tunnel VPN belum terbentuk")
             }
         }
 
@@ -940,7 +999,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             ProfileManager.setTemporaryProfile(requireContext().applicationContext, profile)
             dataUtil.setBooleanSetting(DataUtil.LAST_CONNECT_USE_UDP, useUdp)
             dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "openvpn")
-            // Gunakan alur startOpenVPNService agar konsisten dengan DetailActivity
+            statusDetailMessage = "Memulai OpenVPN (${if (useUdp) "UDP" else "TCP"})..."
             VPNLaunchHelper.startOpenVpn(profile, requireContext().applicationContext, null, false)
             AppLogger.info("OpenVPN", "Menghubungkan (${if (useUdp) "UDP" else "TCP"}) ke ${conn.ip}")
         } catch (e: Exception) {
@@ -996,6 +1055,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         dataUtil.setBooleanSetting(DataUtil.LAST_CONNECT_USE_UDP, !useTcp)
         dataUtil.setBooleanSetting(DataUtil.LAST_CONNECT_SOFTETHER_USE_UDP, !useTcp)
         dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "softether")
+        statusDetailMessage = "Memulai SoftEther (${if (useTcp) "TCP" else "UDP"})..."
         AppLogger.info("SoftEther", "Menghubungkan (${if (useTcp) "TCP" else "UDP"}) ke $serverHost:$serverPort")
     }
 
@@ -1028,12 +1088,14 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             requireContext().applicationContext.startService(intent)
         }
         dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "sstp")
+        statusDetailMessage = "Memulai MS-SSTP ke $targetHost..."
         AppLogger.info("MS-SSTP", "Menghubungkan ke $targetHost:$sstpPort")
     }
 
     private fun resetConnectingState(toastMessage: String? = null) {
         connectTimeoutJob?.cancel()
         isConnecting = false
+        statusDetailMessage = toastMessage ?: "Siap terhubung"
         refreshHeroState()
         if (!toastMessage.isNullOrBlank() && isAdded) {
             Toast.makeText(requireContext(), toastMessage, Toast.LENGTH_SHORT).show()
@@ -1046,6 +1108,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         isOpenVpnConnected = false
         isSoftEtherConnected = false
         isSstpConnected = false
+        statusDetailMessage = "Memutuskan koneksi..."
+        refreshHeroState()
         try {
             ProfileManager.setConnectedVpnProfileDisconnected(requireContext())
             openVpnService?.stopVPN(false)
@@ -1064,7 +1128,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             })
         } catch (_: Exception) {
         }
-        Handler(Looper.getMainLooper()).postDelayed({ refreshHeroState() }, 500)
+        Handler(Looper.getMainLooper()).postDelayed({
+            statusDetailMessage = "Siap terhubung"
+            refreshHeroState()
+        }, 600)
     }
 
     override fun updateState(
@@ -1076,25 +1143,41 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     ) {
         if (!isAdded || _binding == null) return
         activity?.runOnUiThread {
+            val readableMsg = logmessage?.takeIf { it.isNotBlank() }
+                ?: state?.takeIf { it.isNotBlank() }
             when (level) {
                 ConnectionStatus.LEVEL_CONNECTED -> {
-                    connectTimeoutJob?.cancel()
-                    isConnecting = false
-                    isOpenVpnConnected = true
+                    val tunnelUp = isSystemVpnActive()
+                    if (tunnelUp) {
+                        connectTimeoutJob?.cancel()
+                        isConnecting = false
+                        isOpenVpnConnected = true
+                        statusDetailMessage = "Terhubung melalui OpenVPN"
+                    } else {
+                        isConnecting = true
+                        isOpenVpnConnected = false
+                        statusDetailMessage = "Menunggu tunnel OpenVPN terbentuk..."
+                    }
                 }
                 ConnectionStatus.LEVEL_CONNECTING_SERVER_REPLIED,
                 ConnectionStatus.LEVEL_CONNECTING_NO_SERVER_REPLY_YET,
                 ConnectionStatus.LEVEL_START -> {
                     isConnecting = true
                     isOpenVpnConnected = false
+                    statusDetailMessage = readableMsg ?: "Menghubungkan ke server OpenVPN..."
                 }
                 ConnectionStatus.LEVEL_NOTCONNECTED,
                 ConnectionStatus.LEVEL_AUTH_FAILED -> {
                     connectTimeoutJob?.cancel()
                     isConnecting = false
                     isOpenVpnConnected = false
+                    if (!isSoftEtherConnected && !isSstpConnected) {
+                        statusDetailMessage = readableMsg ?: "Siap terhubung"
+                    }
                 }
-                else -> Unit
+                else -> if (!readableMsg.isNullOrBlank() && isConnecting) {
+                    statusDetailMessage = readableMsg
+                }
             }
             refreshHeroState()
         }
@@ -1113,24 +1196,28 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
     }
 
-    private fun isAnyVpnActive(): Boolean {
+    private fun isTunnelFullyConnected(): Boolean {
         val sysVpn = isSystemVpnActive()
-        val ovpnActive = try { VpnStatus.isVPNActive() } catch (_: Exception) { false }
-        val sstpActive = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
-        isOpenVpnConnected = ovpnActive && sysVpn
-        isSstpConnected = sstpActive && sysVpn
-        return sysVpn || ovpnActive || sstpActive
+        return sysVpn || isSoftEtherConnected
     }
 
     private fun refreshHeroState() {
         val b = _binding ?: return
-        val active = isAnyVpnActive()
+        val sysVpn = isSystemVpnActive()
+        val ovpnRawActive = try { VpnStatus.isVPNActive() } catch (_: Exception) { false }
+        val sstpRawActive = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
+
+        isOpenVpnConnected = ovpnRawActive && sysVpn
+        isSstpConnected = sstpRawActive && sysVpn
+
+        val connected = sysVpn || isSoftEtherConnected
+        val awaitingTunnel = !connected && (isConnecting || ovpnRawActive || sstpRawActive)
 
         val dotDrawable = (b.viewStatusDot.background as? GradientDrawable)
             ?: GradientDrawable().apply { shape = GradientDrawable.OVAL }
 
         when {
-            active -> {
+            connected -> {
                 stopRealtimePing()
                 connectTimeoutJob?.cancel()
                 isConnecting = false
@@ -1138,15 +1225,27 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 b.viewStatusDot.background = dotDrawable
                 b.txtDashboardStatus.text = "Status: Connected"
                 b.txtDashboardStatus.setTextColor(Color.parseColor("#34D399"))
+                b.txtDashboardStatusDetail.text = if (statusDetailMessage == "Siap terhubung") {
+                    "Terhubung • ${selectedProtocol.label}"
+                } else {
+                    statusDetailMessage
+                }
+                b.txtDashboardStatusDetail.setTextColor(Color.parseColor("#6EE7B7"))
                 b.heroRingOuter.setBackgroundResource(R.drawable.bg_hero_ring_connected)
                 b.txtHeroAction.text = "TAP TO DISCONNECT"
             }
-            isConnecting -> {
+            awaitingTunnel -> {
                 stopRealtimePing()
                 dotDrawable.setColor(Color.parseColor("#FBBF24"))
                 b.viewStatusDot.background = dotDrawable
                 b.txtDashboardStatus.text = "Status: Connecting..."
                 b.txtDashboardStatus.setTextColor(Color.parseColor("#FBBF24"))
+                b.txtDashboardStatusDetail.text = if (statusDetailMessage == "Siap terhubung") {
+                    "Menunggu tunnel VPN terbentuk..."
+                } else {
+                    statusDetailMessage
+                }
+                b.txtDashboardStatusDetail.setTextColor(Color.parseColor("#FCD34D"))
                 b.heroRingOuter.setBackgroundResource(R.drawable.bg_hero_ring_connecting)
                 b.txtHeroAction.text = "CANCEL"
             }
@@ -1155,6 +1254,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 b.viewStatusDot.background = dotDrawable
                 b.txtDashboardStatus.text = "Status: Disconnected"
                 b.txtDashboardStatus.setTextColor(Color.parseColor("#E2E8F0"))
+                b.txtDashboardStatusDetail.text = statusDetailMessage
+                b.txtDashboardStatusDetail.setTextColor(Color.parseColor("#94A3B8"))
                 b.heroRingOuter.setBackgroundResource(R.drawable.bg_hero_ring)
                 b.txtHeroAction.text = "TAP TO CONNECT"
                 startRealtimePing()
