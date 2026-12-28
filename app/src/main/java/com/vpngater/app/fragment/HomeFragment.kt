@@ -49,7 +49,6 @@ import com.vpngater.app.models.AppFilterProfile
 import com.vpngater.app.models.FilterMode
 import com.vpngater.app.models.HostFilterProfile
 import com.vpngater.app.models.IpRoutingMode
-import com.vpngater.app.models.ResolvedTunnelRules
 import com.vpngater.app.models.VPNGateConnection
 import com.vpngater.app.models.VPNGateConnectionList
 import com.vpngater.app.provider.BaseProvider
@@ -77,12 +76,12 @@ import java.io.ByteArrayInputStream
 import java.io.InputStreamReader
 
 /**
- * Dashboard modern (HomeFragment):
- * - Daftar server & filter lanjutan dipindahkan ke ServerListBottomSheetDialog (tombol oranye).
- * - Kartu server aktif menampilkan Ping + tombol Switch Server berdampingan,
- *   serta Negara + Session berdampingan.
- * - 6 pemilih protokol TCP/UDP langsung: OVPN TCP, OVPN UDP, SE TCP, SE UDP, MS-SSTP, L2TP.
- * - Kartu peta (Show Maps) sudah dihapus dari halaman Home.
+ * Dashboard modern (HomeFragment) sesuai referensi Gambar 1:
+ * - Daftar server VPN Gate disembunyikan dan dipicu lewat tombol ORANYE.
+ * - Tombol hero roket TAP TO CONNECT terhubung langsung ke OpenVPN / SoftEther / MS-SSTP / L2TP.
+ * - Panel lengkap Tunneling Rules: Bypass LAN, Private Network Routing, App Filter Profiles,
+ *   IP/Host Filter Profiles, Cloudflare Routing, Client DNS, DoH Only + Pilihan Server DoH,
+ *   IPv4 Only Routing, IPv6 Only Routing, dan Custom MTU.
  */
 class HomeFragment : Fragment(), VpnStatus.StateListener {
 
@@ -107,6 +106,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     private var appProfilesCache: List<AppFilterProfile> = emptyList()
     private var hostProfilesCache: List<HostFilterProfile> = emptyList()
+    private var activeFilterKeyword: String = ""
 
     enum class DashboardProtocol(val label: String) {
         OPENVPN_TCP("OpenVPN TCP"),
@@ -225,6 +225,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         } catch (_: Exception) {
         }
 
+        // Segarkan dropdown profil karena pengguna mungkin baru menambah profil di tab Settings.
         syncAllRuleControlsFromPrefs()
         refreshHeroState()
     }
@@ -250,12 +251,15 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     // =========================================================================
 
     fun filter(keyword: String) {
+        activeFilterKeyword = keyword
         if (keyword.isNotEmpty() && isAdded) {
             openServerListSheet(initialQuery = keyword)
         }
     }
 
-    fun closeSearch() = Unit
+    fun closeSearch() {
+        activeFilterKeyword = ""
+    }
 
     fun sort(property: String?, type: Int) {
         resolveInitialSelectedServer()
@@ -311,7 +315,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         sheet.setData(
             servers = servers,
             selectedHostname = selectedServer?.calculateHostName.orEmpty(),
-            initialSearch = initialQuery,
             callback = object : ServerListBottomSheetDialog.Listener {
                 override fun onServerSelected(connection: VPNGateConnection) {
                     selectedServer = connection
@@ -333,7 +336,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     private fun autoSelectSupportedProtocol(conn: VPNGateConnection) {
         val hasOpenVpnTcp = conn.tcpPort > 0 || conn.openVpnConfigData != null
-        val hasOpenVpnUdp = conn.udpPort > 0 || conn.openVpnConfigDataUdp != null
+        val hasOpenVpnUdp = conn.udpPort > 0
         selectedProtocol = when {
             selectedProtocol == DashboardProtocol.OPENVPN_TCP && hasOpenVpnTcp -> selectedProtocol
             selectedProtocol == DashboardProtocol.OPENVPN_UDP && hasOpenVpnUdp -> selectedProtocol
@@ -356,7 +359,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             b.txtCardPing.text = "Ping: -- ms"
             b.txtCardIpSpeed.text = "🌐 --   •   ⚡ Speed: --"
             b.txtCardLocation.text = "📍 Ketuk tombol oranye Servers di atas"
-            b.txtCardSessions.text = "👥 -- sessions"
+            
             b.txtCardOperator.text = "📶 Belum ada server aktif"
             b.txtHeroSub.text = selectedProtocol.label
             return
@@ -372,13 +375,9 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         b.txtCardSessions.text = "👥 ${conn.numVpnSessionAsString} sessions"
         b.txtCardOperator.text = "📶 ${conn.operator.orEmpty().ifBlank { "Volunteer Node" }}"
         b.txtHeroSub.text = selectedProtocol.label
-
-        val hasOvpnTcp = conn.openVpnConfigData != null || conn.tcpPort > 0
-        val hasOvpnUdp = conn.udpPort > 0 || conn.openVpnConfigDataUdp != null
-        b.pillOpenVpnTcp.alpha = if (hasOvpnTcp) 1f else 0.35f
-        b.pillOpenVpnUdp.alpha = if (hasOvpnUdp) 1f else 0.35f
-        b.pillSoftEtherTcp.alpha = 1f
-        b.pillSoftEtherUdp.alpha = 1f
+        val hasOvpn = conn.openVpnConfigData != null || conn.tcpPort > 0 || conn.udpPort > 0
+        b.pillOpenVpn.alpha = if (hasOvpn) 1f else 0.4f
+        b.pillSoftEther.alpha = 1f
         b.pillSstp.alpha = 1f
         b.pillL2tp.alpha = if (conn.isL2TPSupport() && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) 1f else 0.35f
 
@@ -407,8 +406,9 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         stylePill(b.pillL2tp, selectedProtocol == DashboardProtocol.L2TP, "#FB923C")
     }
 
+
     // =========================================================================
-    // AKSI HEADER, HERO ROCKET & PROTOKOL (TCP / UDP LANGSUNG)
+    // AKSI HEADER, HERO ROCKET & PROTOKOL
     // =========================================================================
 
     private fun bindHeaderAndHeroActions() {
@@ -447,6 +447,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 prepareAndConnect(selectedProtocol)
             }
         }
+
     }
 
     private fun bindProtocolPills() {
@@ -500,6 +501,13 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             putExtra(BaseProvider.PASS_DETAIL_VPN_CONNECTION, conn)
         }
         startActivity(intent)
+    }
+
+    private fun navigateToStatusMaps() {
+        val bottomNav = requireActivity().findViewById<BottomNavigationView>(R.id.bottom_nav)
+        if (bottomNav != null) {
+            bottomNav.selectedItemId = R.id.nav_status
+        }
     }
 
     private fun openLogFragmentDirectly() {
@@ -908,7 +916,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private fun startOpenVpnConnection(
         conn: VPNGateConnection,
         useUdp: Boolean,
-        rules: ResolvedTunnelRules
+        rules: com.vpngater.app.models.ResolvedTunnelRules
     ) {
         val raw = if (useUdp) conn.openVpnConfigDataUdp else conn.getOpenVpnConfigDataString()
         val bytes = raw?.toByteArray()
@@ -943,7 +951,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private fun startSoftEtherConnection(
         conn: VPNGateConnection,
         useTcp: Boolean,
-        rules: ResolvedTunnelRules
+        rules: com.vpngater.app.models.ResolvedTunnelRules
     ) {
         val useDomain = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
         val serverHost = if (useDomain) conn.calculateHostName else conn.ip.orEmpty().ifBlank { conn.calculateHostName }
@@ -996,7 +1004,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     private fun startSstpConnection(
         conn: VPNGateConnection,
-        rules: ResolvedTunnelRules
+        rules: com.vpngater.app.models.ResolvedTunnelRules
     ) {
         val useDomain = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
         val targetHost = if (useDomain) conn.calculateHostName else conn.ip.orEmpty().ifBlank { conn.calculateHostName }
