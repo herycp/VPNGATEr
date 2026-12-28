@@ -113,10 +113,29 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
-        <include
-            android:id="@+id/inc_loading"
-            layout="@layout/layout_loading"
-            android:visibility="gone" />
+        <!-- OVERLAY LOADING (Inline agar tidak butuh file layout_loading.xml) -->
+        <LinearLayout
+            android:id="@+id/ln_loading"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#0B111C"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <ProgressBar
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:indeterminateTint="#22D3EE" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Memuat daftar server..."
+                android:textColor="#CBD5E1"
+                android:textSize="13sp" />
+        </LinearLayout>
 
         <include
             android:id="@+id/inc_error"
