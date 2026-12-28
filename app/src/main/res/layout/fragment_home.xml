@@ -16,55 +16,14 @@
         android:paddingTop="14dp"
         android:paddingEnd="16dp">
 
-        <!-- STATUS INDICATOR -->
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <View
-                android:id="@+id/viewStatusDot"
-                android:layout_width="10dp"
-                android:layout_height="10dp"
-                android:background="@drawable/bg_dot_status" />
-
-            <TextView
-                android:id="@+id/txtDashboardStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="Status: Disconnected"
-                android:textColor="#E2E8F0"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- KETERANGAN PROSES KONEKSI (DI ATAS TOMBOL POWER, SEPERTI KONEKTOR LAMA) -->
-        <TextView
-            android:id="@+id/txtDashboardStatusDetail"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginTop="4dp"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="2"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:text="Siap terhubung"
-            android:textColor="#94A3B8"
-            android:textSize="11sp" />
-
-        <!-- HERO TAP TO CONNECT BUTTON -->
+        <!-- HERO TAP TO CONNECT BUTTON (Di posisi paling atas) -->
         <FrameLayout
             android:id="@+id/heroRingOuter"
             android:layout_width="184dp"
             android:layout_height="184dp"
             android:layout_gravity="center_horizontal"
-            android:layout_marginTop="12dp"
-            android:layout_marginBottom="18dp"
+            android:layout_marginTop="10dp"
+            android:layout_marginBottom="14dp"
             android:background="@drawable/bg_hero_ring"
             android:clickable="true"
             android:focusable="true"
@@ -106,6 +65,48 @@
             </LinearLayout>
         </FrameLayout>
 
+        <!-- STATUS INDICATOR (Dipindah ke bawah saklar konektor) -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <View
+                android:id="@+id/viewStatusDot"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:background="@drawable/bg_dot_status" />
+
+            <TextView
+                android:id="@+id/txtDashboardStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="Status: Disconnected"
+                android:textColor="#E2E8F0"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- KETERANGAN PROSES KONEKSI (Di bawah Status) -->
+        <TextView
+            android:id="@+id/txtDashboardStatusDetail"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="16dp"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="2"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="Siap terhubung"
+            android:textColor="#94A3B8"
+            android:textSize="11sp" />
+
         <!-- SELECTED SERVER GLASS CARD -->
         <LinearLayout
             android:id="@+id/cardSelectedServer"
@@ -139,12 +140,12 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Baris 2: Bendera + Hostname -->
+            <!-- Baris 2: Bendera + Hostname (Rata Tengah) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:gravity="center_vertical"
+                android:gravity="center"
                 android:orientation="horizontal">
 
                 <TextView
@@ -156,11 +157,11 @@
 
                 <TextView
                     android:id="@+id/txtCardHostname"
-                    android:layout_width="0dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
-                    android:layout_weight="1"
                     android:ellipsize="end"
+                    android:gravity="center"
                     android:maxLines="1"
                     android:text="Pilih Server VPN Gate"
                     android:textColor="#F8FAFC"
@@ -168,22 +169,25 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Baris 3: IP & Speed -->
+            <!-- Baris 3: IP & Speed (Rata Tengah) -->
             <TextView
                 android:id="@+id/txtCardIpSpeed"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
                 android:text="🌐 --   •   ⚡ Speed: --"
                 android:textColor="#CBD5E1"
                 android:textSize="12sp" />
 
-            <!-- Baris 4: Negara & Sessions rapat berdekatan -->
+            <!-- Baris 4: Negara & Sessions (Rata Tengah & Berdekatan) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:gravity="center_vertical"
+                android:gravity="center"
                 android:orientation="horizontal">
 
                 <TextView
@@ -207,28 +211,31 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Baris 5: Operator -->
+            <!-- Baris 5: Operator (Rata Tengah) -->
             <TextView
                 android:id="@+id/txtCardOperator"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
                 android:ellipsize="end"
+                android:gravity="center"
                 android:maxLines="1"
                 android:text="📶 Ketuk tombol oranye untuk memilih server"
                 android:textColor="#94A3B8"
                 android:textSize="11sp" />
 
-            <!-- Baris 6: Pemilih Protokol -->
+            <!-- Baris 6: Pemilih Protokol (Rata Tengah jika muat, tetap bisa scroll jika penuh) -->
             <HorizontalScrollView
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
                 android:layout_marginTop="12dp"
                 android:scrollbars="none">
 
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <TextView
