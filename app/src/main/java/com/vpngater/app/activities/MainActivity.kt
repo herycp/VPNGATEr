@@ -10,17 +10,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.util.Log
-import android.view.Menu
-import android.view.MenuItem
 import android.view.View
-import android.view.inputmethod.EditorInfo
-import android.widget.EditText
+import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.SearchView
 import androidx.core.view.ViewCompat
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
@@ -31,8 +27,6 @@ import androidx.preference.PreferenceManager
 import com.vpngater.app.App
 import com.vpngater.app.R
 import com.vpngater.app.databinding.ActivityMainBinding
-import com.vpngater.app.dialog.FilterBottomSheetDialog
-import com.vpngater.app.dialog.SortBottomSheetDialog
 import com.vpngater.app.fragment.HomeFragment
 import com.vpngater.app.fragment.LogFragment
 import com.vpngater.app.fragment.PrivacyPolicyFragment
@@ -63,7 +57,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     private var currentUrl: String? = ""
     private var currentFragmentTag: String? = null
     private var currentTitle: String? = ""
-    private var mMenu: Menu? = null
     private var disallowLoadHome = false
     private var isInFront = false
     private lateinit var binding: ActivityMainBinding
@@ -106,11 +99,8 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         setContentView(binding.root)
         applyInsets()
 
-        setSupportActionBar(binding.toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(false)
-        supportActionBar?.setHomeButtonEnabled(false)
         binding.incError.lnError.setOnClickListener(this)
-
+        setupDashboardHeader()
         setupBottomNavigation()
 
         sortProperty = dataUtil!!.getStringSetting(SORT_PROPERTY_KEY, "")
@@ -134,7 +124,50 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         }
     }
 
+    private fun setupDashboardHeader() {
+        binding.btnOrangeServerTrigger.setOnClickListener {
+            val home = supportFragmentManager.findFragmentByTag(HomeFragment::class.java.name) as? HomeFragment
+            if (home != null) {
+                home.openServerListFromHeader()
+            } else {
+                replaceFragment("home")
+                binding.bottomNav.selectedItemId = R.id.nav_home
+            }
+        }
+
+        binding.btnQuickMenu.setOnClickListener { anchor ->
+            val popup = PopupMenu(this, anchor)
+            popup.menu.add(0, 1, 0, "Buka Detail Server")
+            popup.menu.add(0, 2, 1, "Refresh Daftar Server")
+            popup.menu.add(0, 3, 2, "Log Aplikasi (Diagnostik)")
+            popup.menu.add(0, 4, 3, "Pengaturan Lengkap")
+            popup.setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    1 -> {
+                        val home = supportFragmentManager.findFragmentByTag(HomeFragment::class.java.name) as? HomeFragment
+                        home?.openDetailFromHeader()
+                    }
+                    2 -> callDataServer()
+                    3 -> {
+                        binding.bottomNav.selectedItemId = R.id.nav_log
+                        replaceFragment("log")
+                    }
+                    4 -> {
+                        binding.bottomNav.selectedItemId = R.id.nav_setting
+                        replaceFragment("setting")
+                    }
+                }
+                true
+            }
+            popup.show()
+        }
+    }
+
     private fun observeViewModel() {
+        connectionListViewModel!!.vpnGateConnectionList.observe(this) { list ->
+            val count = list?.size() ?: 0
+            binding.txtOrangeTriggerLabel.text = if (count > 0) "Servers ($count)" else "Servers"
+        }
         connectionListViewModel!!.isLoading.observe(this) { loading ->
             isLoading = loading
             if (loading) {
@@ -152,19 +185,19 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     }
 
     private fun applyInsets() {
-        val initToolbarTop = binding.toolbar.paddingTop
-        val initToolbarLeft = binding.toolbar.paddingLeft
-        val initToolbarRight = binding.toolbar.paddingRight
+        val initHeaderTop = binding.headerDashboard.paddingTop
+        val initHeaderLeft = binding.headerDashboard.paddingLeft
+        val initHeaderRight = binding.headerDashboard.paddingRight
         val initFrameLeft = binding.frameContent.paddingLeft
         val initFrameRight = binding.frameContent.paddingRight
         val initBottomNavBottom = binding.bottomNav.paddingBottom
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.activityMainRoot) { _, windowInsets ->
             val insets = InsetUtils.getSystemBarsInsets(windowInsets)
-            binding.toolbar.updatePadding(
-                left = initToolbarLeft + insets.left,
-                top = initToolbarTop + insets.top,
-                right = initToolbarRight + insets.right
+            binding.headerDashboard.updatePadding(
+                left = initHeaderLeft + insets.left,
+                top = initHeaderTop + insets.top,
+                right = initHeaderRight + insets.right
             )
             binding.frameContent.updatePadding(
                 left = initFrameLeft + insets.left,
@@ -192,7 +225,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                     ) {
                         callDataServer()
                     }
-                    binding.toolbar.collapseActionView()
                     true
                 }
 
@@ -206,7 +238,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                         return@setOnItemSelectedListener false
                     }
                     replaceFragment("status")
-                    binding.toolbar.collapseActionView()
                     true
                 }
 
@@ -214,7 +245,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                     disallowLoadHome = true
                     replaceFragment("log")
                     stopRequest()
-                    binding.toolbar.collapseActionView()
                     true
                 }
 
@@ -222,7 +252,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                     disallowLoadHome = true
                     replaceFragment("setting")
                     stopRequest()
-                    binding.toolbar.collapseActionView()
                     true
                 }
 
@@ -268,7 +297,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         lifecycleScope.launch(Dispatchers.IO) {
             if (disallowLoadHome) {
                 withContext(Dispatchers.Main) {
-                    setTitleActionbar(currentTitle)
+                    setHeaderTitle(currentTitle)
                     binding.incError.lnError.visibility = View.GONE
                     binding.incLoading.lnLoading.visibility = View.GONE
                 }
@@ -336,92 +365,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         connectionListViewModel!!.getAPIData()
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menuInflater.inflate(R.menu.menu_main, menu)
-        mMenu = menu
-        toggleAction(currentUrl == "home")
-
-        val menuSearch = menu.findItem(R.id.action_search)
-        menuSearch.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
-            override fun onMenuItemActionExpand(item: MenuItem): Boolean {
-                (supportFragmentManager.findFragmentByTag(HomeFragment::class.java.name) as? HomeFragment)?.filter("")
-                return true
-            }
-
-            override fun onMenuItemActionCollapse(item: MenuItem): Boolean {
-                (supportFragmentManager.findFragmentByTag(HomeFragment::class.java.name) as? HomeFragment)?.closeSearch()
-                return true
-            }
-        })
-
-        val searchView = menuSearch.actionView as? SearchView ?: return super.onCreateOptionsMenu(menu)
-        searchView.maxWidth = Int.MAX_VALUE
-        searchView.findViewById<EditText>(androidx.appcompat.R.id.search_src_text)?.apply {
-            imeOptions = EditorInfo.IME_ACTION_DONE
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#94A3B8"))
-        }
-        searchView.queryHint = getString(R.string.search_hint)
-        searchView.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
-            override fun onQueryTextSubmit(query: String): Boolean = false
-            override fun onQueryTextChange(newText: String): Boolean {
-                searchView.findViewById<View>(androidx.appcompat.R.id.search_close_btn)?.visibility = View.GONE
-                val home = supportFragmentManager.findFragmentByTag(HomeFragment::class.java.name) as? HomeFragment
-                home?.filter(newText)
-                return home != null
-            }
-        })
-
-        if (vpnGateConnectionList?.filter != null) {
-            menu.findItem(R.id.action_filter).setIcon(R.drawable.ic_filter_active_white)
-        }
-        return super.onCreateOptionsMenu(menu)
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if (isLoading) {
-            Toast.makeText(this, R.string.feature_not_available, Toast.LENGTH_LONG).show()
-            return true
-        }
-        when (item.itemId) {
-            R.id.action_sort -> {
-                val dialog = SortBottomSheetDialog.newInstance(sortProperty, sortType)
-                dialog.setOnApplyClickListener(object : SortBottomSheetDialog.OnApplyClickListener {
-                    override fun onApplyClick(sortProperty: String?, sortType: Int) {
-                        this@MainActivity.sortProperty = sortProperty
-                        this@MainActivity.sortType = sortType
-                        dataUtil!!.setStringSetting(SORT_PROPERTY_KEY, sortProperty)
-                        dataUtil!!.setIntSetting(SORT_TYPE_KEY, sortType)
-                        AppLogger.info("Sort", "Urutkan: ${sortProperty.orEmpty()} (${if (sortType == VPNGateConnectionList.ORDER.ASC) "ASC" else "DESC"})")
-                        (supportFragmentManager.findFragmentByTag(HomeFragment::class.java.name) as? HomeFragment)
-                            ?.sort(sortProperty, sortType)
-                    }
-                })
-                if (!isFinishing && !isDestroyed) dialog.show(supportFragmentManager, SortBottomSheetDialog.TAG)
-                return true
-            }
-
-            R.id.action_filter -> {
-                val list = vpnGateConnectionList ?: return true
-                val dialog = FilterBottomSheetDialog.newInstance(list.filter)
-                dialog.onButtonClickListener = object : FilterBottomSheetDialog.OnButtonClickListener {
-                    override fun onButtonClick(filter: VPNGateConnectionList.Filter?) {
-                        mMenu?.findItem(R.id.action_filter)?.setIcon(
-                            if (filter == null) R.drawable.ic_filter_white else R.drawable.ic_filter_active_white
-                        )
-                        AppLogger.info("Filter", if (filter == null) "Filter di-reset" else "Filter diterapkan (negara=${filter.country ?: "Semua"})")
-                        list.filter = filter
-                        (supportFragmentManager.findFragmentByTag(HomeFragment::class.java.name) as? HomeFragment)
-                            ?.advanceFilter(filter)
-                    }
-                }
-                if (!isFinishing && !isDestroyed) dialog.show(supportFragmentManager, FilterBottomSheetDialog.TAG)
-                return true
-            }
-        }
-        return super.onOptionsItemSelected(item)
-    }
-
     private fun postVPNGateAPI() {
         val list = connectionListViewModel!!.vpnGateConnectionList.value
         isLoading = false
@@ -456,9 +399,9 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     private fun replaceFragment(url: String?) {
         try {
             if (url == null || (url == currentUrl && url != "home")) return
-            toggleAction(url == "home" && vpnGateConnectionList != null)
-            if (url != "home") stopRequest()
             currentUrl = url
+
+            if (url != "home") stopRequest()
 
             val (tag, fragment: Fragment, title) = when (url) {
                 "privacy-policy" -> Triple(
@@ -472,7 +415,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
                     HomeFragment::class.java.name,
                     supportFragmentManager.findFragmentByTag(HomeFragment::class.java.name)
                         ?: HomeFragment(),
-                    getString(R.string.app_name)
+                    "Dashboard"
                 )
 
                 "status" -> Triple(
@@ -500,7 +443,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
             }
 
             binding.frameContent.visibility = View.VISIBLE
-            setTitleActionbar(title)
+            setHeaderTitle(title)
             val tx = supportFragmentManager.beginTransaction()
             if (!fragment.isAdded) tx.add(binding.frameContent.id, fragment, tag)
             if (currentFragmentTag != null && currentFragmentTag != tag) {
@@ -526,14 +469,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         }
     }
 
-    private fun toggleAction(visible: Boolean) {
-        mMenu?.apply {
-            findItem(R.id.action_search).isVisible = visible
-            findItem(R.id.action_sort).isVisible = visible
-            findItem(R.id.action_filter).isVisible = visible
-        }
-    }
-
     private fun addBackPressedHandler() {
         onBackPressedDispatcher.addCallback(object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -556,9 +491,9 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         })
     }
 
-    private fun setTitleActionbar(title: String?) {
+    private fun setHeaderTitle(title: String?) {
         currentTitle = title
-        supportActionBar?.title = title
+        binding.txtHeaderTitle.text = if (title.isNullOrBlank()) "Dashboard" else title
     }
 
     fun onError(error: String?) {
@@ -575,11 +510,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         set(value) {
             lifecycleScope.launch {
                 connectionListViewModel!!.vpnGateConnectionList.value = value
-                withContext(Dispatchers.Main) {
-                    mMenu?.findItem(R.id.action_filter)?.setIcon(
-                        if (value?.filter != null) R.drawable.ic_filter_active_white else R.drawable.ic_filter_white
-                    )
-                }
             }
         }
 
