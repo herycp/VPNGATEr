@@ -9,110 +9,120 @@ import android.graphics.Path
 import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
-import kotlin.math.abs
+import kotlin.math.max
 
-/**
- * Grafik gelombang ping mini bergaya neon hijau-emerald di kartu server Dashboard.
- */
 class PingSparklineView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
+    private val maxSamples = 28
+    // Indeks 0 = paling lama (kiri), indeks terakhir = sampel terbaru (kanan)
+    private val samples = ArrayDeque<Int>(maxSamples)
+    private var currentColor: Int = Color.parseColor("#34D399")
+
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 5f
+        strokeWidth = 4.5f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        color = Color.parseColor("#34D399")
-    }
-
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 10f
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-        color = Color.parseColor("#4434D399")
     }
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
 
-    private var samples: List<Float> = listOf(42f, 26f, 38f, 18f, 29f, 24f, 16f, 22f)
-
-    fun setPingSamples(values: List<Float>) {
-        if (values.size >= 2) {
-            samples = values.takeLast(16)
-            invalidate()
-        }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
     }
 
-    /**
-     * Membuat gelombang halus deterministik dari nilai ping server agar selalu terlihat hidup.
-     */
+    private val linePath = Path()
+    private val fillPath = Path()
+
+    init {
+        repeat(maxSamples) { samples.addLast(0) }
+    }
+
     fun updateFromPingMs(pingMs: Int) {
-        val base = pingMs.coerceIn(5, 250).toFloat()
-        val seed = abs(pingMs) % 7
-        val curve = listOf(
-            base * 1.15f,
-            base * (0.72f + seed * 0.03f),
-            base * 1.05f,
-            base * 0.60f,
-            base * 0.92f,
-            base * 0.78f,
-            base * 0.55f,
-            base * 0.80f
-        )
-        setPingSamples(curve)
+        val clamped = when {
+            pingMs <= 0 -> 0
+            else -> pingMs.coerceIn(5, 600)
+        }
+        if (samples.size >= maxSamples) samples.removeFirst()
+        samples.addLast(clamped)
+
+        currentColor = when {
+            pingMs <= 0 -> Color.parseColor("#EF4444")
+            pingMs < 80 -> Color.parseColor("#34D399")
+            pingMs <= 180 -> Color.parseColor("#F59E0B")
+            else -> Color.parseColor("#EF4444")
+        }
+        linePaint.color = currentColor
+        dotPaint.color = currentColor
+        invalidate()
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        fillPaint.shader = LinearGradient(
-            0f, 0f, 0f, h.toFloat(),
-            Color.parseColor("#5534D399"),
-            Color.parseColor("#0034D399"),
-            Shader.TileMode.CLAMP
-        )
+    fun reset() {
+        samples.clear()
+        repeat(maxSamples) { samples.addLast(0) }
+        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (samples.size < 2 || width <= 0 || height <= 0) return
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 4f || h <= 4f || samples.size < 2) return
 
-        val padY = 8f
-        val drawH = (height - padY * 2f).coerceAtLeast(1f)
-        val maxVal = samples.maxOrNull() ?: 1f
-        val minVal = samples.minOrNull() ?: 0f
-        val span = (maxVal - minVal).coerceAtLeast(1f)
-        val stepX = width.toFloat() / (samples.size - 1)
+        val padTop = 6f
+        val padBottom = 5f
+        val usableH = (h - padTop - padBottom).coerceAtLeast(1f)
+        val baseY = h - padBottom
 
-        val linePath = Path()
-        val fillPath = Path()
+        val maxSample = max(80, samples.maxOrNull() ?: 80)
+        val scaleMax = (maxSample * 1.15f).coerceAtLeast(90f)
 
-        var prevX = 0f
-        var prevY = padY + drawH * (1f - (samples[0] - minVal) / span)
-        linePath.moveTo(prevX, prevY)
-        fillPath.moveTo(0f, height.toFloat())
-        fillPath.lineTo(prevX, prevY)
+        linePath.reset()
+        fillPath.reset()
 
-        for (i in 1 until samples.size) {
-            val x = i * stepX
-            val y = padY + drawH * (1f - (samples[i] - minVal) / span)
-            val midX = (prevX + x) / 2f
-            linePath.cubicTo(midX, prevY, midX, y, x, y)
-            fillPath.cubicTo(midX, prevY, midX, y, x, y)
-            prevX = x
-            prevY = y
+        val stepX = w / (samples.size - 1).toFloat()
+        var lastX = 0f
+        var lastY = baseY
+
+        samples.forEachIndexed { index, value ->
+            val x = index * stepX
+            val ratio = (value.coerceAtLeast(0) / scaleMax).coerceIn(0f, 1f)
+            val y = baseY - (ratio * usableH)
+
+            if (index == 0) {
+                linePath.moveTo(x, y)
+                fillPath.moveTo(x, baseY)
+                fillPath.lineTo(x, y)
+            } else {
+                val prevX = (index - 1) * stepX
+                val prevRatio = (samples.elementAt(index - 1).coerceAtLeast(0) / scaleMax).coerceIn(0f, 1f)
+                val prevY = baseY - (prevRatio * usableH)
+                val midX = (prevX + x) * 0.5f
+                linePath.cubicTo(midX, prevY, midX, y, x, y)
+                fillPath.cubicTo(midX, prevY, midX, y, x, y)
+            }
+            lastX = x
+            lastY = y
         }
 
-        fillPath.lineTo(width.toFloat(), height.toFloat())
+        fillPath.lineTo(lastX, baseY)
         fillPath.close()
 
+        val alphaColor = Color.argb(68, Color.red(currentColor), Color.green(currentColor), Color.blue(currentColor))
+        fillPaint.shader = LinearGradient(
+            0f, padTop, 0f, baseY,
+            alphaColor, Color.TRANSPARENT,
+            Shader.TileMode.CLAMP
+        )
+
         canvas.drawPath(fillPath, fillPaint)
-        canvas.drawPath(linePath, glowPaint)
         canvas.drawPath(linePath, linePaint)
+        canvas.drawCircle(lastX, lastY, 5.5f, dotPaint)
     }
 }

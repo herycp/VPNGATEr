@@ -99,7 +99,7 @@
             android:orientation="vertical"
             android:padding="16dp">
 
-            <!-- Baris 1: Sparkline + Ping Realtime -->
+            <!-- Baris 1: Sparkline memanjang sampai sebelum Ping + spasi -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -108,12 +108,9 @@
 
                 <com.vpngater.app.views.PingSparklineView
                     android:id="@+id/pingSparkline"
-                    android:layout_width="136dp"
-                    android:layout_height="30dp" />
-
-                <View
                     android:layout_width="0dp"
-                    android:layout_height="1dp"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="12dp"
                     android:layout_weight="1" />
 
                 <TextView
@@ -165,7 +162,7 @@
                 android:textColor="#CBD5E1"
                 android:textSize="12sp" />
 
-            <!-- Baris 4: Negara & Sessions -->
+            <!-- Baris 4: Negara & Sessions rapat berdekatan -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -175,9 +172,8 @@
 
                 <TextView
                     android:id="@+id/txtCardLocation"
-                    android:layout_width="0dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="📍 --"
@@ -188,7 +184,7 @@
                     android:id="@+id/txtCardSessions"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
+                    android:layout_marginStart="10dp"
                     android:text="👥 -- sessions"
                     android:textColor="#38BDF8"
                     android:textSize="11sp"
@@ -207,7 +203,7 @@
                 android:textColor="#94A3B8"
                 android:textSize="11sp" />
 
-            <!-- Baris 6: Pemilih Protokol (hanya yang didukung server yang tampil) -->
+            <!-- Baris 6: Pemilih Protokol -->
             <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
