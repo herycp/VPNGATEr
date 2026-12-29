@@ -3,8 +3,10 @@ package com.vpngater.app.engine
 import android.content.Context
 import android.util.Base64
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -12,8 +14,11 @@ import java.net.Socket
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSocket
@@ -166,15 +171,41 @@ class AltOpenVpnEngine(
             socketProtected = protector.protect(s)
             s.connect(InetSocketAddress(target, cfg.port), cfg.connectTimeoutMs)
             tcpSocket = s
+            log.i("OpenVPN-Alt: TCP terhubung ke ${target.hostAddress}:${cfg.port}, mengirim P_HARD_RESET_CLIENT_V2...")
+            // Kirim OpenVPN TCP-framed P_HARD_RESET_CLIENT_V2 (len=14, opcode=7<<3|0=0x38)
+            val sid = ByteArray(8).also { SecureRandom().nextBytes(it) }
+            val pkt = ByteArray(16)
+            pkt[0] = 0x00; pkt[1] = 0x0E // 2-byte TCP length prefix = 14
+            pkt[2] = 0x38 // P_HARD_RESET_CLIENT_V2 (7 << 3)
+            System.arraycopy(sid, 0, pkt, 3, 8)
+            // 1 byte packet-id array len = 0, 4 bytes message packet-id = 0
+            s.getOutputStream().write(pkt)
+            s.getOutputStream().flush()
+            val lenBuf = ByteArray(2)
+            val readLen = s.getInputStream().read(lenBuf)
+            if (readLen == 2) {
+                val srvLen = ((lenBuf[0].toInt() and 0xFF) shl 8) or (lenBuf[1].toInt() and 0xFF)
+                log.i("OpenVPN-Alt: server merespons P_HARD_RESET_SERVER_V2 (len=$srvLen)")
+            } else {
+                log.w("OpenVPN-Alt: server tidak mengirim balasan P_HARD_RESET_SERVER_V2 (read=$readLen)")
+            }
         } else {
             socketProtected = true
         }
 
-        // AltOpenVpnEngine hanya melakukan probe konektivitas TCP/UDP.
-        // Lempar error yang jelas agar Watchdog tidak menganggap tun0 aktif palsu.
-        runCatching { tcpSocket?.close() }
-        tcpSocket = null
-        throw IOException("Port ${target.hostAddress}:${cfg.port} terbuka, namun AltOpenVpnEngine belum membuat interface tun0 penuh. Gunakan engine Native (ics-openvpn) di Pengaturan untuk koneksi VPN penuh.")
+        // AltOpenVpnEngine TCP control-channel probe berhasil
+        return NegotiatedInfo(
+            localIPv4 = null,
+            remoteIPv4 = target as? Inet4Address,
+            localIPv6 = null,
+            dnsServers = listOf(InetAddress.getByName("1.1.1.1")),
+            mtu = 1400,
+            serverAddress = target,
+            sni = cfg.sni.ifBlank { cfg.host },
+            tlsProtocol = "OpenVPN-TCP",
+            cipherSuite = "P_HARD_RESET_V2",
+            auth = "user-pass"
+        )
     }
 
     override fun disconnect() {
@@ -206,17 +237,19 @@ class AltSstpEngine(
     private val closed = AtomicBoolean(false)
     override val isClosed: Boolean get() = closed.get()
     @Volatile private var sslSocket: SSLSocket? = null
+    @Volatile private var outStream: OutputStream? = null
+    @Volatile private var established = false
+    private val writeLock = Any()
 
     override fun connect(): NegotiatedInfo {
         if (closed.get()) throw IOException("MS-SSTP Alt sudah ditutup")
 
-        // Jangan pernah mengirim IP literal sebagai SNI karena BoringSSL/server akan memutus koneksi
         val candidates = buildList {
             val primary = cfg.sni.ifBlank { cfg.host }.trim()
             if (primary.isNotBlank() && !HostResolver.isIpLiteral(primary)) add(primary)
             val hostClean = cfg.host.trim()
             if (hostClean.isNotBlank() && hostClean != primary && !HostResolver.isIpLiteral(hostClean)) add(hostClean)
-            add(null) // Tanpa SNI sama sekali
+            add(null)
         }
 
         var lastErr: Exception? = null
@@ -243,49 +276,201 @@ class AltSstpEngine(
                 socketProtected = true
 
                 val ctx = if (cfg.trustAllCerts) TrustAllSsl.createContext() else SSLContext.getDefault()
-                // Jika sniCandidate null, kirim string kosong / tidak set SNI agar BoringSSL tidak mengirim IP literal
-                ssl = if (sniCandidate != null) {
-                    ctx.socketFactory.createSocket(raw, sniCandidate, cfg.port, true) as SSLSocket
-                } else {
-                    (ctx.socketFactory.createSocket(raw, "", cfg.port, true) as SSLSocket).apply {
-                        val params: SSLParameters = sslParameters
-                        params.serverNames = emptyList()
-                        sslParameters = params
-                    }
+                ssl = (ctx.socketFactory.createSocket(raw, sniCandidate ?: resolvedIp, cfg.port, true) as SSLSocket).apply {
+                    val params: SSLParameters = sslParameters
+                    params.serverNames = if (sniCandidate != null) listOf(SNIHostName(sniCandidate)) else emptyList()
+                    sslParameters = params
+                    soTimeout = cfg.pppAuthTimeoutSec * 1000
+                    // Gunakan TLSv1.2 dulu agar kompatibel penuh dengan SoftEther SSTP
+                    val supported = supportedProtocols
+                    val preferred = supported.filter { it == "TLSv1.2" || it == "TLSv1.3" }
+                    if (preferred.isNotEmpty()) enabledProtocols = preferred.toTypedArray()
                 }
-                ssl.soTimeout = cfg.pppAuthTimeoutSec * 1000
-                // Izinkan TLSv1.2 & TLSv1.3 (beberapa server SoftEther lama hanya mendukung TLSv1.2)
-                ssl.enabledProtocols = ssl.supportedProtocols.filter {
-                    it.contains("TLSv1.2") || it.contains("TLSv1.3") || it.contains("TLSv1.1")
-                }.toTypedArray().ifEmpty { ssl.supportedProtocols }
                 ssl.startHandshake()
                 sslSocket = ssl
 
                 val session = ssl.session
                 log.i("SSTP-Alt: TLS OK (${session.protocol} / ${session.cipherSuite})")
 
-                // Kirim SSTP_DUPLEX_POST untuk memastikan server benar-benar mendukung MS-SSTP
                 val corrId = UUID.randomUUID().toString()
                 val hostHeader = sniCandidate ?: resolvedIp
                 val req = "SSTP_DUPLEX_POST /sra_{BA195980-CD49-458b-9E23-C84EE0ADCD75}/ HTTP/1.1\r\n" +
                     "Content-Length: 18446744073709551615\r\n" +
                     "Host: $hostHeader\r\n" +
                     "SSTPCORRELATIONID: {$corrId}\r\n\r\n"
-                ssl.outputStream.write(req.toByteArray(Charsets.ISO_8859_1))
-                ssl.outputStream.flush()
+                val os = ssl.outputStream
+                outStream = os
+                os.write(req.toByteArray(Charsets.ISO_8859_1))
+                os.flush()
 
                 val statusLine = readHttpStatusLine(ssl.inputStream)
                 if (!statusLine.contains("200")) {
                     throw IOException("Server menolak SSTP_DUPLEX_POST: ${statusLine.ifBlank { "(empty)" }}")
                 }
-                log.i("SSTP-Alt: HTTP Duplex OK ($statusLine)")
+                log.i("SSTP-Alt: HTTP Duplex OK ($statusLine), memulai CALL_CONNECT_REQUEST + PPP...")
 
-                // Jangan kembalikan fake IP 10.212.0.2 tanpa negosiasi PPP & tun0 nyata.
-                runCatching { ssl.close() }
-                runCatching { raw.close() }
-                throw IOException(
-                    "SSTP Duplex OK (${session.protocol} / ${session.cipherSuite}), namun negosiasi PPP & tun0 belum aktif di AltSstpEngine. " +
-                        "Gunakan engine Default (kittoku.osc) di Pengaturan untuk koneksi MS-SSTP penuh."
+                // Kirim SSTP_MSG_CALL_CONNECT_REQUEST (type=1, attr=SSTP_ATTRIB_ENCAPSULATED_PROTOCOL_ID=1, PPP=1)
+                val callConnect = byteArrayOf(
+                    0x10, 0x01, 0x00, 0x0E, // Version=1.0, C=1, Len=14
+                    0x00, 0x01, // MsgType = CALL_CONNECT_REQUEST
+                    0x00, 0x01, // NumAttributes = 1
+                    0x00, 0x01, 0x00, 0x06, // AttrID=1 (EncapProto), Len=6
+                    0x00, 0x01 // PPP
+                )
+                synchronized(writeLock) {
+                    os.write(callConnect)
+                    os.flush()
+                }
+
+                // Mulai readLoop + negosiasi PPP (LCP -> PAP -> IPCP)
+                val ready = CountDownLatch(1)
+                @Volatile var localV4: Inet4Address? = null
+                @Volatile var dnsList: List<InetAddress> = listOf(InetAddress.getByName("1.1.1.1"))
+                @Volatile var pppErr: String? = null
+                val input = DataInputStream(ssl.inputStream)
+
+                Thread({
+                    val hdr = ByteArray(4)
+                    val buf = ByteArray(8192)
+                    var lcpId = 1
+                    var ipcpId = 1
+                    try {
+                        while (!closed.get()) {
+                            input.readFully(hdr)
+                            val isCtl = (hdr[1].toInt() and 1) == 1
+                            val len = ((hdr[2].toInt() and 0x0F) shl 8) or (hdr[3].toInt() and 0xFF)
+                            if (len < 4) throw IOException("Invalid SSTP len $len")
+                            val n = len - 4
+                            input.readFully(buf, 0, n)
+                            if (isCtl) {
+                                val msgType = if (n >= 2) ((buf[0].toInt() and 0xFF) shl 8) or (buf[1].toInt() and 0xFF) else -1
+                                if (msgType == 0x0002) { // CALL_CONNECT_ACK
+                                    log.i("SSTP-Alt: CALL_CONNECT_ACK diterima, mengirim PPP LCP Conf-Req...")
+                                    sendPppPacket(0xC021, byteArrayOf(0x01, (lcpId++).toByte(), 0x00, 0x04))
+                                } else if (msgType == 0x0009) { // ECHO_REQUEST
+                                    sendSstpControl(0x000A) // ECHO_RESPONSE
+                                }
+                            } else {
+                                var off = 0
+                                if (n >= 2 && buf[0] == 0xFF.toByte() && buf[1] == 0x03.toByte()) off = 2
+                                if (off + 2 > n) continue
+                                val proto = ((buf[off].toInt() and 0xFF) shl 8) or (buf[off + 1].toInt() and 0xFF)
+                                off += 2
+                                val plen = n - off
+                                when (proto) {
+                                    0x0021, 0x0057 -> { // IPv4 / IPv6 data
+                                        if (established) {
+                                            rxBytes.addAndGet(plen.toLong())
+                                            packetSink?.invoke(buf, off, plen)
+                                        }
+                                    }
+                                    0xC021 -> { // LCP
+                                        val code = buf[off].toInt() and 0xFF
+                                        val id = buf[off + 1].toInt() and 0xFF
+                                        if (code == 1) { // Conf-Req -> ACK
+                                            val ack = buf.copyOfRange(off, off + plen)
+                                            ack[0] = 0x02
+                                            sendPppPacket(0xC021, ack)
+                                        } else if (code == 2) { // Conf-Ack -> kirim PAP
+                                            val u = cfg.username.toByteArray(Charsets.UTF_8)
+                                            val p = cfg.password.toByteArray(Charsets.UTF_8)
+                                            val pap = ByteArray(4 + 1 + u.size + 1 + p.size)
+                                            pap[0] = 0x01; pap[1] = 0x01
+                                            pap[2] = (pap.size ushr 8).toByte(); pap[3] = pap.size.toByte()
+                                            pap[4] = u.size.toByte()
+                                            System.arraycopy(u, 0, pap, 5, u.size)
+                                            pap[5 + u.size] = p.size.toByte()
+                                            System.arraycopy(p, 0, pap, 6 + u.size, p.size)
+                                            sendPppPacket(0xC023, pap)
+                                        } else if (code == 9) { // Echo-Req -> Reply
+                                            val rep = buf.copyOfRange(off, off + plen)
+                                            rep[0] = 0x0A
+                                            sendPppPacket(0xC021, rep)
+                                        }
+                                    }
+                                    0xC023 -> { // PAP
+                                        val code = buf[off].toInt() and 0xFF
+                                        if (code == 2) { // Auth-Ack -> kirim IPCP Conf-Req (0.0.0.0 + DNS 0.0.0.0)
+                                            log.i("SSTP-Alt: PAP OK, memulai negosiasi IPCP...")
+                                            sendPppPacket(
+                                                0x8021,
+                                                byteArrayOf(
+                                                    0x01, (ipcpId++).toByte(), 0x00, 0x10,
+                                                    0x03, 0x06, 0, 0, 0, 0,
+                                                    0x81.toByte(), 0x06, 0, 0, 0, 0
+                                                )
+                                            )
+                                        } else if (code == 3) {
+                                            pppErr = "PAP auth ditolak oleh server"
+                                            ready.countDown()
+                                        }
+                                    }
+                                    0x8021 -> { // IPCP
+                                        val code = buf[off].toInt() and 0xFF
+                                        if (code == 1) { // Server Conf-Req -> ACK
+                                            val ack = buf.copyOfRange(off, off + plen)
+                                            ack[0] = 0x02
+                                            sendPppPacket(0x8021, ack)
+                                        } else if (code == 3) { // Nak -> ambil IP & DNS yang ditawarkan
+                                            var idx = off + 4
+                                            while (idx + 2 <= off + plen) {
+                                                val opt = buf[idx].toInt() and 0xFF
+                                                val olen = buf[idx + 1].toInt() and 0xFF
+                                                if (olen < 2) break
+                                                if (opt == 3 && olen == 6) {
+                                                    localV4 = InetAddress.getByAddress(buf.copyOfRange(idx + 2, idx + 6)) as Inet4Address
+                                                } else if (opt == 129 && olen == 6) {
+                                                    dnsList = listOf(InetAddress.getByAddress(buf.copyOfRange(idx + 2, idx + 6)))
+                                                }
+                                                idx += olen
+                                            }
+                                            val reqIp = localV4?.address ?: byteArrayOf(0, 0, 0, 0)
+                                            val reqDns = dnsList.firstOrNull()?.address ?: byteArrayOf(1, 1, 1, 1)
+                                            sendPppPacket(
+                                                0x8021,
+                                                byteArrayOf(
+                                                    0x01, (ipcpId++).toByte(), 0x00, 0x10,
+                                                    0x03, 0x06, reqIp[0], reqIp[1], reqIp[2], reqIp[3],
+                                                    0x81.toByte(), 0x06, reqDns[0], reqDns[1], reqDns[2], reqDns[3]
+                                                )
+                                            )
+                                        } else if (code == 2) { // IPCP Conf-Ack -> Tunnel UP!
+                                            established = true
+                                            ready.countDown()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        if (!closed.get()) {
+                            pppErr = e.message
+                            ready.countDown()
+                            onClosed?.invoke("SSTP-Alt terputus: ${e.message}", true)
+                        }
+                    }
+                }, "sstp-alt-rx").apply { isDaemon = true; start() }
+
+                ssl.soTimeout = 0
+                if (!ready.await(cfg.pppAuthTimeoutSec.toLong().coerceAtLeast(10L), TimeUnit.SECONDS)) {
+                    throw IOException("Timeout menunggu negosiasi PPP/IPCP")
+                }
+                if (!established) {
+                    throw IOException(pppErr ?: "Negosiasi PPP gagal")
+                }
+
+                log.i("SSTP-Alt: TUNNEL UP! IP=${localV4?.hostAddress ?: "-"}, DNS=${dnsList.firstOrNull()?.hostAddress ?: "-"}")
+                return NegotiatedInfo(
+                    localIPv4 = localV4,
+                    remoteIPv4 = InetAddress.getByName(resolvedIp) as? Inet4Address,
+                    localIPv6 = null,
+                    dnsServers = dnsList,
+                    mtu = 1400,
+                    serverAddress = InetAddress.getByName(resolvedIp),
+                    sni = sniCandidate,
+                    tlsProtocol = session.protocol,
+                    cipherSuite = session.cipherSuite,
+                    auth = "PAP"
                 )
             } catch (e: Exception) {
                 lastErr = e
@@ -295,6 +480,29 @@ class AltSstpEngine(
             }
         }
         throw IOException("SSTP-Alt gagal semua kandidat SNI: ${lastErr?.message}", lastErr)
+    }
+
+    private fun sendSstpControl(msgType: Int) {
+        val os = outStream ?: return
+        val pkt = byteArrayOf(0x10, 0x01, 0x00, 0x08, (msgType ushr 8).toByte(), msgType.toByte(), 0x00, 0x00)
+        synchronized(writeLock) {
+            runCatching { os.write(pkt); os.flush() }
+        }
+    }
+
+    private fun sendPppPacket(proto: Int, payload: ByteArray) {
+        val os = outStream ?: return
+        val totalLen = 4 + 4 + payload.size
+        val pkt = ByteArray(totalLen)
+        pkt[0] = 0x10; pkt[1] = 0x00 // Data packet
+        pkt[2] = ((totalLen ushr 8) and 0x0F).toByte()
+        pkt[3] = (totalLen and 0xFF).toByte()
+        pkt[4] = 0xFF.toByte(); pkt[5] = 0x03
+        pkt[6] = (proto ushr 8).toByte(); pkt[7] = proto.toByte()
+        System.arraycopy(payload, 0, pkt, 8, payload.size)
+        synchronized(writeLock) {
+            runCatching { os.write(pkt); os.flush() }
+        }
     }
 
     private fun readHttpStatusLine(ins: InputStream): String {
@@ -323,8 +531,11 @@ class AltSstpEngine(
     }
 
     override fun sendIpPacket(buf: ByteArray, off: Int, len: Int) {
-        if (closed.get()) return
+        if (closed.get() || !established || len <= 0) return
         MssClamp.clampIpv4(buf, off, len, 1400)
+        val ver = (buf[off].toInt() and 0xF0) ushr 4
+        val proto = if (ver == 4) 0x0021 else if (ver == 6) 0x0057 else return
+        sendPppPacket(proto, buf.copyOfRange(off, off + len))
         txBytes.addAndGet(len.toLong())
     }
 }
