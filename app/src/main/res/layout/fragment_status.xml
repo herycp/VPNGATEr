@@ -66,56 +66,27 @@
                         android:textSize="12sp" />
                 </LinearLayout>
 
-                <!-- Konten Utama: Kiri Lingkaran & Bendera | Kanan Info -->
+                <!-- Konten Utama: Kiri Lingkaran Bendera | Kanan Info -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
-                    <LinearLayout
-                        android:layout_width="92dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_horizontal"
-                        android:orientation="vertical">
+                    <FrameLayout
+                        android:layout_width="76dp"
+                        android:layout_height="76dp"
+                        android:background="@drawable/bg_node_circle"
+                        android:clipToOutline="true"
+                        android:padding="2dp">
 
-                        <FrameLayout
-                            android:layout_width="68dp"
-                            android:layout_height="68dp"
-                            android:background="@drawable/bg_node_circle">
-
-                            <TextView
-                                android:id="@+id/txtNetworkCircleCode"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_gravity="center"
-                                android:text="ID"
-                                android:textColor="#F8FAFC"
-                                android:textSize="22sp"
-                                android:textStyle="bold" />
-                        </FrameLayout>
-
-                        <TextView
-                            android:id="@+id/txtCountryFlag"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:text="🇮🇩"
-                            android:textSize="18sp" />
-
-                        <TextView
-                            android:id="@+id/txtConnectedCountry"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:ellipsize="end"
-                            android:gravity="center"
-                            android:maxLines="2"
-                            android:text="Indonesia"
-                            android:textColor="#E2E8F0"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
+                        <ImageView
+                            android:id="@+id/imgFlagCircle"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:contentDescription="Bendera negara"
+                            android:scaleType="centerCrop" />
+                    </FrameLayout>
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -172,13 +143,14 @@
                     android:layout_marginVertical="12dp"
                     android:background="#1E293B" />
 
-                <!-- Client IP & ISP Publik -->
+                <!-- Client IP & ISP Publik (Full-width & Rata Tengah) -->
                 <TextView
                     android:id="@+id/txtClientIp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center"
-                    android:text="Client IP: -"
+                    android:text="Local IP: -"
+                    android:textAlignment="center"
                     android:textColor="#38BDF8"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -189,7 +161,8 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
                     android:gravity="center"
-                    android:text="Client ISP: Mendeteksi..."
+                    android:text="Local ISP: Mendeteksi..."
+                    android:textAlignment="center"
                     android:textColor="#94A3B8"
                     android:textSize="13sp" />
             </LinearLayout>

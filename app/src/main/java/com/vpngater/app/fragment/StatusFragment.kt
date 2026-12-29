@@ -17,7 +17,9 @@ import android.webkit.WebViewClient
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
+import com.bumptech.glide.Glide
 import com.vpngater.app.App
+import com.vpngater.app.R
 import com.vpngater.app.databinding.FragmentStatusBinding
 import com.vpngater.app.utils.AppLogger
 import com.vpngater.app.utils.DataUtil
@@ -127,7 +129,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
 
         isMapLoaded = false
-        binding.webviewRouteMap?.apply {
+        binding.webviewRouteMap.apply {
             settings.javaScriptEnabled = true
             @Suppress("DEPRECATION")
             settings.allowFileAccess = true
@@ -141,7 +143,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             loadUrl("file:///android_asset/world_route_map.html")
         }
 
-        binding.btnCheckIp?.setOnClickListener {
+        binding.btnCheckIp.setOnClickListener {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentCheckIpUrl)))
         }
 
@@ -203,9 +205,9 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val b = _binding ?: return
         val downKbps = `in` / 1024f
         val upKbps = out / 1024f
-        b.trafficGraphView?.addSample(downKbps, upKbps)
-        b.txtDownloadSpeed?.text = String.format(Locale.US, "↓ %.1f KB/s", downKbps)
-        b.txtUploadSpeed?.text = String.format(Locale.US, "↑ %.1f KB/s", upKbps)
+        b.trafficGraphView.addSample(downKbps, upKbps)
+        b.txtDownloadSpeed.text = String.format(Locale.US, "↓ %.1f KB/s", downKbps)
+        b.txtUploadSpeed.text = String.format(Locale.US, "↑ %.1f KB/s", upKbps)
     }
 
     private fun isSystemVpnActive(): Boolean {
@@ -239,20 +241,20 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                 val localIsp = detectLocalIspFallback()
                 currentCheckIpUrl = "https://ipwho.is/"
                 applySwitchState(connected = false)
-                b.txtStatusBadge?.apply {
+                b.txtStatusBadge.apply {
                     text = "DISCONNECTED"
                     setTextColor(Color.parseColor("#94A3B8"))
                 }
-                bindCircularFlag("ID", "Indonesia")
-                b.txtServerHost?.text = "Server: -"
-                b.txtRemoteIp?.text = "Remote IP: -"
-                b.txtServerIsp?.text = "Server ISP: -"
-                b.txtPingScore?.text = "Ping: - • Score: -"
-                b.txtClientIp?.text = "Local IP: ${detectLocalIpv4()}"
-                b.txtClientIsp?.text = "Local ISP: $localIsp"
-                b.trafficGraphView?.reset()
-                b.txtDownloadSpeed?.text = "↓ 0.0 KB/s"
-                b.txtUploadSpeed?.text = "↑ 0.0 KB/s"
+                bindCircularFlag("ID")
+                b.txtServerHost.text = "Server: -"
+                b.txtRemoteIp.text = "Remote IP: -"
+                b.txtServerIsp.text = "Server ISP: -"
+                b.txtPingScore.text = "Ping: - • Score: -"
+                b.txtClientIp.text = "Local IP: ${detectLocalIpv4()}"
+                b.txtClientIsp.text = "Local ISP: $localIsp"
+                b.trafficGraphView.reset()
+                b.txtDownloadSpeed.text = "↓ 0.0 KB/s"
+                b.txtUploadSpeed.text = "↑ 0.0 KB/s"
                 updateRouteMap("ID", "ID", "ID", "Local", active = false)
                 fetchPublicIpInfo(vpnActive = false)
             }
@@ -262,7 +264,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private fun updateConnectedUi(badge: String, assignedIp: String) {
         val b = _binding ?: return
         val lastConn = dataUtil.lastVPNConnection
-        val country = lastConn?.countryLong?.takeIf { it.isNotBlank() } ?: "Unknown Location"
         val countryCode = normalizeCountryCode(lastConn?.countryShort)
         val serverHost = lastConn?.calculateHostName?.takeIf { it.isNotBlank() } ?: "-"
         val remoteIp = lastConn?.ip?.takeIf { it.isNotBlank() } ?: "-"
@@ -274,36 +275,43 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
         currentCheckIpUrl = "https://ipleak.net/"
         applySwitchState(connected = true)
-        b.txtStatusBadge?.apply {
+        b.txtStatusBadge.apply {
             text = badge
             setTextColor(Color.parseColor("#34D399"))
         }
-        bindCircularFlag(countryCode, country)
+        bindCircularFlag(countryCode)
 
-        b.txtServerHost?.text = "Server: $serverHost"
-        b.txtRemoteIp?.text = "Remote IP: $displayIp"
-        b.txtServerIsp?.text = "Server ISP: $serverIsp"
-        b.txtPingScore?.text = "Ping: $pingText • Score: $scoreText"
-        b.txtClientIp?.text = "Local IP: ${detectLocalIpv4()} • Exit IP: Memeriksa..."
-        b.txtClientIsp?.text = formatLocalAndExitIsp(localIsp, "Memeriksa...")
+        b.txtServerHost.text = "Server: $serverHost"
+        b.txtRemoteIp.text = "Remote IP: $displayIp"
+        b.txtServerIsp.text = "Server ISP: $serverIsp"
+        b.txtPingScore.text = "Ping: $pingText • Score: $scoreText"
+        b.txtClientIp.text = "Local IP: ${detectLocalIpv4()} • Exit IP: Memeriksa..."
+        b.txtClientIsp.text = formatLocalAndExitIsp(localIsp, "Memeriksa...")
 
         updateRouteMap("ID", countryCode, "ID", countryCode, active = true)
         fetchPublicIpInfo(vpnActive = true)
     }
 
-    private fun bindCircularFlag(countryCode: String, countryName: String) {
+    private fun bindCircularFlag(countryCode: String) {
         val b = _binding ?: return
+        val flagView = b.imgFlagCircle
         val normalized = normalizeCountryCode(countryCode)
-        b.txtNetworkCircleCode?.text = normalized
-        b.txtCountryFlag?.text = countryCodeToFlagEmoji(normalized)
-        b.txtConnectedCountry?.text = countryName
-    }
+        val lower = normalized.lowercase(Locale.US)
 
-    private fun countryCodeToFlagEmoji(code: String): String {
-        if (code.length != 2) return "🌐"
-        val first = Character.codePointAt(code, 0) - 0x41 + 0x1F1E6
-        val second = Character.codePointAt(code, 1) - 0x41 + 0x1F1E6
-        return String(Character.toChars(first)) + String(Character.toChars(second))
+        val resId = resources.getIdentifier("flag_$lower", "drawable", requireContext().packageName)
+        if (resId != 0) {
+            Glide.with(this)
+                .load(resId)
+                .circleCrop()
+                .into(flagView)
+        } else {
+            Glide.with(this)
+                .load("https://flagcdn.com/w160/$lower.png")
+                .circleCrop()
+                .placeholder(R.drawable.bg_node_circle)
+                .error(R.drawable.bg_node_circle)
+                .into(flagView)
+        }
     }
 
     private fun detectLocalIspFallback(): String {
@@ -449,15 +457,15 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                         primary != null && primary.isp.isNotBlank() -> primary.isp
                         else -> "Tidak terdeteksi"
                     }
-                    b.txtClientIp?.text = "Local IP: $localIp • Exit IP: $exitIp"
-                    b.txtClientIsp?.text = formatLocalAndExitIsp(localIsp, exitIsp)
+                    b.txtClientIp.text = "Local IP: $localIp • Exit IP: $exitIp"
+                    b.txtClientIsp.text = formatLocalAndExitIsp(localIsp, exitIsp)
                 } else {
                     val finalIp = primary?.ip?.ifBlank { localIp } ?: localIp
                     val finalIsp = primary?.isp?.ifBlank { localIsp } ?: localIsp
                     val code = normalizeCountryCode(primary?.countryCode ?: "ID")
-                    b.txtClientIp?.text = "Local IP: $finalIp"
-                    b.txtClientIsp?.text = "Local ISP: $finalIsp"
-                    bindCircularFlag(code, Locale("", code).displayCountry.ifBlank { "Indonesia" })
+                    b.txtClientIp.text = "Local IP: $finalIp"
+                    b.txtClientIsp.text = "Local ISP: $finalIsp"
+                    bindCircularFlag(code)
                     updateRouteMap("ID", code, "ID", code, active = false)
                 }
             }
@@ -466,7 +474,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
     private fun applySwitchState(connected: Boolean) {
         val b = _binding ?: return
-        b.switchConnectionIndicator?.apply {
+        b.switchConnectionIndicator.apply {
             isChecked = connected
             isClickable = false
         }
@@ -475,7 +483,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private fun normalizeCountryCode(rawCode: String?): String {
         val cleaned = rawCode.orEmpty().trim().uppercase(Locale.US)
         return when (cleaned) {
-            "", "UNKNOWN", "ZZ" -> "JP"
+            "", "UNKNOWN", "ZZ" -> "ID"
             "UK" -> "GB"
             else -> cleaned.take(2)
         }
