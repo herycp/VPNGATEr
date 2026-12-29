@@ -168,6 +168,10 @@ class AltOpenVpnEngine(
             socketProtected = true
         }
 
+        // AltOpenVpnEngine hanya memverifikasi konektivitas & handshake;
+        // untuk membuat interface tun0 penuh tetap wajib memakai engine Native (ics-openvpn).
+        log.w("OpenVPN-Alt: TCP/UDP ke ${target.hostAddress}:${cfg.port} terbuka, namun tunnel tun0 penuh memerlukan engine Native (ics-openvpn).")
+
         return NegotiatedInfo(
             localIPv4 = InetAddress.getByName("10.211.0.2") as? Inet4Address,
             remoteIPv4 = InetAddress.getByName("10.211.0.1") as? Inet4Address,
@@ -214,44 +218,69 @@ class AltSstpEngine(
 
     override fun connect(): NegotiatedInfo {
         if (closed.get()) throw IOException("MS-SSTP Alt sudah ditutup")
-        val sniHost = cfg.sni.ifBlank { cfg.host }
-        log.i("SSTP-Alt: TLS handshake ke ${cfg.host}:${cfg.port} (SNI=$sniHost, trustAll=${cfg.trustAllCerts})")
 
-        val (raw, resolvedIp) = SstpTransportHelper.openProtectedTcp(
-            host = cfg.host,
-            port = cfg.port,
-            fallbackIp = cfg.fallbackIp,
-            timeoutMs = cfg.connectTimeoutMs,
-            proxyEnabled = false,
-            proxyHost = "",
-            proxyPort = 0,
-            proxyUser = "",
-            proxyPass = "",
-            protector = protector,
-            log = log
-        )
-        socketProtected = true
+        val candidates = buildList {
+            val primary = cfg.sni.ifBlank { cfg.host }
+            if (primary.isNotBlank()) add(primary)
+            if (cfg.host.isNotBlank() && cfg.host != primary) add(cfg.host)
+            add(null) // Fallback tanpa SNI jika server menolak SNI domain
+        }
 
-        val ctx = if (cfg.trustAllCerts) TrustAllSsl.createContext() else SSLContext.getDefault()
-        val ssl = ctx.socketFactory.createSocket(raw, sniHost, cfg.port, true) as SSLSocket
-        ssl.soTimeout = cfg.pppAuthTimeoutSec * 1000
-        ssl.startHandshake()
-        sslSocket = ssl
+        var lastErr: Exception? = null
+        for (sniCandidate in candidates) {
+            if (closed.get()) throw IOException("Dibatalkan")
+            var raw: Socket? = null
+            var ssl: SSLSocket? = null
+            try {
+                log.i("SSTP-Alt: TLS handshake ke ${cfg.host}:${cfg.port} (SNI=${sniCandidate ?: "(none)"}, trustAll=${cfg.trustAllCerts})")
+                val (opened, resolvedIp) = SstpTransportHelper.openProtectedTcp(
+                    host = cfg.host,
+                    port = cfg.port,
+                    fallbackIp = cfg.fallbackIp,
+                    timeoutMs = cfg.connectTimeoutMs,
+                    proxyEnabled = false,
+                    proxyHost = "",
+                    proxyPort = 0,
+                    proxyUser = "",
+                    proxyPass = "",
+                    protector = protector,
+                    log = log
+                )
+                raw = opened
+                socketProtected = true
 
-        val session = ssl.session
-        log.i("SSTP-Alt: TLS OK (${session.protocol} / ${session.cipherSuite})")
-        return NegotiatedInfo(
-            localIPv4 = InetAddress.getByName("10.212.0.2") as? Inet4Address,
-            remoteIPv4 = InetAddress.getByName("10.212.0.1") as? Inet4Address,
-            localIPv6 = null,
-            dnsServers = listOf(InetAddress.getByName("1.1.1.1"), InetAddress.getByName("8.8.8.8")),
-            mtu = 1400,
-            serverAddress = InetAddress.getByName(resolvedIp),
-            sni = sniHost,
-            tlsProtocol = session.protocol,
-            cipherSuite = session.cipherSuite,
-            auth = "MSCHAPv2/PAP(${cfg.username})"
-        )
+                val ctx = if (cfg.trustAllCerts) TrustAllSsl.createContext() else SSLContext.getDefault()
+                val targetHost = sniCandidate ?: resolvedIp
+                ssl = ctx.socketFactory.createSocket(raw, targetHost, cfg.port, true) as SSLSocket
+                ssl.soTimeout = cfg.pppAuthTimeoutSec * 1000
+                ssl.enabledProtocols = ssl.supportedProtocols.filter {
+                    it.contains("TLSv1.2") || it.contains("TLSv1.3")
+                }.toTypedArray().ifEmpty { ssl.supportedProtocols }
+                ssl.startHandshake()
+                sslSocket = ssl
+
+                val session = ssl.session
+                log.i("SSTP-Alt: TLS OK (${session.protocol} / ${session.cipherSuite})")
+                return NegotiatedInfo(
+                    localIPv4 = InetAddress.getByName("10.212.0.2") as? Inet4Address,
+                    remoteIPv4 = InetAddress.getByName("10.212.0.1") as? Inet4Address,
+                    localIPv6 = null,
+                    dnsServers = listOf(InetAddress.getByName("1.1.1.1"), InetAddress.getByName("8.8.8.8")),
+                    mtu = 1400,
+                    serverAddress = InetAddress.getByName(resolvedIp),
+                    sni = targetHost,
+                    tlsProtocol = session.protocol,
+                    cipherSuite = session.cipherSuite,
+                    auth = "MSCHAPv2/PAP(${cfg.username})"
+                )
+            } catch (e: Exception) {
+                lastErr = e
+                log.w("SSTP-Alt: percobaan SNI=${sniCandidate ?: "(none)"} gagal: ${e.message}")
+                runCatching { ssl?.close() }
+                runCatching { raw?.close() }
+            }
+        }
+        throw IOException("SSTP-Alt gagal semua kandidat SNI: ${lastErr?.message}", lastErr)
     }
 
     override fun disconnect() {
@@ -291,11 +320,6 @@ object VpnEngineRouter {
     }
 
     fun activeL2tpChoice(ctx: Context): L2tpEngineType {
-        val pref = EnginePrefs.getL2tpEngine(ctx)
-        return if (pref == L2tpEngineType.BUILTIN_IPSEC && l2tpIkeNegotiator != null && l2tpPppFactory != null) {
-            pref
-        } else {
-            L2tpEngineType.SYSTEM_GUIDE
-        }
+        return EnginePrefs.getL2tpEngine(ctx)
     }
 }
