@@ -24,7 +24,7 @@ class App : Application() {
         instance = this
         dataUtil = DataUtil(applicationContext)
 
-        val db = AppDatabase.getDatabase(applicationContext)
+        val db = AppDatabase.getInstance(applicationContext)
         vpnGateItemDao = db.vpnGateItemDao()
         excludedAppDao = db.excludedAppDao()
 
