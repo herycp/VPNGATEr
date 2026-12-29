@@ -73,7 +73,7 @@ object EnginePrefs {
 
     fun getL2tpEngine(ctx: Context): L2tpEngineType =
         L2tpEngineType.entries.firstOrNull { it.name == p(ctx).getString(KEY_L2TP_ENGINE, null) }
-            ?: L2tpEngineType.BUILTIN_IPSEC
+            ?: L2tpEngineType.SYSTEM_GUIDE
 
     fun setL2tpEngine(ctx: Context, type: L2tpEngineType) {
         p(ctx).edit().putString(KEY_L2TP_ENGINE, type.name).apply()

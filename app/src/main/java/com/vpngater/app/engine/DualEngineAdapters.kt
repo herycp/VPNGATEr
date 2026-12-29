@@ -11,9 +11,11 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
@@ -154,7 +156,7 @@ class AltOpenVpnEngine(
     override fun connect(): NegotiatedInfo {
         if (closed.get()) throw IOException("OpenVPN Alt sudah ditutup")
         val proto = if (cfg.useUdp) "UDP" else "TCP"
-        log.i("OpenVPN-Alt: memulai koneksi $proto ke ${cfg.host}:${cfg.port}")
+        log.i("OpenVPN-Alt: memulai uji konektivitas $proto ke ${cfg.host}:${cfg.port}")
         val target = HostResolver.resolve(cfg.host, "openvpn", cfg.fallbackIp).first()
 
         if (!cfg.useUdp) {
@@ -168,22 +170,11 @@ class AltOpenVpnEngine(
             socketProtected = true
         }
 
-        // AltOpenVpnEngine hanya memverifikasi konektivitas & handshake;
-        // untuk membuat interface tun0 penuh tetap wajib memakai engine Native (ics-openvpn).
-        log.w("OpenVPN-Alt: TCP/UDP ke ${target.hostAddress}:${cfg.port} terbuka, namun tunnel tun0 penuh memerlukan engine Native (ics-openvpn).")
-
-        return NegotiatedInfo(
-            localIPv4 = InetAddress.getByName("10.211.0.2") as? Inet4Address,
-            remoteIPv4 = InetAddress.getByName("10.211.0.1") as? Inet4Address,
-            localIPv6 = null,
-            dnsServers = listOf(InetAddress.getByName("1.1.1.1"), InetAddress.getByName("8.8.8.8")),
-            mtu = 1400,
-            serverAddress = target,
-            sni = cfg.sni.ifBlank { cfg.host },
-            tlsProtocol = "TLSv1.2+",
-            cipherSuite = "AES-256-GCM",
-            auth = if (cfg.username.isNotBlank()) "USER_PASS(${cfg.username})" else "CERT_ONLY"
-        )
+        // AltOpenVpnEngine hanya melakukan probe konektivitas TCP/UDP.
+        // Lempar error yang jelas agar Watchdog tidak menganggap tun0 aktif palsu.
+        runCatching { tcpSocket?.close() }
+        tcpSocket = null
+        throw IOException("Port ${target.hostAddress}:${cfg.port} terbuka, namun AltOpenVpnEngine belum membuat interface tun0 penuh. Gunakan engine Native (ics-openvpn) di Pengaturan untuk koneksi VPN penuh.")
     }
 
     override fun disconnect() {
@@ -219,11 +210,13 @@ class AltSstpEngine(
     override fun connect(): NegotiatedInfo {
         if (closed.get()) throw IOException("MS-SSTP Alt sudah ditutup")
 
+        // Jangan pernah mengirim IP literal sebagai SNI karena BoringSSL/server akan memutus koneksi
         val candidates = buildList {
-            val primary = cfg.sni.ifBlank { cfg.host }
-            if (primary.isNotBlank()) add(primary)
-            if (cfg.host.isNotBlank() && cfg.host != primary) add(cfg.host)
-            add(null) // Fallback tanpa SNI jika server menolak SNI domain
+            val primary = cfg.sni.ifBlank { cfg.host }.trim()
+            if (primary.isNotBlank() && !HostResolver.isIpLiteral(primary)) add(primary)
+            val hostClean = cfg.host.trim()
+            if (hostClean.isNotBlank() && hostClean != primary && !HostResolver.isIpLiteral(hostClean)) add(hostClean)
+            add(null) // Tanpa SNI sama sekali
         }
 
         var lastErr: Exception? = null
@@ -250,28 +243,49 @@ class AltSstpEngine(
                 socketProtected = true
 
                 val ctx = if (cfg.trustAllCerts) TrustAllSsl.createContext() else SSLContext.getDefault()
-                val targetHost = sniCandidate ?: resolvedIp
-                ssl = ctx.socketFactory.createSocket(raw, targetHost, cfg.port, true) as SSLSocket
+                // Jika sniCandidate null, kirim string kosong / tidak set SNI agar BoringSSL tidak mengirim IP literal
+                ssl = if (sniCandidate != null) {
+                    ctx.socketFactory.createSocket(raw, sniCandidate, cfg.port, true) as SSLSocket
+                } else {
+                    (ctx.socketFactory.createSocket(raw, "", cfg.port, true) as SSLSocket).apply {
+                        val params: SSLParameters = sslParameters
+                        params.serverNames = emptyList()
+                        sslParameters = params
+                    }
+                }
                 ssl.soTimeout = cfg.pppAuthTimeoutSec * 1000
+                // Izinkan TLSv1.2 & TLSv1.3 (beberapa server SoftEther lama hanya mendukung TLSv1.2)
                 ssl.enabledProtocols = ssl.supportedProtocols.filter {
-                    it.contains("TLSv1.2") || it.contains("TLSv1.3")
+                    it.contains("TLSv1.2") || it.contains("TLSv1.3") || it.contains("TLSv1.1")
                 }.toTypedArray().ifEmpty { ssl.supportedProtocols }
                 ssl.startHandshake()
                 sslSocket = ssl
 
                 val session = ssl.session
                 log.i("SSTP-Alt: TLS OK (${session.protocol} / ${session.cipherSuite})")
-                return NegotiatedInfo(
-                    localIPv4 = InetAddress.getByName("10.212.0.2") as? Inet4Address,
-                    remoteIPv4 = InetAddress.getByName("10.212.0.1") as? Inet4Address,
-                    localIPv6 = null,
-                    dnsServers = listOf(InetAddress.getByName("1.1.1.1"), InetAddress.getByName("8.8.8.8")),
-                    mtu = 1400,
-                    serverAddress = InetAddress.getByName(resolvedIp),
-                    sni = targetHost,
-                    tlsProtocol = session.protocol,
-                    cipherSuite = session.cipherSuite,
-                    auth = "MSCHAPv2/PAP(${cfg.username})"
+
+                // Kirim SSTP_DUPLEX_POST untuk memastikan server benar-benar mendukung MS-SSTP
+                val corrId = UUID.randomUUID().toString()
+                val hostHeader = sniCandidate ?: resolvedIp
+                val req = "SSTP_DUPLEX_POST /sra_{BA195980-CD49-458b-9E23-C84EE0ADCD75}/ HTTP/1.1\r\n" +
+                    "Content-Length: 18446744073709551615\r\n" +
+                    "Host: $hostHeader\r\n" +
+                    "SSTPCORRELATIONID: {$corrId}\r\n\r\n"
+                ssl.outputStream.write(req.toByteArray(Charsets.ISO_8859_1))
+                ssl.outputStream.flush()
+
+                val statusLine = readHttpStatusLine(ssl.inputStream)
+                if (!statusLine.contains("200")) {
+                    throw IOException("Server menolak SSTP_DUPLEX_POST: ${statusLine.ifBlank { "(empty)" }}")
+                }
+                log.i("SSTP-Alt: HTTP Duplex OK ($statusLine)")
+
+                // Jangan kembalikan fake IP 10.212.0.2 tanpa negosiasi PPP & tun0 nyata.
+                runCatching { ssl.close() }
+                runCatching { raw.close() }
+                throw IOException(
+                    "SSTP Duplex OK (${session.protocol} / ${session.cipherSuite}), namun negosiasi PPP & tun0 belum aktif di AltSstpEngine. " +
+                        "Gunakan engine Default (kittoku.osc) di Pengaturan untuk koneksi MS-SSTP penuh."
                 )
             } catch (e: Exception) {
                 lastErr = e
@@ -281,6 +295,23 @@ class AltSstpEngine(
             }
         }
         throw IOException("SSTP-Alt gagal semua kandidat SNI: ${lastErr?.message}", lastErr)
+    }
+
+    private fun readHttpStatusLine(ins: InputStream): String {
+        val buf = ByteArrayOutputStream()
+        var state = 0
+        while (buf.size() < 4096) {
+            val c = ins.read()
+            if (c < 0) break
+            buf.write(c)
+            state = when {
+                c == '\r'.code && (state == 0 || state == 2) -> state + 1
+                c == '\n'.code && (state == 1 || state == 3) -> state + 1
+                else -> 0
+            }
+            if (state == 4) break
+        }
+        return buf.toString("ISO-8859-1").lineSequence().firstOrNull().orEmpty()
     }
 
     override fun disconnect() {

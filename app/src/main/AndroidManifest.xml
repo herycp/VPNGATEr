@@ -170,6 +170,21 @@
                 android:value="VPN background watchdog and auto-retry monitor" />
         </service>
 
+        <!-- Pure Kotlin VpnService Host (tun0 + real socket protect) -->
+        <service
+            android:name=".engine.AltTunnelVpnService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Pure Kotlin VPN tunnel service" />
+        </service>
+
         <!-- Meta-data -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"

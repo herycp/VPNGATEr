@@ -36,17 +36,17 @@ object DualEnginePresetManager {
 
             EnginePreset.DUAL_ENGINE_BALANCED -> {
                 EnginePrefs.setOpenVpnEngine(context, OpenVpnEngineType.ICS_NATIVE)
-                EnginePrefs.setSstpEngine(context, SstpEngineType.ALT_PURE_KOTLIN)
-                EnginePrefs.setL2tpEngine(context, L2tpEngineType.BUILTIN_IPSEC)
-                EnginePrefs.setCloudflareMode(context, CloudflareMode.WARP_TUNNEL)
+                EnginePrefs.setSstpEngine(context, SstpEngineType.KITTOKU_OSC)
+                EnginePrefs.setL2tpEngine(context, L2tpEngineType.SYSTEM_GUIDE)
+                EnginePrefs.setCloudflareMode(context, CloudflareMode.DNS_ONLY)
                 EnginePrefs.setProxyModeEnabled(context, false)
                 EnginePrefs.setRunOnBackground(context, true)
                 EnginePrefs.setAutoRetryEnabled(context, true)
             }
 
             EnginePreset.CLOUDFLARE_PROXY_PRO -> {
-                EnginePrefs.setOpenVpnEngine(context, OpenVpnEngineType.ALT_PURE_KOTLIN)
-                EnginePrefs.setSstpEngine(context, SstpEngineType.ALT_PURE_KOTLIN)
+                EnginePrefs.setOpenVpnEngine(context, OpenVpnEngineType.ICS_NATIVE)
+                EnginePrefs.setSstpEngine(context, SstpEngineType.KITTOKU_OSC)
                 EnginePrefs.setL2tpEngine(context, L2tpEngineType.BUILTIN_IPSEC)
                 EnginePrefs.setCloudflareMode(context, CloudflareMode.WARP_ANTI_FILTER)
                 EnginePrefs.setProxyModeEnabled(context, true)

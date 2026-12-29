@@ -1440,10 +1440,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                         }
                         connectTimeoutJob?.cancel()
                         isConnecting = false
-                        isAltConnected = true
-                        syncWatchdog(true)
-                        statusDetailMessage = "Terhubung OpenVPN-Alt • ${info.serverAddress?.hostAddress ?: host}:$port"
-                        AppLogger.success("OpenVPN-Alt", statusDetailMessage)
+                        isAltConnected = false
+                        syncWatchdog(false)
+                        statusDetailMessage = "Probe OpenVPN-Alt selesai (${info.serverAddress?.hostAddress ?: host}:$port)"
+                        AppLogger.info("OpenVPN-Alt", statusDetailMessage)
                         refreshHeroState()
                     } catch (e: Exception) {
                         AppLogger.error("OpenVPN-Alt", "Gagal: ${e.message}")
@@ -1562,10 +1562,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                         }
                         connectTimeoutJob?.cancel()
                         isConnecting = false
-                        isAltConnected = true
-                        syncWatchdog(true)
-                        statusDetailMessage = "Terhubung SSTP-Alt • ${info.tlsProtocol} (${info.serverAddress?.hostAddress ?: targetHost})"
-                        AppLogger.success("SSTP-Alt", statusDetailMessage)
+                        isAltConnected = false
+                        syncWatchdog(false)
+                        statusDetailMessage = "Probe SSTP-Alt selesai (${info.tlsProtocol})"
+                        AppLogger.info("SSTP-Alt", statusDetailMessage)
                         refreshHeroState()
                     } catch (e: Exception) {
                         AppLogger.error("SSTP-Alt", "Gagal: ${e.message}")
