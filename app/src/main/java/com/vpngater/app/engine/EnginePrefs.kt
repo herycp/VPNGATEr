@@ -10,12 +10,11 @@ enum class OpenVpnEngineType(val label: String) {
 
 enum class SstpEngineType(val label: String) {
     KITTOKU_OSC("Default (kittoku.osc)"),
-    ALT_PURE_KOTLIN("Alternative (Pure Kotlin + Anti-Fake DNS)")
+    ALT_PURE_KOTLIN("Alternative (Pure Kotlin + Anti-Fake DNS + Frag)")
 }
 
 enum class L2tpEngineType(val label: String) {
-    SYSTEM_GUIDE("Panduan Sistem (Android < 13)"),
-    BUILTIN_IPSEC("Built-in L2TP/IPsec Engine")
+    BUILTIN_IPSEC("Built-in L2TP/IPsec Engine (Pure Kotlin)")
 }
 
 enum class CloudflareMode(val label: String) {
@@ -71,12 +70,11 @@ object EnginePrefs {
         p(ctx).edit().putString(KEY_SSTP_ENGINE, type.name).apply()
     }
 
-    fun getL2tpEngine(ctx: Context): L2tpEngineType =
-        L2tpEngineType.entries.firstOrNull { it.name == p(ctx).getString(KEY_L2TP_ENGINE, null) }
-            ?: L2tpEngineType.SYSTEM_GUIDE
+    // L2TP selalu menggunakan engine bawaan Pure Kotlin tanpa panduan manual
+    fun getL2tpEngine(ctx: Context): L2tpEngineType = L2tpEngineType.BUILTIN_IPSEC
 
     fun setL2tpEngine(ctx: Context, type: L2tpEngineType) {
-        p(ctx).edit().putString(KEY_L2TP_ENGINE, type.name).apply()
+        p(ctx).edit().putString(KEY_L2TP_ENGINE, L2tpEngineType.BUILTIN_IPSEC.name).apply()
     }
 
     fun getCloudflareMode(ctx: Context): CloudflareMode =

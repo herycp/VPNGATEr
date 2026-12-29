@@ -41,20 +41,19 @@ import com.vpngater.app.App
 import com.vpngater.app.BuildConfig
 import com.vpngater.app.R
 import com.vpngater.app.activities.DetailActivity
-import com.vpngater.app.activities.L2TPConnectActivity
 import com.vpngater.app.activities.MainActivity
 import com.vpngater.app.databinding.FragmentHomeBinding
 import com.vpngater.app.dialog.ServerListBottomSheetDialog
 import com.vpngater.app.dialog.TunnelFeatureDialogs
 import com.vpngater.app.engine.AltEngineConfig
+import com.vpngater.app.engine.AltTunnelOptions
+import com.vpngater.app.engine.AltTunnelVpnService
 import com.vpngater.app.engine.CloudflareWarpRoutingHelper
 import com.vpngater.app.engine.DualEngineDialogs
 import com.vpngater.app.engine.EnginePrefs
 import com.vpngater.app.engine.IpTunnel
 import com.vpngater.app.engine.L2tpEngineType
-import com.vpngater.app.engine.L2tpIpsecEngine
 import com.vpngater.app.engine.OpenVpnEngineType
-import com.vpngater.app.engine.SocketProtector
 import com.vpngater.app.engine.SstpEngineType
 import com.vpngater.app.engine.TunnelWatchdogService
 import com.vpngater.app.engine.VpnEngineRouter
@@ -326,6 +325,51 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
     }
 
+    private val altTunnelStateListener = object : AltTunnelVpnService.Companion.StateListener {
+        override fun onAltTunnelStateChanged(state: String, info: String) {
+            if (!isAdded || _binding == null) return
+            activity?.runOnUiThread {
+                when (state) {
+                    AltTunnelVpnService.STATE_CONNECTING -> {
+                        isConnecting = true
+                        isAltConnected = false
+                        isL2tpConnected = false
+                        isWgConnected = false
+                        statusDetailMessage = info
+                    }
+                    AltTunnelVpnService.STATE_CONNECTED -> {
+                        connectTimeoutJob?.cancel()
+                        isConnecting = false
+                        when (selectedProtocol) {
+                            DashboardProtocol.L2TP -> isL2tpConnected = true
+                            DashboardProtocol.WIREGUARD -> isWgConnected = true
+                            else -> isAltConnected = true
+                        }
+                        statusDetailMessage = "Terhubung • $info"
+                    }
+                    AltTunnelVpnService.STATE_ERROR -> {
+                        connectTimeoutJob?.cancel()
+                        isConnecting = false
+                        isAltConnected = false
+                        isL2tpConnected = false
+                        isWgConnected = false
+                        statusDetailMessage = "Gagal: $info"
+                    }
+                    AltTunnelVpnService.STATE_DISCONNECTED -> {
+                        isAltConnected = false
+                        isL2tpConnected = false
+                        isWgConnected = false
+                        if (!isOpenVpnConnected && !isSoftEtherConnected && !isSstpConnected) {
+                            isConnecting = false
+                            statusDetailMessage = "Siap terhubung"
+                        }
+                    }
+                }
+                refreshHeroState()
+            }
+        }
+    }
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -393,6 +437,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         registerVpnNetworkCallback()
         VpnStatus.addStateListener(this)
         SoftEtherVpnService.addStateListener(softEtherStateListener)
+        AltTunnelVpnService.addStateListener(altTunnelStateListener)
         prefs.registerOnSharedPreferenceChangeListener(sstpPrefListener)
 
         try {
@@ -416,6 +461,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         unregisterVpnNetworkCallback()
         VpnStatus.removeStateListener(this)
         SoftEtherVpnService.removeStateListener(softEtherStateListener)
+        AltTunnelVpnService.removeStateListener(altTunnelStateListener)
         prefs.unregisterOnSharedPreferenceChangeListener(sstpPrefListener)
         try {
             requireContext().unbindService(openVpnConn)
@@ -669,7 +715,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         conn.isSSTPSupport()
 
     private fun isL2tpSupported(conn: VPNGateConnection): Boolean =
-        conn.isL2TPSupport() && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+        conn.isL2TPSupport()
 
     private fun isProtocolSupported(conn: VPNGateConnection, protocol: DashboardProtocol): Boolean =
         when (protocol) {
@@ -708,10 +754,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 val e = VpnEngineRouter.activeSstpChoice(ctx)
                 "${selectedProtocol.label} • ${if (e == SstpEngineType.ALT_PURE_KOTLIN) "Alt" else "Default"}"
             }
-            DashboardProtocol.L2TP -> {
-                val e = VpnEngineRouter.activeL2tpChoice(ctx)
-                "${selectedProtocol.label} • ${if (e == L2tpEngineType.BUILTIN_IPSEC) "Built-in" else "Guide"}"
-            }
+            DashboardProtocol.L2TP -> "${selectedProtocol.label} • Built-in"
             else -> selectedProtocol.label
         }
     }
@@ -939,13 +982,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         binding.pillSoftEtherUdp.setOnClickListener { selectProtocol(DashboardProtocol.SOFTETHER_UDP) }
         binding.pillSstp.setOnClickListener { selectProtocol(DashboardProtocol.MS_SSTP) }
         binding.pillL2tp.setOnClickListener { selectProtocol(DashboardProtocol.L2TP) }
-        binding.pillL2tp.setOnLongClickListener {
-            val conn = selectedServer ?: return@setOnLongClickListener false
-            startActivity(Intent(requireContext(), L2TPConnectActivity::class.java).apply {
-                putExtra(BaseProvider.PASS_DETAIL_VPN_CONNECTION, conn)
-            })
-            true
-        }
+    }
     }
 
     private fun selectProtocol(protocol: DashboardProtocol) {
@@ -1299,58 +1336,69 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 DashboardProtocol.SOFTETHER_TCP -> startSoftEtherConnection(conn, useTcp = true, rules = rules)
                 DashboardProtocol.SOFTETHER_UDP -> startSoftEtherConnection(conn, useTcp = false, rules = rules)
                 DashboardProtocol.MS_SSTP -> startSstpConnection(conn, rules = rules)
-                DashboardProtocol.L2TP -> startL2tpConnection(conn)
+                DashboardProtocol.L2TP -> startL2tpConnection(conn, rules = rules)
                 DashboardProtocol.WIREGUARD -> Unit
             }
         }
     }
 
-    private fun startL2tpConnection(conn: VPNGateConnection) {
-        val ike = VpnEngineRouter.l2tpIkeNegotiator
-        val pppFactory = VpnEngineRouter.l2tpPppFactory
-        val choice = VpnEngineRouter.activeL2tpChoice(requireContext())
+    private fun buildAltOptions(label: String, rules: com.vpngater.app.models.ResolvedTunnelRules?): AltTunnelOptions {
+        val ctx = requireContext()
+        val dns = listOfNotNull(rules?.primaryDnsV4, rules?.secondaryDnsV4).filter { it.isNotBlank() }
+        val excluded = if (rules != null) TunnelConfigApplicator.buildSoftEtherExcludedApps(ctx, rules).toSet() else emptySet()
+        return AltTunnelOptions(
+            label = label,
+            mtu = rules?.mtuValue ?: 1400,
+            dnsServers = dns,
+            excludedApps = excluded,
+            bypassLan = TunnelConfigPrefs.isBypassLanEnabled(ctx),
+            enableIpv6 = rules?.ipMode != IpRoutingMode.IPV4_ONLY
+        )
+    }
 
-        if (choice == L2tpEngineType.BUILTIN_IPSEC && ike != null && pppFactory != null) {
-            val useDomain = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
-            val host = if (useDomain) conn.calculateHostName else conn.ip.orEmpty().ifBlank { conn.calculateHostName }
-            statusDetailMessage = "Menghubungkan L2TP/IPsec (Built-in) ke $host..."
-            refreshHeroState()
-            viewLifecycleOwner.lifecycleScope.launch {
-                try {
-                    val info = withContext(Dispatchers.IO) {
-                        val engine = L2tpIpsecEngine(
-                            host = host,
-                            fallbackIp = conn.ip.orEmpty(),
-                            psk = "vpn",
-                            ikeNegotiator = ike,
-                            pppSession = pppFactory(),
-                            log = createEngineLogger("L2TP"),
-                            protector = SocketProtector.NONE
-                        )
-                        activeCustomTunnel = engine
-                        engine.connect()
-                    }
-                    connectTimeoutJob?.cancel()
-                    isConnecting = false
-                    isL2tpConnected = true
-                    syncWatchdog(true)
-                    statusDetailMessage = "Terhubung L2TP/IPsec • IP: ${info.localIPv4?.hostAddress ?: host}"
-                    refreshHeroState()
-                } catch (e: Exception) {
-                    AppLogger.error("L2TP", "Gagal: ${e.message}")
-                    resetConnectingState("Gagal L2TP: ${e.message}")
-                }
-            }
-            return
-        }
+    private fun buildAltConfig(
+        conn: VPNGateConnection,
+        port: Int,
+        useUdp: Boolean = false,
+        ovpnRaw: String? = null
+    ): AltEngineConfig {
+        val ctx = requireContext()
+        val useDomain = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
+        val host = if (useDomain) conn.calculateHostName else conn.ip.orEmpty().ifBlank { conn.calculateHostName }
+        return AltEngineConfig(
+            host = host,
+            fallbackIp = conn.ip.orEmpty(),
+            port = port,
+            useUdp = useUdp,
+            username = "vpn",
+            password = "vpn",
+            psk = "vpn",
+            sni = conn.calculateHostName,
+            trustAllCerts = dataUtil.isTrustAllCerts,
+            enableIpv6 = TunnelConfigPrefs.getIpRoutingMode(ctx) != IpRoutingMode.IPV4_ONLY,
+            ovpnRawConfig = ovpnRaw,
+            proxyEnabled = EnginePrefs.isUpstreamProxyEnabled(ctx),
+            proxyHost = EnginePrefs.getUpstreamProxyHost(ctx),
+            proxyPort = EnginePrefs.getUpstreamProxyPort(ctx),
+            proxyUser = EnginePrefs.getUpstreamProxyUser(ctx),
+            proxyPass = EnginePrefs.getUpstreamProxyPass(ctx)
+        )
+    }
 
-        connectTimeoutJob?.cancel()
-        isConnecting = false
-        statusDetailMessage = "Membuka panduan L2TP/IPsec..."
+    private fun startL2tpConnection(
+        conn: VPNGateConnection,
+        rules: com.vpngater.app.models.ResolvedTunnelRules? = null
+    ) {
+        val cfg = buildAltConfig(conn, port = 1701, useUdp = true)
+        statusDetailMessage = "Menghubungkan L2TP/IPsec (Built-in) ke ${cfg.host}..."
+        AppLogger.info("L2TP", statusDetailMessage)
         refreshHeroState()
-        startActivity(Intent(requireContext(), L2TPConnectActivity::class.java).apply {
-            putExtra(BaseProvider.PASS_DETAIL_VPN_CONNECTION, conn)
-        })
+        AltTunnelVpnService.start(
+            ctx = requireContext(),
+            options = buildAltOptions("L2TP/IPsec", rules)
+        ) { protector, log ->
+            VpnEngineRouter.buildL2tpTunnel(cfg, log, protector)
+        }
     }
 
     private fun startWireGuardConnection() {
@@ -1379,31 +1427,13 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         isConnecting = true
         statusDetailMessage = "Menghubungkan WireGuard ke ${cfg.endpoint}..."
         refreshHeroState()
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val (host, port) = WgConfig.splitEndpoint(cfg.endpoint) ?: ("" to 2408)
-                val epAddr = if (host.isNotBlank()) InetSocketAddress(host, port) else null
-                val info = withContext(Dispatchers.IO) {
-                    val tunnel = backend.buildTunnel(
-                        cfg = cfg,
-                        endpointOverride = epAddr,
-                        customDns = null,
-                        log = createEngineLogger("WireGuard"),
-                        protector = SocketProtector.NONE
-                    )
-                    activeCustomTunnel = tunnel
-                    tunnel.connect()
-                }
-                connectTimeoutJob?.cancel()
-                isConnecting = false
-                isWgConnected = true
-                syncWatchdog(true)
-                statusDetailMessage = "Terhubung WireGuard • ${info.serverAddress?.hostAddress ?: cfg.endpoint}"
-                refreshHeroState()
-            } catch (e: Exception) {
-                AppLogger.error("WireGuard", "Gagal: ${e.message}")
-                resetConnectingState("Gagal WireGuard: ${e.message}")
-            }
+        val (host, port) = WgConfig.splitEndpoint(cfg.endpoint) ?: ("" to 2408)
+        val epAddr = if (host.isNotBlank()) InetSocketAddress(host, port) else null
+        AltTunnelVpnService.start(
+            ctx = requireContext(),
+            options = buildAltOptions("WireGuard", null)
+        ) { protector, log ->
+            backend.buildTunnel(cfg, epAddr, null, log, protector)
         }
     }
 
@@ -1412,49 +1442,26 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         useUdp: Boolean,
         rules: com.vpngater.app.models.ResolvedTunnelRules
     ) {
+        val raw = if (useUdp) conn.openVpnConfigDataUdp else conn.getOpenVpnConfigDataString()
         val chosenEngine = VpnEngineRouter.activeOpenVpnChoice(requireContext())
         if (chosenEngine == OpenVpnEngineType.ALT_PURE_KOTLIN) {
             val factory = VpnEngineRouter.altOpenVpnFactory
             if (factory != null) {
                 val port = if (useUdp) (if (conn.udpPort > 0) conn.udpPort else 1194) else (if (conn.tcpPort > 0) conn.tcpPort else 443)
-                val useDomain = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
-                val host = if (useDomain) conn.calculateHostName else conn.ip.orEmpty().ifBlank { conn.calculateHostName }
-                val cfg = AltEngineConfig(
-                    host = host,
-                    fallbackIp = conn.ip.orEmpty(),
-                    port = port,
-                    useUdp = useUdp,
-                    sni = conn.calculateHostName,
-                    trustAllCerts = dataUtil.isTrustAllCerts
-                )
-                statusDetailMessage = "OpenVPN-Alt (${if (useUdp) "UDP" else "TCP"}): menghubungkan ke $host:$port..."
-                AppLogger.info("OpenVPN-Alt", "Menghubungkan ke $host:$port")
+                val cfg = buildAltConfig(conn, port = port, useUdp = useUdp, ovpnRaw = raw)
+                statusDetailMessage = "OpenVPN-Alt (${if (useUdp) "UDP" else "TCP"}): menghubungkan ke ${cfg.host}:$port..."
+                AppLogger.info("OpenVPN-Alt", statusDetailMessage)
                 refreshHeroState()
-
-                viewLifecycleOwner.lifecycleScope.launch {
-                    try {
-                        val info = withContext(Dispatchers.IO) {
-                            val engine = factory(cfg, createEngineLogger("OpenVPN-Alt"), SocketProtector.NONE)
-                            activeCustomTunnel = engine
-                            engine.connect()
-                        }
-                        connectTimeoutJob?.cancel()
-                        isConnecting = false
-                        isAltConnected = false
-                        syncWatchdog(false)
-                        statusDetailMessage = "Probe OpenVPN-Alt selesai (${info.serverAddress?.hostAddress ?: host}:$port)"
-                        AppLogger.info("OpenVPN-Alt", statusDetailMessage)
-                        refreshHeroState()
-                    } catch (e: Exception) {
-                        AppLogger.error("OpenVPN-Alt", "Gagal: ${e.message}")
-                        resetConnectingState("OpenVPN-Alt gagal: ${e.message}")
-                    }
+                AltTunnelVpnService.start(
+                    ctx = requireContext(),
+                    options = buildAltOptions("OpenVPN-Alt", rules)
+                ) { protector, log ->
+                    factory(cfg, log, protector)
                 }
                 return
             }
         }
 
-        val raw = if (useUdp) conn.openVpnConfigDataUdp else conn.getOpenVpnConfigDataString()
         val bytes = raw?.toByteArray()
         if (bytes == null) {
             resetConnectingState("Profil OpenVPN tidak tersedia")
@@ -1539,38 +1546,16 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         if (chosenSstp == SstpEngineType.ALT_PURE_KOTLIN) {
             val factory = VpnEngineRouter.altSstpFactory
             if (factory != null) {
-                val useDomain = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
-                val targetHost = if (useDomain) conn.calculateHostName else conn.ip.orEmpty().ifBlank { conn.calculateHostName }
                 val sstpPort = if (conn.seTcpPort > 0) conn.seTcpPort else 443
-                val cfg = AltEngineConfig(
-                    host = targetHost,
-                    fallbackIp = conn.ip.orEmpty(),
-                    port = sstpPort,
-                    sni = conn.calculateHostName,
-                    trustAllCerts = dataUtil.isTrustAllCerts
-                )
-                statusDetailMessage = "SSTP-Alt: TLS handshake ke $targetHost:$sstpPort..."
-                AppLogger.info("SSTP-Alt", "TLS handshake ke $targetHost:$sstpPort")
+                val cfg = buildAltConfig(conn, port = sstpPort)
+                statusDetailMessage = "SSTP-Alt: menghubungkan ke ${cfg.host}:$sstpPort..."
+                AppLogger.info("SSTP-Alt", statusDetailMessage)
                 refreshHeroState()
-
-                viewLifecycleOwner.lifecycleScope.launch {
-                    try {
-                        val info = withContext(Dispatchers.IO) {
-                            val engine = factory(cfg, createEngineLogger("SSTP-Alt"), SocketProtector.NONE)
-                            activeCustomTunnel = engine
-                            engine.connect()
-                        }
-                        connectTimeoutJob?.cancel()
-                        isConnecting = false
-                        isAltConnected = false
-                        syncWatchdog(false)
-                        statusDetailMessage = "Probe SSTP-Alt selesai (${info.tlsProtocol})"
-                        AppLogger.info("SSTP-Alt", statusDetailMessage)
-                        refreshHeroState()
-                    } catch (e: Exception) {
-                        AppLogger.error("SSTP-Alt", "Gagal: ${e.message}")
-                        resetConnectingState("SSTP-Alt gagal: ${e.message}")
-                    }
+                AltTunnelVpnService.start(
+                    ctx = requireContext(),
+                    options = buildAltOptions("SSTP-Alt", rules)
+                ) { protector, log ->
+                    factory(cfg, log, protector)
                 }
                 return
             }
@@ -1630,6 +1615,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         isAltConnected = false
         syncWatchdog(false)
         statusDetailMessage = "Memutuskan koneksi..."
+        runCatching { AltTunnelVpnService.stop(requireContext()) }
         activeCustomTunnel?.let {
             activeCustomTunnel = null
             runCatching { it.disconnect() }

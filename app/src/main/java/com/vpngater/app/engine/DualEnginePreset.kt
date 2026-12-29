@@ -7,12 +7,12 @@ enum class EnginePreset(
     val description: String
 ) {
     LEGACY_DEFAULT(
-        title = "Preset Bawaan (VPNGATEr)",
-        description = "Memakai engine lama, DNS-only, tanpa proxy lokal."
+        title = "Preset Stabil (Native + L2TP Built-in)",
+        description = "OpenVPN & SSTP bawaan, L2TP/IPsec engine baru, DNS-only."
     ),
     DUAL_ENGINE_BALANCED(
         title = "Preset Dual Engine + Watchdog",
-        description = "Aktifkan alternatif SSTP/L2TP, background watchdog, dan auto-retry."
+        description = "Aktifkan engine Pure Kotlin, background watchdog, dan auto-retry."
     ),
     CLOUDFLARE_PROXY_PRO(
         title = "Preset WARP + Proxy Mode",
@@ -23,11 +23,11 @@ enum class EnginePreset(
 object DualEnginePresetManager {
 
     fun applyPreset(context: Context, preset: EnginePreset) {
+        EnginePrefs.setL2tpEngine(context, L2tpEngineType.BUILTIN_IPSEC)
         when (preset) {
             EnginePreset.LEGACY_DEFAULT -> {
                 EnginePrefs.setOpenVpnEngine(context, OpenVpnEngineType.ICS_NATIVE)
                 EnginePrefs.setSstpEngine(context, SstpEngineType.KITTOKU_OSC)
-                EnginePrefs.setL2tpEngine(context, L2tpEngineType.SYSTEM_GUIDE)
                 EnginePrefs.setCloudflareMode(context, CloudflareMode.DNS_ONLY)
                 EnginePrefs.setProxyModeEnabled(context, false)
                 EnginePrefs.setRunOnBackground(context, false)
@@ -35,9 +35,8 @@ object DualEnginePresetManager {
             }
 
             EnginePreset.DUAL_ENGINE_BALANCED -> {
-                EnginePrefs.setOpenVpnEngine(context, OpenVpnEngineType.ICS_NATIVE)
-                EnginePrefs.setSstpEngine(context, SstpEngineType.KITTOKU_OSC)
-                EnginePrefs.setL2tpEngine(context, L2tpEngineType.SYSTEM_GUIDE)
+                EnginePrefs.setOpenVpnEngine(context, OpenVpnEngineType.ALT_PURE_KOTLIN)
+                EnginePrefs.setSstpEngine(context, SstpEngineType.ALT_PURE_KOTLIN)
                 EnginePrefs.setCloudflareMode(context, CloudflareMode.DNS_ONLY)
                 EnginePrefs.setProxyModeEnabled(context, false)
                 EnginePrefs.setRunOnBackground(context, true)
@@ -46,8 +45,7 @@ object DualEnginePresetManager {
 
             EnginePreset.CLOUDFLARE_PROXY_PRO -> {
                 EnginePrefs.setOpenVpnEngine(context, OpenVpnEngineType.ICS_NATIVE)
-                EnginePrefs.setSstpEngine(context, SstpEngineType.KITTOKU_OSC)
-                EnginePrefs.setL2tpEngine(context, L2tpEngineType.BUILTIN_IPSEC)
+                EnginePrefs.setSstpEngine(context, SstpEngineType.ALT_PURE_KOTLIN)
                 EnginePrefs.setCloudflareMode(context, CloudflareMode.WARP_ANTI_FILTER)
                 EnginePrefs.setProxyModeEnabled(context, true)
                 EnginePrefs.setRunOnBackground(context, true)

@@ -45,6 +45,7 @@ interface PppOverL2tpSession {
         onFail: (String) -> Unit
     )
     fun onIncomingPpp(proto: Int, payload: ByteArray, off: Int, len: Int)
+    fun terminate() = Unit
 }
 
 class EspNatTransport(
@@ -72,10 +73,13 @@ class EspNatTransport(
         server = addrs.firstOrNull { it is Inet4Address } as? Inet4Address
             ?: throw IOException("L2TP/IPsec membutuhkan alamat IPv4")
         serverAddress = server
-        val localIp = DatagramSocket().use { s ->
-            s.connect(server, 500)
-            s.localAddress
-        }.let { if (it.isAnyLocalAddress) InetAddress.getByName("10.0.0.2") else it }
+        val localIp = runCatching {
+            DatagramSocket().use { s ->
+                s.connect(server, 500)
+                s.localAddress
+            }
+        }.getOrNull()?.takeIf { !it.isAnyLocalAddress && it is Inet4Address }
+            ?: InetAddress.getByName("10.0.0.2")
 
         sock = DatagramSocket()
         socketProtected = try { protector.protect(sock) } catch (_: Exception) { false }
@@ -240,15 +244,15 @@ class L2tpIpsecEngine(
     private var ns = 0
     private var nr = 0
     private var l2tpState = "INIT"
-    private var established = false
+    @Volatile private var established = false
 
     private data class PendingCtl(val msg: ByteArray, val seq: Int, var sentAt: Long, var tries: Int)
     private val unacked = mutableListOf<PendingCtl>()
 
     override fun connect(): NegotiatedInfo {
         val ready = CountDownLatch(1)
-        var info: NegotiatedInfo? = null
-        var err: String? = null
+        @Volatile var info: NegotiatedInfo? = null
+        @Volatile var err: String? = null
 
         ipsec.onL2tp = { b, o, l -> onL2tpFrame(b, o, l, ready, { info = it }, { err = it }) }
         ipsec.onFail = { r -> err = r; shutdown(r, true); ready.countDown() }
@@ -258,9 +262,10 @@ class L2tpIpsecEngine(
         exec.scheduleWithFixedDelay({ retransmitLoop() }, 500, 500, TimeUnit.MILLISECONDS)
         if (!ready.await(45, TimeUnit.SECONDS)) {
             shutdown("L2TP/PPP negosiasi timeout (state=$l2tpState)", true)
-            throw IOException("L2TP/PPP timeout")
+            throw IOException("L2TP/PPP timeout (state=$l2tpState)")
         }
-        return info ?: throw IOException(err ?: "L2TP gagal terhubung")
+        val finalInfo = info ?: throw IOException(err ?: "L2TP gagal terhubung")
+        return finalInfo.copy(serverAddress = ipsec.serverAddress ?: finalInfo.serverAddress)
     }
 
     override fun disconnect() = shutdown("Disconnected by user", false)
@@ -268,7 +273,7 @@ class L2tpIpsecEngine(
     override fun sendIpPacket(buf: ByteArray, off: Int, len: Int) {
         if (closed.get() || !established || len <= 0) return
         val ver = (buf[off].toInt() and 0xF0) ushr 4
-        val proto = if (ver == 4) 0x0021 else if (ver == 6) 0x0057 else return
+        val proto = if (ver == 4) PppEngine.PROTO_IPV4 else if (ver == 6) PppEngine.PROTO_IPV6 else return
         MssClamp.clampIpv4(buf, off, len, mtu)
         val f = ByteArray(10 + len)
         f[0] = 0x00; f[1] = 0x02
@@ -314,10 +319,12 @@ class L2tpIpsecEngine(
             val proto = u16(b, idx)
             val payloadOff = idx + 2
             val payloadLen = off + len - payloadOff
-            if (proto == 0x0021 || proto == 0x0057) {
-                rxBytes.addAndGet(payloadLen.toLong())
-                val copy = b.copyOfRange(payloadOff, payloadOff + payloadLen)
-                packetSink?.invoke(copy, 0, copy.size)
+            if (proto == PppEngine.PROTO_IPV4 || proto == PppEngine.PROTO_IPV6) {
+                if (established) {
+                    rxBytes.addAndGet(payloadLen.toLong())
+                    val copy = b.copyOfRange(payloadOff, payloadOff + payloadLen)
+                    packetSink?.invoke(copy, 0, copy.size)
+                }
             } else {
                 pppSession.onIncomingPpp(proto, b, payloadOff, payloadLen)
             }
@@ -411,7 +418,7 @@ class L2tpIpsecEngine(
         z[0] = 0xC8.toByte(); z[1] = 0x02
         put16(z, 2, 12)
         put16(z, 4, peerTunnel)
-        put16(z, 6, 0)
+        put16(z, 6, peerSession)
         put16(z, 8, ns)
         put16(z, 10, nr)
         ipsec.sendL2tp(z, 0, z.size)
@@ -437,6 +444,11 @@ class L2tpIpsecEngine(
 
     private fun shutdown(reason: String, error: Boolean) {
         if (!closed.compareAndSet(false, true)) return
+        if (established) {
+            runCatching { pppSession.terminate() }
+            runCatching { sendCtl(14, avp(14, b16(ourSession)) + avp(1, b16(0) + b16(0)), peerSession) }
+            runCatching { sendCtl(4, avp(9, b16(ourTunnel)) + avp(1, b16(6) + b16(0))) }
+        }
         exec.shutdownNow()
         ipsec.close()
         if (established) onClosed?.invoke(reason, error)

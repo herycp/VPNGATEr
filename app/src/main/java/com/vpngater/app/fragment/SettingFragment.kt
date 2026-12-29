@@ -196,9 +196,8 @@ class SettingFragment : Fragment() {
                         EnginePrefs.setSstpEngine(ctx, next)
                     }
                     2 -> {
-                        val next = if (EnginePrefs.getL2tpEngine(ctx) == L2tpEngineType.BUILTIN_IPSEC)
-                            L2tpEngineType.SYSTEM_GUIDE else L2tpEngineType.BUILTIN_IPSEC
-                        EnginePrefs.setL2tpEngine(ctx, next)
+                        EnginePrefs.setL2tpEngine(ctx, L2tpEngineType.BUILTIN_IPSEC)
+                        Toast.makeText(ctx, "L2TP selalu memakai Built-in Engine (Pure Kotlin)", Toast.LENGTH_SHORT).show()
                     }
                     3 -> {
                         val modes = CloudflareMode.entries
