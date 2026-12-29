@@ -19,6 +19,14 @@ import com.vpngater.app.App
 import com.vpngater.app.activities.MainActivity
 import com.vpngater.app.databinding.FragmentSettingBinding
 import com.vpngater.app.dialog.TunnelFeatureDialogs
+import com.vpngater.app.engine.CloudflareMode
+import com.vpngater.app.engine.DualEnginePresetManager
+import com.vpngater.app.engine.EnginePrefs
+import com.vpngater.app.engine.EnginePreset
+import com.vpngater.app.engine.L2tpEngineType
+import com.vpngater.app.engine.OpenVpnEngineType
+import com.vpngater.app.engine.SstpEngineType
+import com.vpngater.app.engine.TunnelWatchdogService
 import com.vpngater.app.models.FilterMode
 import com.vpngater.app.utils.AppLogger
 import com.vpngater.app.utils.DataUtil
@@ -36,6 +44,7 @@ import java.net.URL
 
 /**
  * Halaman Pengaturan modern lengkap:
+ * - Panel Dual Engine Preset & Watchdog (terintegrasi dinamis tanpa wajib edit XML)
  * - CRUD Profil App Filtering (Blacklist / Whitelist Mode)
  * - CRUD Profil IP / Host Filtering (Blacklist / Whitelist Mode)
  * - Pilihan Server DoH & Nilai Custom MTU
@@ -45,6 +54,7 @@ class SettingFragment : Fragment() {
     private var _binding: FragmentSettingBinding? = null
     private val binding get() = _binding!!
     private lateinit var dataUtil: DataUtil
+    private var engineStatusView: TextView? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -59,6 +69,7 @@ class SettingFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         dataUtil = App.instance!!.dataUtil!!
 
+        injectDualEngineCardIfPossible()
         refreshUiValues()
         bindListeners()
     }
@@ -70,8 +81,148 @@ class SettingFragment : Fragment() {
         }
     }
 
+    private fun injectDualEngineCardIfPossible() {
+        val ctx = requireContext()
+        val host = (binding.containerAppProfiles.parent as? LinearLayout) ?: return
+        if (host.findViewWithTag<View>("dual_engine_card") != null) return
+
+        val card = LinearLayout(ctx).apply {
+            tag = "dual_engine_card"
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0B1220"))
+            setPadding(28, 24, 28, 24)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 24 }
+        }
+
+        val title = TextView(ctx).apply {
+            text = "Dual Engine & Watchdog"
+            setTextColor(Color.parseColor("#38BDF8"))
+            textSize = 15f
+            paint.isFakeBoldText = true
+        }
+
+        val status = TextView(ctx).apply {
+            text = DualEnginePresetManager.summary(ctx)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 11f
+            setPadding(0, 8, 0, 16)
+        }
+        engineStatusView = status
+
+        val rowButtons = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val btnPreset = Button(ctx).apply {
+            text = "Preset Engine"
+            isAllCaps = false
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = 8
+            }
+            setOnClickListener { showDualEnginePresetDialog() }
+        }
+
+        val btnDetail = Button(ctx).apply {
+            text = "Atur Engine"
+            isAllCaps = false
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { showDualEngineManualDialog() }
+        }
+
+        rowButtons.addView(btnPreset)
+        rowButtons.addView(btnDetail)
+        card.addView(title)
+        card.addView(status)
+        card.addView(rowButtons)
+        host.addView(card, 0)
+    }
+
+    private fun showDualEnginePresetDialog() {
+        val ctx = requireContext()
+        val presets = EnginePreset.entries
+        val labels = presets.map { "${it.title}\n${it.description}" }.toTypedArray()
+
+        AlertDialog.Builder(ctx)
+            .setTitle("Pilih Preset Dual Engine")
+            .setItems(labels) { _, which ->
+                val picked = presets[which]
+                DualEnginePresetManager.applyPreset(ctx, picked)
+                if (EnginePrefs.isRunOnBackground(ctx)) {
+                    TunnelWatchdogService.start(ctx)
+                } else {
+                    TunnelWatchdogService.stop(ctx)
+                }
+                AppLogger.info("Engine", "Preset diterapkan: ${picked.title}")
+                engineStatusView?.text = DualEnginePresetManager.summary(ctx)
+                Toast.makeText(ctx, "Preset aktif: ${picked.title}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun showDualEngineManualDialog() {
+        val ctx = requireContext()
+        val items = arrayOf(
+            "OpenVPN: ${EnginePrefs.getOpenVpnEngine(ctx).label}",
+            "MS-SSTP: ${EnginePrefs.getSstpEngine(ctx).label}",
+            "L2TP/IPsec: ${EnginePrefs.getL2tpEngine(ctx).label}",
+            "Cloudflare Mode: ${EnginePrefs.getCloudflareMode(ctx).label}",
+            "Proxy Lokal: ${if (EnginePrefs.isProxyModeEnabled(ctx)) "ON (:${EnginePrefs.getProxyPort(ctx)})" else "OFF"}",
+            "Run on Background: ${if (EnginePrefs.isRunOnBackground(ctx)) "ON" else "OFF"}",
+            "Auto-Retry Watchdog: ${if (EnginePrefs.isAutoRetryEnabled(ctx)) "ON" else "OFF"}"
+        )
+
+        AlertDialog.Builder(ctx)
+            .setTitle("Konfigurasi Dual Engine")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> {
+                        val next = if (EnginePrefs.getOpenVpnEngine(ctx) == OpenVpnEngineType.ICS_NATIVE)
+                            OpenVpnEngineType.ALT_PURE_KOTLIN else OpenVpnEngineType.ICS_NATIVE
+                        EnginePrefs.setOpenVpnEngine(ctx, next)
+                    }
+                    1 -> {
+                        val next = if (EnginePrefs.getSstpEngine(ctx) == SstpEngineType.KITTOKU_OSC)
+                            SstpEngineType.ALT_PURE_KOTLIN else SstpEngineType.KITTOKU_OSC
+                        EnginePrefs.setSstpEngine(ctx, next)
+                    }
+                    2 -> {
+                        val next = if (EnginePrefs.getL2tpEngine(ctx) == L2tpEngineType.BUILTIN_IPSEC)
+                            L2tpEngineType.SYSTEM_GUIDE else L2tpEngineType.BUILTIN_IPSEC
+                        EnginePrefs.setL2tpEngine(ctx, next)
+                    }
+                    3 -> {
+                        val modes = CloudflareMode.entries
+                        val cur = modes.indexOf(EnginePrefs.getCloudflareMode(ctx))
+                        EnginePrefs.setCloudflareMode(ctx, modes[(cur + 1) % modes.size])
+                    }
+                    4 -> EnginePrefs.setProxyModeEnabled(ctx, !EnginePrefs.isProxyModeEnabled(ctx))
+                    5 -> {
+                        val next = !EnginePrefs.isRunOnBackground(ctx)
+                        EnginePrefs.setRunOnBackground(ctx, next)
+                        if (next) TunnelWatchdogService.start(ctx) else TunnelWatchdogService.stop(ctx)
+                    }
+                    6 -> EnginePrefs.setAutoRetryEnabled(ctx, !EnginePrefs.isAutoRetryEnabled(ctx))
+                }
+                engineStatusView?.text = DualEnginePresetManager.summary(ctx)
+                showDualEngineManualDialog()
+            }
+            .setPositiveButton("Selesai", null)
+            .show()
+    }
+
     private fun refreshUiValues() {
         val ctx = requireContext()
+        engineStatusView?.text = DualEnginePresetManager.summary(ctx)
         val usingCustom = dataUtil.useCustomMirror && dataUtil.customMirrorUrl.isNotBlank()
         binding.btnSelectMirror.text = if (usingCustom) "API Kustom" else dataUtil.selectedMirrorName
         binding.txtActiveSourceUrl.text = dataUtil.effectiveApiUrl
@@ -252,7 +403,6 @@ class SettingFragment : Fragment() {
     }
 
     private fun bindListeners() {
-        // Profil App Filtering
         binding.btnAddAppProfile.setOnClickListener {
             TunnelFeatureDialogs.showAppFilterProfileEditorDialog(
                 context = requireContext(),
@@ -266,7 +416,6 @@ class SettingFragment : Fragment() {
             )
         }
 
-        // Profil IP / Host Filtering
         binding.btnAddHostProfile.setOnClickListener {
             TunnelFeatureDialogs.showHostFilterProfileEditorDialog(
                 context = requireContext(),
@@ -279,7 +428,6 @@ class SettingFragment : Fragment() {
             )
         }
 
-        // DoH & MTU
         binding.rowDohServerSetting.setOnClickListener {
             TunnelFeatureDialogs.showDohProviderDialog(requireContext(), viewLifecycleOwner.lifecycleScope) {
                 refreshUiValues()
@@ -291,7 +439,6 @@ class SettingFragment : Fragment() {
             }
         }
 
-        // Mirror & API
         binding.rowSelectMirror.setOnClickListener { showMirrorPickerDialog() }
         binding.btnSyncMirrors.setOnClickListener { syncMirrorIndexFromGithub() }
 
@@ -459,6 +606,7 @@ class SettingFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        engineStatusView = null
         _binding = null
     }
 }
