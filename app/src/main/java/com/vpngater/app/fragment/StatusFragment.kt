@@ -14,13 +14,10 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebViewClient
-import androidx.core.content.edit
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
-import com.bumptech.glide.Glide
 import com.vpngater.app.App
-import com.vpngater.app.R
 import com.vpngater.app.databinding.FragmentStatusBinding
 import com.vpngater.app.utils.AppLogger
 import com.vpngater.app.utils.DataUtil
@@ -31,7 +28,6 @@ import kittoku.osc.preference.OscPrefKey
 import kittoku.osc.service.SstpTrafficSnapshot
 import kittoku.osc.service.SstpVpnService
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -52,15 +48,11 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
     private var isMapLoaded = false
     private var pendingRouteArgs: RouteArgs? = null
-    private var currentCheckIpUrl = "https://ipwho.is/"
+    private var currentCheckIpUrl = "https://ipleak.net"
 
     private var isOpenVpnConnected = false
     private var isSoftEtherConnected = false
     private var isSstpConnected = false
-    private var softEtherAssignedIp: String = ""
-
-    private var sessionGeneration: Long = 0L
-    private var ipLookupJob: Job? = null
 
     private data class RouteArgs(
         val x1: Float,
@@ -85,15 +77,11 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             when (state) {
                 SoftEtherVpnService.STATE_CONNECTED -> {
                     isSoftEtherConnected = true
-                    softEtherAssignedIp = assignedIp
-                    sessionGeneration++
                     updateConnectedUi("CONNECTED • SoftEther", assignedIp)
                 }
                 SoftEtherVpnService.STATE_DISCONNECTED,
                 SoftEtherVpnService.STATE_ERROR -> {
                     isSoftEtherConnected = false
-                    softEtherAssignedIp = ""
-                    sessionGeneration++
                     refreshConnectionSummary()
                 }
             }
@@ -117,7 +105,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (!isAdded || _binding == null) return@OnSharedPreferenceChangeListener
         if (key == OscPrefKey.ROOT_STATE.toString() || key == OscPrefKey.HOME_CONNECTED_IP.toString()) {
-            syncSstpStateFromPrefs()
+            isSstpConnected = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
             refreshConnectionSummary()
         }
     }
@@ -157,7 +145,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentCheckIpUrl)))
         }
 
-        syncSstpStateFromPrefs()
         refreshConnectionSummary()
     }
 
@@ -169,7 +156,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         SoftEtherVpnService.addTrafficListener(softEtherTrafficListener)
         SstpVpnService.addTrafficListener(sstpTrafficListener)
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
-        syncSstpStateFromPrefs()
         refreshConnectionSummary()
     }
 
@@ -184,8 +170,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     }
 
     override fun onDestroyView() {
-        ipLookupJob?.cancel()
-        ipLookupJob = null
         isMapLoaded = false
         super.onDestroyView()
         _binding = null
@@ -201,7 +185,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         if (!isAdded || _binding == null) return
         requireActivity().runOnUiThread {
             isOpenVpnConnected = level == ConnectionStatus.LEVEL_CONNECTED
-            sessionGeneration++
             refreshConnectionSummary()
         }
     }
@@ -225,23 +208,6 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         b.txtUploadSpeed?.text = String.format(Locale.US, "↑ %.1f KB/s", upKbps)
     }
 
-    private fun isAnyVpnActive(): Boolean {
-        return isSstpConnected || isSoftEtherConnected || isOpenVpnConnected
-    }
-
-    private fun syncSstpStateFromPrefs() {
-        val rootActive = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
-        if (!rootActive) {
-            isSstpConnected = false
-            if (!prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").isNullOrEmpty()) {
-                prefs.edit { remove(OscPrefKey.HOME_CONNECTED_IP.toString()) }
-            }
-        } else {
-            val ip = prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
-            isSstpConnected = ip.isNotEmpty() && isSystemVpnActive()
-        }
-    }
-
     private fun isSystemVpnActive(): Boolean {
         return try {
             val cm = requireContext().getSystemService(ConnectivityManager::class.java) ?: return false
@@ -255,43 +221,20 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
     private fun refreshConnectionSummary() {
         val b = _binding ?: return
-        val systemVpnActive = isSystemVpnActive()
-
+        val sstpIp = prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
+        isSstpConnected = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false) || sstpIp.isNotEmpty()
         isOpenVpnConnected = try {
-            VpnStatus.isVPNActive() && systemVpnActive
+            VpnStatus.isVPNActive()
         } catch (_: Exception) {
             false
         }
 
-        if (!systemVpnActive && !isSoftEtherConnected) {
-            isSstpConnected = false
-        }
-
-        val sstpIp = if (isSstpConnected) {
-            prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
-        } else {
-            ""
-        }
-
-        val lastMethod = dataUtil.getStringSetting(DataUtil.LAST_CONNECT_METHOD, "").orEmpty()
         val lastConn = dataUtil.lastVPNConnection
-
         when {
             isSstpConnected -> updateConnectedUi("CONNECTED • MS-SSTP", sstpIp)
-            isSoftEtherConnected -> updateConnectedUi(
-                "CONNECTED • SoftEther",
-                softEtherAssignedIp.ifEmpty { lastConn?.ip.orEmpty() }
-            )
+            isSoftEtherConnected -> updateConnectedUi("CONNECTED • SoftEther", lastConn?.ip.orEmpty())
             isOpenVpnConnected -> updateConnectedUi("CONNECTED • OpenVPN", lastConn?.ip.orEmpty())
-            systemVpnActive && lastConn != null && lastMethod.isNotBlank() -> {
-                val badge = when (lastMethod) {
-                    "sstp" -> "CONNECTED • MS-SSTP"
-                    "softether" -> "CONNECTED • SoftEther"
-                    "openvpn" -> "CONNECTED • OpenVPN"
-                    else -> "CONNECTED • VPN"
-                }
-                updateConnectedUi(badge, lastConn.ip.orEmpty())
-            }
+            isSystemVpnActive() -> updateConnectedUi("CONNECTED • VPN", lastConn?.ip.orEmpty())
             else -> {
                 val localIsp = detectLocalIspFallback()
                 currentCheckIpUrl = "https://ipwho.is/"
@@ -350,26 +293,17 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
     private fun bindCircularFlag(countryCode: String, countryName: String) {
         val b = _binding ?: return
-        val flagView = b.imgFlagCircle ?: return
         val normalized = normalizeCountryCode(countryCode)
-        val lower = normalized.lowercase(Locale.US)
-
+        b.txtNetworkCircleCode?.text = normalized
+        b.txtCountryFlag?.text = countryCodeToFlagEmoji(normalized)
         b.txtConnectedCountry?.text = countryName
+    }
 
-        val resId = resources.getIdentifier("flag_$lower", "drawable", requireContext().packageName)
-        if (resId != 0) {
-            Glide.with(this)
-                .load(resId)
-                .circleCrop()
-                .into(flagView)
-        } else {
-            Glide.with(this)
-                .load("https://flagcdn.com/w160/$lower.png")
-                .circleCrop()
-                .placeholder(R.drawable.bg_node_circle)
-                .error(R.drawable.bg_node_circle)
-                .into(flagView)
-        }
+    private fun countryCodeToFlagEmoji(code: String): String {
+        if (code.length != 2) return "🌐"
+        val first = Character.codePointAt(code, 0) - 0x41 + 0x1F1E6
+        val second = Character.codePointAt(code, 1) - 0x41 + 0x1F1E6
+        return String(Character.toChars(first)) + String(Character.toChars(second))
     }
 
     private fun detectLocalIspFallback(): String {
@@ -472,9 +406,9 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         }
     }
 
-    private fun queryIfconfigCo(): IpLookupResult? {
+    private fun queryIpApiCom(): IpLookupResult? {
         return try {
-            val conn = (URL("https://ifconfig.co/json").openConnection() as HttpURLConnection).apply {
+            val conn = (URL("http://ip-api.com/json/?fields=status,query,isp,org,countryCode").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 3500
                 readTimeout = 3500
                 setRequestProperty("User-Agent", "VPNGATEr-Android")
@@ -482,34 +416,31 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             val body = conn.inputStream.use { it.bufferedReader().readText() }
             conn.disconnect()
             val json = JSONObject(body)
-            val ip = json.optString("ip", "").trim()
+            if (json.optString("status") != "success") return null
+            val ip = json.optString("query", "").trim()
             val isp = normalizeIspLabel(
-                json.optString("asn_org", "").ifBlank { json.optString("hostname", "") }
+                json.optString("isp", "").ifBlank { json.optString("org", "") }
             )
-            val cc = json.optString("country_iso", "ID").trim().ifBlank { "ID" }
-            if (ip.isEmpty() && isp.isEmpty()) null else IpLookupResult(ip, isp, cc, "ifconfig.co")
+            val cc = json.optString("countryCode", "ID").trim().ifBlank { "ID" }
+            if (ip.isEmpty() && isp.isEmpty()) null else IpLookupResult(ip, isp, cc, "ip-api.com")
         } catch (e: Exception) {
-            AppLogger.warn("NET", "ifconfig.co gagal: ${e.message}")
+            AppLogger.warn("NET", "ip-api.com gagal: ${e.message}")
             null
         }
     }
 
     private fun fetchPublicIpInfo(vpnActive: Boolean) {
         if (!isAdded) return
-        val expectedGen = sessionGeneration
         val localIp = detectLocalIpv4()
         val localIsp = detectLocalIspFallback()
         val serverIspFallback = normalizeIspLabel(dataUtil.lastVPNConnection?.operator)
 
-        ipLookupJob?.cancel()
-        ipLookupJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            val candidates = listOfNotNull(queryIpWhoIs(), queryIpApiCo(), queryIfconfigCo())
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val candidates = listOfNotNull(queryIpWhoIs(), queryIpApiCo(), queryIpApiCom())
             val primary = candidates.firstOrNull { it.isp.isNotBlank() } ?: candidates.firstOrNull()
 
             withContext(Dispatchers.Main) {
                 val b = _binding ?: return@withContext
-                if (sessionGeneration != expectedGen || vpnActive != isAnyVpnActive()) return@withContext
-
                 if (vpnActive) {
                     val exitIp = primary?.ip?.ifBlank { "-" } ?: "-"
                     val exitIsp = when {
@@ -523,8 +454,11 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                 } else {
                     val finalIp = primary?.ip?.ifBlank { localIp } ?: localIp
                     val finalIsp = primary?.isp?.ifBlank { localIsp } ?: localIsp
+                    val code = normalizeCountryCode(primary?.countryCode ?: "ID")
                     b.txtClientIp?.text = "Local IP: $finalIp"
                     b.txtClientIsp?.text = "Local ISP: $finalIsp"
+                    bindCircularFlag(code, Locale("", code).displayCountry.ifBlank { "Indonesia" })
+                    updateRouteMap("ID", code, "ID", code, active = false)
                 }
             }
         }
@@ -541,7 +475,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private fun normalizeCountryCode(rawCode: String?): String {
         val cleaned = rawCode.orEmpty().trim().uppercase(Locale.US)
         return when (cleaned) {
-            "", "UNKNOWN", "ZZ" -> "ID"
+            "", "UNKNOWN", "ZZ" -> "JP"
             "UK" -> "GB"
             else -> cleaned.take(2)
         }

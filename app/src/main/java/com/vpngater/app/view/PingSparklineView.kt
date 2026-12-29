@@ -1,4 +1,4 @@
-package com.vpngater.app.views
+package com.vpngater.app.view
 
 import android.content.Context
 import android.graphics.Canvas
@@ -11,61 +11,57 @@ import android.util.AttributeSet
 import android.view.View
 import kotlin.math.max
 
+/**
+ * Grafik mini (sparkline) untuk menampilkan riwayat latensi / ping server secara real-time.
+ */
 class PingSparklineView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
-    private val maxSamples = 28
-    // Indeks 0 = paling lama (kiri), indeks terakhir = sampel terbaru (kanan)
-    private val samples = ArrayDeque<Int>(maxSamples)
-    private var currentColor: Int = Color.parseColor("#34D399")
+    private val maxPoints = 24
+    private val samples = ArrayDeque<Int>(maxPoints)
 
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 4.5f
+        strokeWidth = 4f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
+        color = Color.parseColor("#38BDF8")
     }
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
 
-    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
+    private val baselinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f
+        color = Color.parseColor("#223047")
     }
 
     private val linePath = Path()
     private val fillPath = Path()
 
-    init {
-        repeat(maxSamples) { samples.addLast(0) }
-    }
-
+    /** Menambahkan sampel ping baru dalam milidetik dan menggambar ulang grafik. */
     fun updateFromPingMs(pingMs: Int) {
-        val clamped = when {
-            pingMs <= 0 -> 0
-            else -> pingMs.coerceIn(5, 600)
-        }
-        if (samples.size >= maxSamples) samples.removeFirst()
-        samples.addLast(clamped)
+        val safeVal = pingMs.coerceAtLeast(0)
+        if (samples.size >= maxPoints) samples.removeFirst()
+        samples.addLast(safeVal)
 
-        currentColor = when {
-            pingMs <= 0 -> Color.parseColor("#EF4444")
-            pingMs < 80 -> Color.parseColor("#34D399")
-            pingMs <= 180 -> Color.parseColor("#F59E0B")
+        linePaint.color = when {
+            safeVal == 0 -> Color.parseColor("#EF4444")
+            safeVal < 80 -> Color.parseColor("#34D399")
+            safeVal <= 180 -> Color.parseColor("#F59E0B")
             else -> Color.parseColor("#EF4444")
         }
-        linePaint.color = currentColor
-        dotPaint.color = currentColor
         invalidate()
     }
 
+    /** Menghapus seluruh riwayat ping saat berpindah server. */
     fun reset() {
         samples.clear()
-        repeat(maxSamples) { samples.addLast(0) }
         invalidate()
     }
 
@@ -73,56 +69,50 @@ class PingSparklineView @JvmOverloads constructor(
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
-        if (w <= 4f || h <= 4f || samples.size < 2) return
+        if (w <= 0f || h <= 0f) return
 
         val padTop = 6f
-        val padBottom = 5f
-        val usableH = (h - padTop - padBottom).coerceAtLeast(1f)
-        val baseY = h - padBottom
+        val padBottom = 6f
+        val usableH = h - padTop - padBottom
+        if (usableH <= 0f) return
 
-        val maxSample = max(80, samples.maxOrNull() ?: 80)
-        val scaleMax = (maxSample * 1.15f).coerceAtLeast(90f)
+        canvas.drawLine(0f, h - padBottom, w, h - padBottom, baselinePaint)
+
+        if (samples.size < 2) return
+
+        val maxVal = max(120, samples.maxOrNull() ?: 120).toFloat()
+        val stepX = w / (maxPoints - 1).coerceAtLeast(1)
+        val startOffset = maxPoints - samples.size
 
         linePath.reset()
         fillPath.reset()
 
-        val stepX = w / (samples.size - 1).toFloat()
-        var lastX = 0f
-        var lastY = baseY
-
         samples.forEachIndexed { index, value ->
-            val x = index * stepX
-            val ratio = (value.coerceAtLeast(0) / scaleMax).coerceIn(0f, 1f)
-            val y = baseY - (ratio * usableH)
-
+            val x = (startOffset + index) * stepX
+            val normalized = (value / maxVal).coerceIn(0f, 1f)
+            val y = (h - padBottom) - (normalized * usableH)
             if (index == 0) {
                 linePath.moveTo(x, y)
-                fillPath.moveTo(x, baseY)
+                fillPath.moveTo(x, h - padBottom)
                 fillPath.lineTo(x, y)
             } else {
-                val prevX = (index - 1) * stepX
-                val prevRatio = (samples.elementAt(index - 1).coerceAtLeast(0) / scaleMax).coerceIn(0f, 1f)
-                val prevY = baseY - (prevRatio * usableH)
-                val midX = (prevX + x) * 0.5f
-                linePath.cubicTo(midX, prevY, midX, y, x, y)
-                fillPath.cubicTo(midX, prevY, midX, y, x, y)
+                linePath.lineTo(x, y)
+                fillPath.lineTo(x, y)
             }
-            lastX = x
-            lastY = y
+            if (index == samples.size - 1) {
+                fillPath.lineTo(x, h - padBottom)
+                fillPath.close()
+            }
         }
 
-        fillPath.lineTo(lastX, baseY)
-        fillPath.close()
-
-        val alphaColor = Color.argb(68, Color.red(currentColor), Color.green(currentColor), Color.blue(currentColor))
+        val alphaColor = (linePaint.color and 0x00FFFFFF) or 0x33000000
         fillPaint.shader = LinearGradient(
-            0f, padTop, 0f, baseY,
+            0f, padTop, 0f, h - padBottom,
             alphaColor, Color.TRANSPARENT,
             Shader.TileMode.CLAMP
         )
 
         canvas.drawPath(fillPath, fillPaint)
         canvas.drawPath(linePath, linePaint)
-        canvas.drawCircle(lastX, lastY, 5.5f, dotPaint)
     }
 }
