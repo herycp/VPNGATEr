@@ -9,13 +9,14 @@ import com.vpngater.app.App.Companion.instance
 import com.vpngater.app.R
 import com.vpngater.app.utils.DataUtil
 import java.text.DecimalFormat
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
  * Created by dongh on 14/01/2018.
  */
 class VPNGateConnection : Parcelable {
-    //HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,NumVpnSessions,Uptime,TotalUsers,TotalTraffic,logType,Operator,Message,OpenVPN_ConfigData_Base64
+    // HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,NumVpnSessions,Uptime,TotalUsers,TotalTraffic,logType,Operator,Message,OpenVPN_ConfigData_Base64
     var hostName: String? = null
     var ip: String? = null
     var score = 0
@@ -37,6 +38,12 @@ class VPNGateConnection : Parcelable {
     private var isSSTPSupport = 0
     var seTcpPort = 0
     var seUdpPort = 0
+
+    /**
+     * True jika metadata protokol (L2TP/SSTP/SoftEther) benar-benar berasal dari kolom CSV tambahan (>15 kolom),
+     * bukan tebakan dari API resmi /api/iphone/ yang hanya berisi 15 kolom.
+     */
+    var hasExplicitProtocolMeta: Boolean = false
 
     val isUdpOnly: Boolean
         get() = seTcpPort <= 0 && seUdpPort > 0
@@ -63,9 +70,10 @@ class VPNGateConnection : Parcelable {
         isSSTPSupport = `in`.readInt()
         seTcpPort = `in`.readInt()
         seUdpPort = `in`.readInt()
+        hasExplicitProtocolMeta = `in`.readInt() == 1
     }
 
-    //Empty constructor
+    // Empty constructor
     constructor()
 
     override fun writeToParcel(out: Parcel, flags: Int) {
@@ -90,43 +98,48 @@ class VPNGateConnection : Parcelable {
         out.writeInt(isSSTPSupport)
         out.writeInt(seTcpPort)
         out.writeInt(seUdpPort)
+        out.writeInt(if (hasExplicitProtocolMeta) 1 else 0)
     }
 
     private fun decodeBase64(base64str: String): String? {
-        try {
-            val plainBytes = Base64.decode(base64str, Base64.DEFAULT)
-            return String(plainBytes)
+        return try {
+            val plainBytes = Base64.decode(base64str.trim(), Base64.DEFAULT)
+            String(plainBytes, Charsets.UTF_8)
         } catch (e: Exception) {
             e.printStackTrace()
+            null
         }
-        return null
     }
 
     val calculateHostName: String
         get() {
-            val name = hostName ?: ""
-            return if (name.endsWith(".opengw.net")) name else "$name.opengw.net"
+            val name = hostName?.trim()?.trimEnd('.').orEmpty()
+            if (name.isEmpty()) return ip.orEmpty()
+            return if (name.endsWith(".opengw.net", ignoreCase = true)) name else "$name.opengw.net"
         }
 
     val scoreAsString: String
         get() = score.toString()
 
     val pingAsString: String
-        get() = ping.toString() + ""
+        get() = ping.toString()
 
     val numVpnSessionAsString: String
-        get() = numVpnSession.toString() + ""
+        get() = numVpnSession.toString()
 
     fun setOperatorString(operator: String) {
-        var loperator = operator
-        loperator = loperator.replace("'s owner", "")
-        this.operator = loperator
+        this.operator = operator.replace("'s owner", "")
     }
 
     fun getOpenVpnConfigDataString(): String? {
         var openVpnConfigDataTmp = openVpnConfigData ?: return null
-        if (instance!!.dataUtil!!.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false) && !ip.isNullOrEmpty()) {
-            openVpnConfigDataTmp = openVpnConfigDataTmp.replace(ip!!, calculateHostName)
+        val useDomain = instance?.dataUtil?.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false) == true
+        val curIp = ip?.trim().orEmpty()
+        if (useDomain && curIp.isNotEmpty() && calculateHostName.isNotEmpty()) {
+            val remoteRegex = Regex("""(?m)^(remote\s+)${Regex.escape(curIp)}(\s+\d+.*)""")
+            openVpnConfigDataTmp = remoteRegex.replace(openVpnConfigDataTmp) { m ->
+                "${m.groupValues[1]}$calculateHostName${m.groupValues[2]}"
+            }
         }
         return openVpnConfigDataTmp
     }
@@ -137,7 +150,8 @@ class VPNGateConnection : Parcelable {
     }
 
     /**
-     * Ekstrak protokol & port asli dari isi konfigurasi .ovpn ketika API resmi hanya mengembalikan 15 kolom
+     * Ekstrak protokol & port OpenVPN asli dari isi konfigurasi .ovpn tanpa memalsukan
+     * seTcpPort=443, seUdpPort=443, atau isSSTPSupport=1.
      */
     private fun parseProtocolsFromOvpnConfig() {
         val config = openVpnConfigData ?: return
@@ -146,15 +160,19 @@ class VPNGateConnection : Parcelable {
 
         for (rawLine in config.lines()) {
             val line = rawLine.trim()
-            if (line.startsWith("proto ", ignoreCase = true)) {
-                val parts = line.split("\\s+".toRegex())
-                if (parts.size >= 2) {
-                    detectedProto = parts[1].lowercase()
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith(";")) continue
+            val parts = line.split(Regex("""\s+"""))
+            when (parts[0].lowercase(Locale.US)) {
+                "proto" -> {
+                    parts.getOrNull(1)?.lowercase(Locale.US)?.let { detectedProto = it }
                 }
-            } else if (line.startsWith("remote ", ignoreCase = true)) {
-                val parts = line.split("\\s+".toRegex())
-                if (parts.size >= 3) {
-                    detectedPort = parts[2].toIntOrNull() ?: 0
+                "remote" -> {
+                    detectedPort = parts.getOrNull(2)?.toIntOrNull() ?: detectedPort
+                    parts.getOrNull(3)?.lowercase(Locale.US)?.let { remoteProto ->
+                        if (remoteProto.startsWith("udp") || remoteProto.startsWith("tcp")) {
+                            detectedProto = remoteProto
+                        }
+                    }
                 }
             }
         }
@@ -166,29 +184,28 @@ class VPNGateConnection : Parcelable {
                 if (tcpPort == 0) tcpPort = detectedPort
             }
         }
-
-        // Semua server VPN Gate menjalankan SoftEther Engine (HTTPS/TCP 443 & UDP NAT-T) serta MS-SSTP (443)
-        if (seTcpPort == 0) {
-            seTcpPort = 443
-        }
-        if (seUdpPort == 0) {
-            seUdpPort = 443
-        }
-        if (isSSTPSupport == 0) {
-            isSSTPSupport = 1
-        }
     }
 
     val openVpnConfigDataUdp: String?
         get() {
             var openVpnConfigDataUdp = openVpnConfigData ?: return null
+            val curIp = ip?.trim().orEmpty()
             if (this.tcpPort > 0 && this.udpPort > 0) {
-                openVpnConfigDataUdp = openVpnConfigDataUdp
-                    .replace("proto tcp", "proto udp")
-                    .replace("remote $ip $tcpPort", "remote $ip $udpPort")
+                openVpnConfigDataUdp = Regex("""(?m)^proto\s+tcp\S*""")
+                    .replace(openVpnConfigDataUdp, "proto udp")
+                if (curIp.isNotEmpty()) {
+                    val remoteRegex = Regex("""(?m)^(remote\s+)${Regex.escape(curIp)}(\s+)$tcpPort\b""")
+                    openVpnConfigDataUdp = remoteRegex.replace(openVpnConfigDataUdp) { m ->
+                        "${m.groupValues[1]}$curIp${m.groupValues[2]}$udpPort"
+                    }
+                }
             }
-            if (instance!!.dataUtil!!.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false) && !ip.isNullOrEmpty()) {
-                openVpnConfigDataUdp = openVpnConfigDataUdp.replace(ip!!, calculateHostName)
+            val useDomain = instance?.dataUtil?.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false) == true
+            if (useDomain && curIp.isNotEmpty() && calculateHostName.isNotEmpty()) {
+                val remoteRegex = Regex("""(?m)^(remote\s+)${Regex.escape(curIp)}(\s+\d+.*)""")
+                openVpnConfigDataUdp = remoteRegex.replace(openVpnConfigDataUdp) { m ->
+                    "${m.groupValues[1]}$calculateHostName${m.groupValues[2]}"
+                }
             }
             return openVpnConfigDataUdp
         }
@@ -228,13 +245,11 @@ class VPNGateConnection : Parcelable {
         return df.format(value)
     }
 
-    override fun describeContents(): Int {
-        return 0
-    }
+    override fun describeContents(): Int = 0
 
     fun toVPNGateItem(): VPNGateItem {
         return VPNGateItem(
-            hostName = this.hostName!!,
+            hostName = this.hostName.orEmpty(),
             ip = this.ip,
             score = this.score,
             ping = this.ping,
@@ -251,7 +266,8 @@ class VPNGateConnection : Parcelable {
             openVpnConfigData = this.openVpnConfigData,
             tcpPort = this.tcpPort,
             udpPort = this.udpPort,
-            isL2TPSupport = this.isL2TPSupport(),
+            // Simpan dukungan L2TP asli dari server agar tidak hilang di Android 13+ (dibutuhkan Built-in L2TP/IPsec)
+            isL2TPSupport = this.isL2tpSupportedOnServer(),
             isSSTPSupport = this.isSSTPSupport(),
             seTcpPort = this.seTcpPort,
             seUdpPort = this.seUdpPort
@@ -280,6 +296,10 @@ class VPNGateConnection : Parcelable {
         isSSTPSupport = if (vpnGateItem.isSSTPSupport) 1 else 0
         seTcpPort = vpnGateItem.seTcpPort
         seUdpPort = vpnGateItem.seUdpPort
+        hasExplicitProtocolMeta = vpnGateItem.isSSTPSupport ||
+            vpnGateItem.isL2TPSupport ||
+            vpnGateItem.seTcpPort > 0 ||
+            vpnGateItem.seUdpPort > 0
         parseProtocolsFromOvpnConfig()
         return this
     }
@@ -288,33 +308,45 @@ class VPNGateConnection : Parcelable {
         get() = this.getName(false)
 
     fun getName(useUdp: Boolean, useSoftEther: Boolean = false): String {
-        var address = ip
-        if (instance!!.dataUtil!!.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)) {
-            address = calculateHostName
-        }
-        if (instance!!.dataUtil!!.getBooleanSetting(DataUtil.INCLUDE_UDP_SERVER, true)) {
+        val useDomain = instance?.dataUtil?.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false) == true
+        val includeUdp = instance?.dataUtil?.getBooleanSetting(DataUtil.INCLUDE_UDP_SERVER, true) ?: true
+        val address = if (useDomain) calculateHostName else ip.orEmpty()
+        val label = countryLong?.takeIf { it.isNotBlank() } ?: address
+        if (includeUdp) {
             val tcp = if (useSoftEther && seTcpPort > 0) seTcpPort else tcpPort
             val udp = if (useSoftEther && seUdpPort > 0) seUdpPort else udpPort
             if (tcp == 0 && udp == 0) {
-                return String.format("%s[%s]", countryLong, address)
+                return String.format("%s[%s]", label, address)
             }
             val portStr = if (useUdp || tcp == 0) {
                 "UDP:$udp"
             } else {
                 "TCP:$tcp"
             }
-            return String.format("%s[%s][%s]", countryLong, address, portStr)
+            return String.format("%s[%s][%s]", label, address, portStr)
         }
-        return String.format("%s[%s]", countryLong, address)
+        return String.format("%s[%s]", label, address)
     }
 
+    /** Dukungan L2TP asli pada server (independen dari versi Android — dipakai Built-in L2TP/IPsec). */
+    fun isL2tpSupportedOnServer(): Boolean = isL2TPSupport == 1
+
+    /** Tetap kompatibel dengan panduan sistem L2TP bawaan Android (< Android 13). */
     fun isL2TPSupport(): Boolean {
         return isL2TPSupport == 1 && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
     }
 
-    fun isSSTPSupport(): Boolean {
-        return isSSTPSupport == 1
-    }
+    /** True hanya jika server terverifikasi mendukung MS-SSTP. */
+    fun isSSTPSupport(): Boolean = isSSTPSupport == 1
+
+    /** True jika server terverifikasi mendukung SSTP atau belum ada kolom metadata (API 15 kolom). */
+    fun isSstpCandidate(): Boolean = isSSTPSupport == 1 || !hasExplicitProtocolMeta
+
+    /** True jika server memiliki port SoftEther atau belum ada kolom metadata (API 15 kolom). */
+    fun isSoftEtherCandidate(): Boolean = seTcpPort > 0 || seUdpPort > 0 || !hasExplicitProtocolMeta
+
+    /** Port SSTP efektif (menggunakan seTcpPort asli bila tersedia, fallback 443 saat mencoba server 15 kolom). */
+    fun effectiveSstpPort(): Int = if (seTcpPort > 0) seTcpPort else 443
 
     companion object {
         @JvmField
@@ -329,53 +361,53 @@ class VPNGateConnection : Parcelable {
                 }
             }
 
-        fun fromCsv(csvLine: String): VPNGateConnection? {
-            val properties =
-                csvLine.split(",".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()
-            try {
-                var index = 0
-                val vpnGateConnection = VPNGateConnection()
-                vpnGateConnection.hostName = properties[index++]
-                vpnGateConnection.ip = properties[index++]
-                vpnGateConnection.score = properties[index++].toInt()
-                vpnGateConnection.ping = properties[index++].toInt()
-                vpnGateConnection.speed = properties[index++].toInt()
-                vpnGateConnection.countryLong = properties[index++]
-                vpnGateConnection.countryShort = properties[index++]
-                vpnGateConnection.numVpnSession = properties[index++].toInt()
-                vpnGateConnection.uptime = properties[index++].toInt()
-                vpnGateConnection.totalUser = properties[index++].toInt()
-                vpnGateConnection.totalTraffic = properties[index++].toLong()
-                vpnGateConnection.logType = properties[index++]
-                vpnGateConnection.setOperatorString(properties[index++])
-                vpnGateConnection.message = properties[index++]
+        private fun String.toSafeInt(minValue: Long = 0L): Int =
+            this.trim().toLongOrNull()?.coerceIn(minValue, Int.MAX_VALUE.toLong())?.toInt() ?: 0
 
-                // Parse extra columns first if available, before decoding ovpn config
-                val ovpnBase64 = properties[index]
-                if (instance!!.dataUtil!!.getBooleanSetting(
-                        DataUtil.INCLUDE_UDP_SERVER,
-                        true
-                    ) && properties.size >= index + 2
-                ) {
-                    vpnGateConnection.tcpPort = properties[++index].toIntOrNull() ?: 0
-                    vpnGateConnection.udpPort = properties[++index].toIntOrNull() ?: 0
-                    if (properties.size > index + 1) {
-                        vpnGateConnection.isL2TPSupport = properties[++index].toIntOrNull() ?: 0
+        private fun String.toSafeLong(): Long =
+            this.trim().toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+
+        fun fromCsv(csvLine: String): VPNGateConnection? {
+            val cleanedLine = csvLine.trimEnd('\r', '\n')
+            val properties = cleanedLine.split(",").dropLastWhile { it.isEmpty() }
+            if (properties.size < 15) return null
+            return try {
+                val c = VPNGateConnection()
+                c.hostName = properties[0].trim()
+                c.ip = properties[1].trim()
+                c.score = properties[2].toSafeInt()
+                c.ping = properties[3].toSafeInt(minValue = -1L)
+                c.speed = properties[4].toSafeInt()
+                c.countryLong = properties[5].trim()
+                c.countryShort = properties[6].trim()
+                c.numVpnSession = properties[7].toSafeInt()
+                c.uptime = properties[8].toSafeInt()
+                c.totalUser = properties[9].toSafeInt()
+                c.totalTraffic = properties[10].toSafeLong()
+                c.logType = properties[11].trim()
+                c.setOperatorString(properties[12].trim())
+                c.message = properties[13].trim()
+
+                val ovpnBase64 = properties[14]
+                if (properties.size > 15) {
+                    c.tcpPort = properties.getOrNull(15)?.trim()?.toIntOrNull() ?: 0
+                    c.udpPort = properties.getOrNull(16)?.trim()?.toIntOrNull() ?: 0
+                    c.isL2TPSupport = properties.getOrNull(17)?.trim()?.toIntOrNull() ?: 0
+                    val sstpRaw = properties.getOrNull(18)?.trim()?.toIntOrNull()
+                    if (sstpRaw != null) {
+                        c.hasExplicitProtocolMeta = true
+                        c.isSSTPSupport = sstpRaw
                     }
-                    if (properties.size > index + 1) {
-                        vpnGateConnection.isSSTPSupport = properties[++index].toIntOrNull() ?: 1
-                    }
-                    if (properties.size > index + 1) {
-                        vpnGateConnection.seTcpPort = properties[++index].toIntOrNull() ?: 443
-                    }
-                    if (properties.size > index + 1) {
-                        vpnGateConnection.seUdpPort = properties[++index].toIntOrNull() ?: 443
-                    }
+                    c.seTcpPort = properties.getOrNull(19)?.trim()?.toIntOrNull() ?: 0
+                    c.seUdpPort = properties.getOrNull(20)?.trim()?.toIntOrNull() ?: 0
+                } else {
+                    c.hasExplicitProtocolMeta = false
                 }
-                vpnGateConnection.setOpenVpnConfigDataString(ovpnBase64)
-                return vpnGateConnection
+
+                c.setOpenVpnConfigDataString(ovpnBase64)
+                c
             } catch (_: Exception) {
-                return null
+                null
             }
         }
     }
