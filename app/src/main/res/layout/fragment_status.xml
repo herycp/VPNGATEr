@@ -4,39 +4,36 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#0B1120"
-    android:clipToPadding="false"
-    android:fillViewport="true"
-    android:paddingBottom="28dp">
+    android:fillViewport="true">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingStart="16dp"
-        android:paddingTop="16dp"
-        android:paddingEnd="16dp">
+        android:padding="16dp">
 
-        <!-- Hero Status Card -->
+        <!-- Kartu Status Koneksi & Detail Server -->
         <androidx.cardview.widget.CardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
+            android:layout_marginBottom="14dp"
             app:cardBackgroundColor="#131C31"
-            app:cardCornerRadius="18dp"
+            app:cardCornerRadius="16dp"
             app:cardElevation="0dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="18dp">
+                android:padding="16dp">
 
-                <!-- Top Bar: Switch + Status Badge + Check IP -->
+                <!-- Baris Atas: Saklar + Status/Protokol + Tombol Check IP -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:orientation="horizontal"
+                    android:paddingBottom="14dp">
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/switchConnectionIndicator"
@@ -48,11 +45,9 @@
                         android:id="@+id/txtStatusBadge"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="10dp"
-                        android:layout_marginEnd="8dp"
+                        android:layout_marginStart="8dp"
                         android:layout_weight="1"
                         android:ellipsize="end"
-                        android:letterSpacing="0.04"
                         android:maxLines="1"
                         android:text="DISCONNECTED"
                         android:textColor="#94A3B8"
@@ -62,65 +57,70 @@
                     <Button
                         android:id="@+id/btnCheckIp"
                         android:layout_width="wrap_content"
-                        android:layout_height="34dp"
+                        android:layout_height="36dp"
                         android:backgroundTint="#1E293B"
-                        android:minWidth="0dp"
-                        android:paddingStart="12dp"
-                        android:paddingEnd="12dp"
+                        android:paddingHorizontal="14dp"
                         android:text="Check IP"
                         android:textAllCaps="false"
-                        android:textColor="#38BDF8"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                        android:textColor="#22D3EE"
+                        android:textSize="12sp" />
                 </LinearLayout>
 
-                <!-- Baris 2: Lingkaran Bendera (di bawahnya Nama Negara center) + Detail Server -->
+                <!-- Konten Utama: Kiri Lingkaran & Bendera | Kanan Info -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:gravity="top"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <LinearLayout
-                        android:layout_width="96dp"
+                        android:layout_width="92dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="14dp"
                         android:gravity="center_horizontal"
                         android:orientation="vertical">
 
                         <FrameLayout
-                            android:layout_width="78dp"
-                            android:layout_height="78dp"
-                            android:background="@drawable/bg_node_circle"
-                            android:clipToOutline="true"
-                            android:padding="2dp">
+                            android:layout_width="68dp"
+                            android:layout_height="68dp"
+                            android:background="@drawable/bg_node_circle">
 
-                            <ImageView
-                                android:id="@+id/imgFlagCircle"
-                                android:layout_width="match_parent"
-                                android:layout_height="match_parent"
-                                android:contentDescription="Bendera negara"
-                                android:scaleType="centerCrop" />
+                            <TextView
+                                android:id="@+id/txtNetworkCircleCode"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_gravity="center"
+                                android:text="ID"
+                                android:textColor="#F8FAFC"
+                                android:textSize="22sp"
+                                android:textStyle="bold" />
                         </FrameLayout>
 
                         <TextView
-                            android:id="@+id/txtConnectedCountry"
-                            android:layout_width="match_parent"
+                            android:id="@+id/txtCountryFlag"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
+                            android:layout_marginTop="6dp"
+                            android:text="🇮🇩"
+                            android:textSize="18sp" />
+
+                        <TextView
+                            android:id="@+id/txtConnectedCountry"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:ellipsize="end"
                             android:gravity="center"
                             android:maxLines="2"
                             android:text="Indonesia"
-                            android:textAlignment="center"
-                            android:textColor="#F8FAFC"
-                            android:textSize="15sp"
+                            android:textColor="#E2E8F0"
+                            android:textSize="12sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="14dp"
                         android:layout_weight="1"
                         android:orientation="vertical">
 
@@ -128,119 +128,109 @@
                             android:id="@+id/txtServerHost"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:ellipsize="end"
                             android:maxLines="2"
                             android:text="Server: -"
-                            android:textColor="#E2E8F0"
-                            android:textSize="13sp" />
+                            android:textColor="#F8FAFC"
+                            android:textSize="14sp" />
 
                         <TextView
                             android:id="@+id/txtRemoteIp"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:maxLines="1"
                             android:text="Remote IP: -"
                             android:textColor="#CBD5E1"
-                            android:textSize="13sp" />
+                            android:textSize="14sp" />
 
                         <TextView
                             android:id="@+id/txtServerIsp"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
+                            android:ellipsize="end"
                             android:maxLines="2"
-                            android:text="Server ISP: -"
-                            android:textColor="#94A3B8"
-                            android:textSize="12sp" />
+                            android:text="ISP: -"
+                            android:textColor="#CBD5E1"
+                            android:textSize="14sp" />
 
                         <TextView
                             android:id="@+id/txtPingScore"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:maxLines="1"
                             android:text="Ping: - • Score: -"
                             android:textColor="#94A3B8"
-                            android:textSize="12sp" />
+                            android:textSize="13sp" />
                     </LinearLayout>
                 </LinearLayout>
 
+                <!-- Divider -->
                 <View
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
-                    android:layout_marginTop="14dp"
-                    android:layout_marginBottom="10dp"
+                    android:layout_marginVertical="12dp"
                     android:background="#1E293B" />
 
-                <!-- Baris 3: Full-width & rata tengah -->
+                <!-- Client IP & ISP Publik -->
                 <TextView
                     android:id="@+id/txtClientIp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center"
-                    android:text="Local IP: -"
-                    android:textAlignment="center"
+                    android:text="Client IP: -"
                     android:textColor="#38BDF8"
-                    android:textSize="13sp"
+                    android:textSize="14sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/txtClientIsp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:ellipsize="end"
+                    android:layout_marginTop="2dp"
                     android:gravity="center"
-                    android:maxLines="2"
-                    android:text="Local ISP: -"
-                    android:textAlignment="center"
+                    android:text="Client ISP: Mendeteksi..."
                     android:textColor="#94A3B8"
-                    android:textSize="12sp" />
+                    android:textSize="13sp" />
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
-        <!-- Route Map Section -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:layout_marginBottom="8dp"
-            android:letterSpacing="0.06"
-            android:text="RUTE NODE"
-            android:textColor="#38BDF8"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
+        <!-- Kartu Peta Rute Node -->
         <androidx.cardview.widget.CardView
             android:layout_width="match_parent"
-            android:layout_height="190dp"
-            android:layout_marginBottom="16dp"
-            app:cardBackgroundColor="#131C31"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            app:cardBackgroundColor="#0B121D"
             app:cardCornerRadius="16dp"
             app:cardElevation="0dp">
 
-            <WebView
-                android:id="@+id/webviewRouteMap"
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="#131C31" />
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="RUTE NODE"
+                    android:textColor="#38BDF8"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <WebView
+                    android:id="@+id/webviewRouteMap"
+                    android:layout_width="match_parent"
+                    android:layout_height="185dp" />
+            </LinearLayout>
         </androidx.cardview.widget.CardView>
 
-        <!-- Traffic Graph Section -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:layout_marginBottom="8dp"
-            android:letterSpacing="0.06"
-            android:text="TRAFIK JARINGAN"
-            android:textColor="#34D399"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
+        <!-- Kartu Grafik Trafik Real-Time -->
         <androidx.cardview.widget.CardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginBottom="20dp"
             app:cardBackgroundColor="#131C31"
             app:cardCornerRadius="16dp"
             app:cardElevation="0dp">
@@ -249,36 +239,23 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="14dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="12dp"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:orientation="horizontal"
+                    android:paddingBottom="8dp">
 
-                    <LinearLayout
+                    <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Real-Time Traffic"
-                            android:textColor="#F8FAFC"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Live-Line Throughput"
-                            android:textColor="#94A3B8"
-                            android:textSize="11sp" />
-                    </LinearLayout>
+                        android:text="TRAFIK REAL-TIME"
+                        android:textColor="#38BDF8"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/txtDownloadSpeed"
@@ -287,7 +264,7 @@
                         android:layout_marginEnd="12dp"
                         android:text="↓ 0.0 KB/s"
                         android:textColor="#22D3EE"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -296,7 +273,7 @@
                         android:layout_height="wrap_content"
                         android:text="↑ 0.0 KB/s"
                         android:textColor="#34D399"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
