@@ -294,7 +294,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
     private fun bindCircularFlag(countryCode: String) {
         val b = _binding ?: return
-        val flagView = b.imgFlagCircle
+        val flagView = b.imgFlagCircle ?: return
         val normalized = normalizeCountryCode(countryCode)
         val lower = normalized.lowercase(Locale.US)
 
