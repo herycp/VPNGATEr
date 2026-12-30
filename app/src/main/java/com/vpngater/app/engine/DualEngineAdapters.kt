@@ -25,7 +25,6 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-// Fix: tambahkan AtomicInteger dan AtomicReference untuk mengganti @Volatile pada variabel lokal
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -164,7 +163,6 @@ internal object TrustAllSsl {
     }
 }
 
-/** Abstraksi transport TLS yang seragam untuk SSLSocket maupun SSLEngine (ClientHello fragmentation). */
 private interface TlsChannel {
     val input: InputStream
     val output: OutputStream
@@ -186,10 +184,6 @@ private class SocketTlsChannel(private val ssl: SSLSocket) : TlsChannel {
     override fun close() { runCatching { ssl.close() } }
 }
 
-/**
- * Transport TLS berbasis SSLEngine di atas raw Socket agar dapat memecah (fragment)
- * paket ClientHello ke dalam potongan TCP kecil (bypass DPI / server SoftEther lama).
- */
 private class FragmentedEngineTlsChannel(
     private val raw: Socket,
     private val engine: SSLEngine,
@@ -224,9 +218,7 @@ private class FragmentedEngineTlsChannel(
                     }
                     status = r.handshakeStatus
                 }
-                SSLEngineResult.HandshakeStatus.NEED_UNWRAP -> {
-                    status = unwrapStep(tmpApp)
-                }
+                SSLEngineResult.HandshakeStatus.NEED_UNWRAP -> status = unwrapStep(tmpApp)
                 SSLEngineResult.HandshakeStatus.NEED_TASK -> {
                     while (true) {
                         val t = engine.delegatedTask ?: break
@@ -250,9 +242,7 @@ private class FragmentedEngineTlsChannel(
                     val n = rawIn.read(tmp)
                     if (n < 0) throw IOException("Connection closed by peer")
                     if (n > 0) {
-                        if (netInBuf.remaining() < n) {
-                            throw IOException("Buffer TLS penuh")
-                        }
+                        if (netInBuf.remaining() < n) throw IOException("Buffer TLS penuh")
                         netInBuf.put(tmp, 0, n)
                     }
                 }
@@ -268,7 +258,6 @@ private class FragmentedEngineTlsChannel(
             rawOut.flush()
             return
         }
-        // Kirim header TLS record (5 byte) terpisah lalu pecah payload ClientHello
         rawOut.write(bytes, 0, 5)
         rawOut.flush()
         Thread.sleep(10)
@@ -354,13 +343,6 @@ private class FragmentedEngineTlsChannel(
     }
 }
 
-/**
- * Engine MS-SSTP Pure Kotlin penuh:
- * - Matriks fallback TLS (TLSv1.2 compact cipher, ClientHello Fragmentation via SSLEngine,
- *   SNI on/off, TLSv1.3+1.2, legacy TLSv1.1/1.0) untuk mengatasi "Connection closed by peer"
- * - SSTP_DUPLEX_POST -> CALL_CONNECT_REQUEST -> CALL_CONNECT_ACK -> PppEngine (PAP/CHAP/MS-CHAPv2/IPCP)
- * - SSTP_MSG_CALL_CONNECTED dengan CertHash & CompoundMAC nyata (MS-SSTP §3.2.5.1)
- */
 class AltSstpEngine(
     private val cfg: AltEngineConfig,
     private val log: VpnLogger,
@@ -488,13 +470,7 @@ class AltSstpEngine(
                 }
                 log.i("SSTP-Alt: HTTP Duplex OK ($statusLine), mengirim CALL_CONNECT_REQUEST...")
 
-                val callConnect = byteArrayOf(
-                    0x10, 0x01, 0x00, 0x0E,
-                    0x00, 0x01, // CALL_CONNECT_REQUEST
-                    0x00, 0x01,
-                    0x00, 0x01, 0x00, 0x06,
-                    0x00, 0x01 // PPP
-                )
+                val callConnect = byteArrayOf(0x10, 0x01, 0x00, 0x0E, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x06, 0x00, 0x01)
                 synchronized(writeLock) {
                     tls.output.write(callConnect)
                     tls.output.flush()
@@ -510,18 +486,16 @@ class AltSstpEngine(
             }
         }
         throw IOException(
-            "SSTP-Alt gagal semua profil TLS (${lastErr?.message}). " +
-                "Jika server reset segera setelah ClientHello, kemungkinan port 443 server ini menolak SSTP atau diblokir DPI ISP — coba server lain atau aktifkan Upstream Proxy.",
+            "SSTP-Alt gagal semua profil TLS (${lastErr?.message}).",
             lastErr
         )
     }
 
     private fun runSstpAndPppLoop(tls: TlsChannel, serverAddr: InetAddress, usedSni: String?): NegotiatedInfo {
         val ready = CountDownLatch(1)
-        // Fix: gunakan AtomicReference/AtomicInteger menggantikan @Volatile pada variabel lokal
         val result = AtomicReference<NegotiatedInfo?>(null)
         val pppErr = AtomicReference<String?>(null)
-        val hashProto = AtomicInteger(2) // 2=SHA-256, 1=SHA-1
+        val hashProto = AtomicInteger(2)
         val serverNonce = AtomicReference<ByteArray>(ByteArray(32))
         val input = DataInputStream(tls.input)
 
@@ -568,7 +542,7 @@ class AltSstpEngine(
                     if (isCtl) {
                         val msgType = if (n >= 2) ((buf[0].toInt() and 0xFF) shl 8) or (buf[1].toInt() and 0xFF) else -1
                         when (msgType) {
-                            0x0002 -> { // CALL_CONNECT_ACK -> parse CRYPTO_BINDING_REQ
+                            0x0002 -> {
                                 val numAttrs = if (n >= 4) ((buf[2].toInt() and 0xFF) shl 8) or (buf[3].toInt() and 0xFF) else 0
                                 var off = 4
                                 repeat(numAttrs) {
@@ -585,10 +559,8 @@ class AltSstpEngine(
                                 log.i("SSTP-Alt: CALL_CONNECT_ACK diterima, memulai PppEngine (hashProto=${hashProto.get()})...")
                                 enginePpp.start()
                             }
-                            0x0009 -> sendSstpControl(0x000A) // ECHO_REQUEST -> ECHO_RESPONSE
-                            0x0005, 0x0006 -> { // CALL_ABORT / CALL_DISCONNECT
-                                throw IOException("Server memutus panggilan SSTP (msgType=$msgType)")
-                            }
+                            0x0009 -> sendSstpControl(0x000A)
+                            0x0005, 0x0006 -> throw IOException("Server memutus panggilan SSTP (msgType=$msgType)")
                         }
                     } else {
                         var off = 0
@@ -626,7 +598,6 @@ class AltSstpEngine(
         return finalInfo
     }
 
-    /** Membangun & mengirim SSTP_MSG_CALL_CONNECTED sesuai MS-SSTP §2.2.7 & §3.2.5.1. */
     private fun sendCallConnected(hashProto: Int, nonce32: ByteArray, peerCertDer: ByteArray?, hlak32: ByteArray) {
         val os = outStream ?: return
         val digestAlg = if (hashProto == 2) "SHA-256" else "SHA-1"
@@ -640,33 +611,27 @@ class AltSstpEngine(
         }
 
         val pkt = ByteArray(112)
-        pkt[0] = 0x10; pkt[1] = 0x01; pkt[2] = 0x00; pkt[3] = 0x70 // Len = 112
-        pkt[4] = 0x00; pkt[5] = 0x04 // MsgType = CALL_CONNECTED
-        pkt[6] = 0x00; pkt[7] = 0x01 // NumAttributes = 1
-        pkt[8] = 0x00; pkt[9] = 0x03 // AttrID = CRYPTO_BINDING (3)
-        pkt[10] = 0x00; pkt[11] = 0x68 // AttrLen = 104
+        pkt[0] = 0x10; pkt[1] = 0x01; pkt[2] = 0x00; pkt[3] = 0x70
+        pkt[4] = 0x00; pkt[5] = 0x04
+        pkt[6] = 0x00; pkt[7] = 0x01
+        pkt[8] = 0x00; pkt[9] = 0x03
+        pkt[10] = 0x00; pkt[11] = 0x68
         pkt[15] = hashProto.toByte()
         System.arraycopy(nonce32, 0, pkt, 16, minOf(32, nonce32.size))
         System.arraycopy(certHash32, 0, pkt, 48, 32)
-        // CompoundMAC (pkt[80..111]) awalnya 0 saat dihitung
 
-        val cmkSeed = "SSTP inner method derived CMK".toByteArray(Charsets.US_ASCII) +
-            byteArrayOf(hashLen.toByte(), 0x00, 0x01)
+        val cmkSeed = "SSTP inner method derived CMK".toByteArray(Charsets.US_ASCII) + byteArrayOf(hashLen.toByte(), 0x00, 0x01)
         val cmk = Mac.getInstance(macAlg).apply { init(SecretKeySpec(hlak32, macAlg)) }.doFinal(cmkSeed)
         val compoundMac = Mac.getInstance(macAlg).apply { init(SecretKeySpec(cmk, macAlg)) }.doFinal(pkt)
         System.arraycopy(compoundMac, 0, pkt, 80, minOf(32, compoundMac.size))
 
-        synchronized(writeLock) {
-            runCatching { os.write(pkt); os.flush() }
-        }
+        synchronized(writeLock) { runCatching { os.write(pkt); os.flush() } }
     }
 
     private fun sendSstpControl(msgType: Int) {
         val os = outStream ?: return
         val pkt = byteArrayOf(0x10, 0x01, 0x00, 0x08, (msgType ushr 8).toByte(), msgType.toByte(), 0x00, 0x00)
-        synchronized(writeLock) {
-            runCatching { os.write(pkt); os.flush() }
-        }
+        synchronized(writeLock) { runCatching { os.write(pkt); os.flush() } }
     }
 
     private fun sendPppPacket(proto: Int, payload: ByteArray) {
@@ -679,9 +644,7 @@ class AltSstpEngine(
         pkt[4] = 0xFF.toByte(); pkt[5] = 0x03
         pkt[6] = (proto ushr 8).toByte(); pkt[7] = proto.toByte()
         System.arraycopy(payload, 0, pkt, 8, payload.size)
-        synchronized(writeLock) {
-            runCatching { os.write(pkt); os.flush() }
-        }
+        synchronized(writeLock) { runCatching { os.write(pkt); os.flush() } }
     }
 
     private fun readHttpStatusLine(ins: InputStream): String {
@@ -733,7 +696,6 @@ class AltSstpEngine(
     }
 }
 
-/** Adaptor PppEngine agar dapat dipakai langsung oleh L2tpIpsecEngine. */
 class PppOverL2tpAdapter(
     private val username: String = "vpn",
     private val password: String = "vpn",
@@ -783,18 +745,47 @@ object VpnEngineRouter {
     }
     @Volatile var wireGuardBackend: WireGuardBackend? = null
 
-    // Terpasang penuh secara default (tidak lagi null!)
     @Volatile var l2tpIkeNegotiator: Ikev1Negotiator = Ikev1PskNegotiator()
     @Volatile var l2tpPppFactory: ((String, String, Boolean, VpnLogger) -> PppOverL2tpSession) = { user, pass, v6, log ->
         PppOverL2tpAdapter(username = user, password = pass, enableIpv6 = v6, log = log)
     }
 
-    /** Membuat instance tunnel L2TP/IPsec siap pakai lengkap dengan IKEv1 + ESP + PPP. */
+    /** Membuat instance WireGuard / WARP / AmneziaWG Pure Kotlin standalone. */
+    fun buildWireGuardTunnel(
+        profile: WgProfile,
+        log: VpnLogger,
+        protector: SocketProtector,
+        endpointOverride: InetSocketAddress? = null
+    ): IpTunnel = PureKotlinWireGuardEngine(profile, log, protector, endpointOverride)
+
+    /** Membuat tunnel L2TP/IPsec (otomatis terbungkus WireGuard bila chaining aktif). */
     fun buildL2tpTunnel(
         cfg: AltEngineConfig,
         log: VpnLogger,
-        protector: SocketProtector
+        protector: SocketProtector,
+        chainWgProfile: WgProfile? = null
     ): IpTunnel {
+        if (chainWgProfile != null) {
+            return WgChainedIpTunnel(chainWgProfile, log, protector) { chain ->
+                val targetIp = (HostResolver.resolve(cfg.host, "l2tp", cfg.fallbackIp)
+                    .firstOrNull { it is Inet4Address } as? Inet4Address)
+                    ?: throw IOException("Server L2TP tidak memiliki alamat IPv4")
+                val localIke = chain.openUdpForwarder(targetIp, 500)
+                val localEsp = chain.openUdpForwarder(targetIp, 4500)
+                L2tpIpsecEngine(
+                    host = "127.0.0.1",
+                    fallbackIp = "127.0.0.1",
+                    psk = cfg.psk.ifBlank { "vpn" },
+                    mtu = 1220,
+                    ikeNegotiator = l2tpIkeNegotiator,
+                    pppSession = l2tpPppFactory(cfg.username, cfg.password, cfg.enableIpv6, log),
+                    log = log,
+                    protector = SocketProtector.NONE,
+                    ikePort = localIke,
+                    espPort = localEsp
+                )
+            }
+        }
         return L2tpIpsecEngine(
             host = cfg.host,
             fallbackIp = cfg.fallbackIp,
@@ -805,6 +796,69 @@ object VpnEngineRouter {
             log = log,
             protector = protector
         )
+    }
+
+    /** Membungkus AltSstpEngine di atas WireGuard via local HTTP CONNECT proxy. */
+    fun buildSstpTunnel(
+        cfg: AltEngineConfig,
+        log: VpnLogger,
+        protector: SocketProtector,
+        chainWgProfile: WgProfile? = null
+    ): IpTunnel {
+        val factory = altSstpFactory ?: { c, l, p -> AltSstpEngine(c, l, p) }
+        if (chainWgProfile == null) return factory(cfg, log, protector)
+        return WgChainedIpTunnel(chainWgProfile, log, protector) { chain ->
+            val proxyPort = chain.openHttpConnectProxy(log)
+            factory(
+                cfg.copy(
+                    proxyEnabled = true,
+                    proxyHost = "127.0.0.1",
+                    proxyPort = proxyPort,
+                    proxyUser = "",
+                    proxyPass = ""
+                ),
+                log,
+                SocketProtector.NONE
+            )
+        }
+    }
+
+    /** Membungkus AltOpenVpnEngine (TCP/UDP) di atas WireGuard via direct loopback forwarder. */
+    fun buildAltOpenVpnTunnel(
+        cfg: AltEngineConfig,
+        log: VpnLogger,
+        protector: SocketProtector,
+        chainWgProfile: WgProfile? = null
+    ): IpTunnel {
+        val factory = altOpenVpnFactory ?: { c, l, p -> AltOpenVpnEngine(c, l, p) }
+        if (chainWgProfile == null) return factory(cfg, log, protector)
+        return WgChainedIpTunnel(chainWgProfile, log, protector) { chain ->
+            val parsedRemote = cfg.ovpnRawConfig?.let { WireGuardChainManager.extractFirstOvpnRemote(it) }
+            val rHost = parsedRemote?.first ?: cfg.host
+            val rPort = parsedRemote?.second ?: cfg.port
+            val targetIp = (HostResolver.resolve(rHost, "openvpn", cfg.fallbackIp)
+                .firstOrNull { it is Inet4Address } as? Inet4Address)
+                ?: throw IOException("Server OpenVPN tidak memiliki alamat IPv4")
+            val localPort = if (cfg.useUdp) {
+                chain.openUdpForwarder(targetIp, rPort)
+            } else {
+                chain.openTcpForwarder(targetIp, rPort, log)
+            }
+            val rewritten = cfg.ovpnRawConfig?.let {
+                WireGuardChainManager.rewriteOvpnConfig(it, localPort, cfg.useUdp, null)
+            }
+            factory(
+                cfg.copy(
+                    host = "127.0.0.1",
+                    fallbackIp = "127.0.0.1",
+                    port = localPort,
+                    ovpnRawConfig = rewritten,
+                    proxyEnabled = false
+                ),
+                log,
+                SocketProtector.NONE
+            )
+        }
     }
 
     fun activeOpenVpnChoice(ctx: Context): OpenVpnEngineType {
@@ -820,16 +874,14 @@ object VpnEngineRouter {
     fun activeL2tpChoice(ctx: Context): L2tpEngineType = L2tpEngineType.BUILTIN_IPSEC
 }
 
-/** Fase siklus hidup tunnel engine alternatif/built-in (in-memory, selalu DISCONNECTED saat app baru dibuka). */
 enum class AltTunnelPhase {
     DISCONNECTED,
     CONNECTING,
-    NEGOTIATED, // Handshake & IP selesai, menunggu interface tun / STATE_CONNECTED
+    NEGOTIATED,
     CONNECTED,
     ERROR
 }
 
-/** Snapshot trafik real-time untuk engine yang berjalan di atas AltTunnelVpnService. */
 data class AltTrafficSnapshot(
     val inBytes: Long = 0L,
     val outBytes: Long = 0L,
@@ -837,7 +889,6 @@ data class AltTrafficSnapshot(
     val outBps: Long = 0L
 )
 
-/** Snapshot status & metadata koneksi aktif untuk dibagikan ke HomeFragment, DetailActivity, dan StatusFragment. */
 data class AltTunnelSnapshot(
     val sessionId: Long = 0L,
     val phase: AltTunnelPhase = AltTunnelPhase.DISCONNECTED,
@@ -867,13 +918,6 @@ data class AltTunnelSnapshot(
             phase == AltTunnelPhase.CONNECTED
 }
 
-/**
- * Pusat sinkronisasi status & trafik lintas layar untuk semua engine di atas AltTunnelVpnService
- * (OpenVPN-Alt TCP/UDP, SSTP-Alt, L2TP/IPsec, dan WireGuard).
- *
- * Seluruh state disimpan di memori proses (tidak di SharedPreferences) sehingga tidak akan pernah
- * memicu status CONNECTED palsu saat aplikasi baru dibuka ulang.
- */
 object AltTunnelStateHub {
 
     interface StateListener {
@@ -902,43 +946,26 @@ object AltTunnelStateHub {
     private var lastTx = 0L
     private var lastSampleMs = 0L
 
-    @Volatile
-    var currentSnapshot: AltTunnelSnapshot = AltTunnelSnapshot()
-        private set
+    @Volatile var currentSnapshot: AltTunnelSnapshot = AltTunnelSnapshot(); private set
+    @Volatile var currentTraffic: AltTrafficSnapshot = AltTrafficSnapshot(); private set
 
-    @Volatile
-    var currentTraffic: AltTrafficSnapshot = AltTrafficSnapshot()
-        private set
-
-    /** Mendaftarkan listener dan langsung memutar ulang (replay) state terkini di main thread. */
     fun addStateListener(listener: StateListener) {
-        if (!stateListeners.contains(listener)) {
-            stateListeners.add(listener)
-        }
+        if (!stateListeners.contains(listener)) stateListeners.add(listener)
         val snap = currentSnapshot
         mainHandler.post { listener.onAltHubStateChanged(snap) }
     }
 
-    fun removeStateListener(listener: StateListener) {
-        stateListeners.remove(listener)
-    }
+    fun removeStateListener(listener: StateListener) { stateListeners.remove(listener) }
 
     fun addTrafficListener(listener: TrafficListener) {
-        if (!trafficListeners.contains(listener)) {
-            trafficListeners.add(listener)
-        }
+        if (!trafficListeners.contains(listener)) trafficListeners.add(listener)
         val snap = currentSnapshot
         val traffic = currentTraffic
-        if (snap.isActiveOrPending) {
-            mainHandler.post { listener.onAltHubTrafficUpdated(traffic) }
-        }
+        if (snap.isActiveOrPending) mainHandler.post { listener.onAltHubTrafficUpdated(traffic) }
     }
 
-    fun removeTrafficListener(listener: TrafficListener) {
-        trafficListeners.remove(listener)
-    }
+    fun removeTrafficListener(listener: TrafficListener) { trafficListeners.remove(listener) }
 
-    /** Dipanggil tepat sebelum AltTunnelVpnService.start(...) agar UI langsung masuk fase CONNECTING. */
     fun markStarting(
         engineLabel: String,
         serverHost: String,
@@ -956,16 +983,9 @@ object AltTunnelStateHub {
             lastStartReqMs = System.currentTimeMillis()
             val sid = ++seqGen
             snap = AltTunnelSnapshot(
-                sessionId = sid,
-                phase = AltTunnelPhase.CONNECTING,
-                engineLabel = engineLabel,
-                serverHost = serverHost,
-                serverIp = serverIp,
-                countryLong = countryLong,
-                countryShort = countryShort,
-                pingText = pingText,
-                scoreText = scoreText,
-                operatorText = operatorText
+                sessionId = sid, phase = AltTunnelPhase.CONNECTING, engineLabel = engineLabel,
+                serverHost = serverHost, serverIp = serverIp, countryLong = countryLong,
+                countryShort = countryShort, pingText = pingText, scoreText = scoreText, operatorText = operatorText
             )
             currentSnapshot = snap
             currentTraffic = AltTrafficSnapshot()
@@ -973,7 +993,6 @@ object AltTunnelStateHub {
         dispatchState(snap)
     }
 
-    /** Membungkus IpTunnel milik factory agar connect/disconnect/onClosed & rxBytes/txBytes dilaporkan otomatis. */
     fun wrap(
         engineLabel: String,
         serverHost: String,
@@ -1012,7 +1031,6 @@ object AltTunnelStateHub {
         return TrackedIpTunnel(sid, tunnel)
     }
 
-    /** Dipanggil dari callback AltTunnelVpnService.StateListener untuk menyelaraskan fase dengan status service. */
     fun onServiceState(phase: AltTunnelPhase, info: String, isServiceRunning: Boolean) {
         val snapToEmit: AltTunnelSnapshot?
         synchronized(lock) {
@@ -1022,11 +1040,7 @@ object AltTunnelStateHub {
                     if (cur.phase == AltTunnelPhase.CONNECTED || cur.phase == AltTunnelPhase.NEGOTIATED) {
                         snapToEmit = null
                     } else {
-                        val updated = cur.copy(
-                            phase = AltTunnelPhase.CONNECTING,
-                            serviceInfo = info,
-                            errorMessage = ""
-                        )
+                        val updated = cur.copy(phase = AltTunnelPhase.CONNECTING, serviceInfo = info, errorMessage = "")
                         currentSnapshot = updated
                         snapToEmit = updated
                     }
@@ -1062,7 +1076,6 @@ object AltTunnelStateHub {
                 }
                 AltTunnelPhase.DISCONNECTED -> {
                     val ageMs = System.currentTimeMillis() - lastStartReqMs
-                    // Hindari event DISCONNECTED basi dari service lama saat sesi baru baru saja dimulai
                     val protectNewSession = cur.phase == AltTunnelPhase.CONNECTING && ageMs < 600L
                     if (isServiceRunning || protectNewSession || cur.phase == AltTunnelPhase.DISCONNECTED) {
                         snapToEmit = null
@@ -1086,12 +1099,9 @@ object AltTunnelStateHub {
                 AltTunnelPhase.NEGOTIATED -> snapToEmit = null
             }
         }
-        if (snapToEmit != null) {
-            dispatchState(snapToEmit)
-        }
+        if (snapToEmit != null) dispatchState(snapToEmit)
     }
 
-    /** Mempromosikan fase NEGOTIATED -> CONNECTED segera setelah interface VPN OS aktif (mengatasi miss callback saat pindah tab). */
     fun promoteConnectedIfNegotiated(sessionId: Long) {
         val snapToEmit: AltTunnelSnapshot
         synchronized(lock) {
@@ -1107,7 +1117,6 @@ object AltTunnelStateHub {
         dispatchState(snapToEmit)
     }
 
-    /** Reset eksplisit saat pengguna menekan Cancel / Disconnect atau berpindah ke engine native. */
     fun markDisconnected() {
         val snap: AltTunnelSnapshot
         synchronized(lock) {
@@ -1163,21 +1172,11 @@ object AltTunnelStateHub {
             if (cur.sessionId != sessionId) return
             stopTrafficLocked()
             activeTunnel = null
-            if (!isError && cur.phase == AltTunnelPhase.ERROR) {
-                return
-            }
+            if (!isError && cur.phase == AltTunnelPhase.ERROR) return
             snap = if (isError) {
-                cur.copy(
-                    phase = AltTunnelPhase.ERROR,
-                    errorMessage = reason.ifBlank { "Koneksi terputus" },
-                    connectedAtMs = 0L
-                )
+                cur.copy(phase = AltTunnelPhase.ERROR, errorMessage = reason.ifBlank { "Koneksi terputus" }, connectedAtMs = 0L)
             } else {
-                AltTunnelSnapshot(
-                    sessionId = cur.sessionId,
-                    phase = AltTunnelPhase.DISCONNECTED,
-                    engineLabel = cur.engineLabel
-                )
+                AltTunnelSnapshot(sessionId = cur.sessionId, phase = AltTunnelPhase.DISCONNECTED, engineLabel = cur.engineLabel)
             }
             currentSnapshot = snap
             if (!isError) currentTraffic = AltTrafficSnapshot()
@@ -1190,12 +1189,7 @@ object AltTunnelStateHub {
         lastRx = activeTunnel?.rxBytes?.get()?.coerceAtLeast(0L) ?: 0L
         lastTx = activeTunnel?.txBytes?.get()?.coerceAtLeast(0L) ?: 0L
         lastSampleMs = System.currentTimeMillis()
-        trafficTask = scheduler.scheduleAtFixedRate(
-            { runCatching { sampleTraffic() } },
-            1000L,
-            1000L,
-            TimeUnit.MILLISECONDS
-        )
+        trafficTask = scheduler.scheduleAtFixedRate({ runCatching { sampleTraffic() } }, 1000L, 1000L, TimeUnit.MILLISECONDS)
     }
 
     private fun stopTrafficLocked() {
@@ -1209,24 +1203,16 @@ object AltTunnelStateHub {
     private fun sampleTraffic() {
         val tSnap: AltTrafficSnapshot
         synchronized(lock) {
-            val t = activeTunnel ?: run {
-                stopTrafficLocked()
-                return
-            }
+            val t = activeTunnel ?: run { stopTrafficLocked(); return }
             val cur = currentSnapshot
-            if (!cur.isActiveOrPending || t.isClosed) {
-                stopTrafficLocked()
-                return
-            }
+            if (!cur.isActiveOrPending || t.isClosed) { stopTrafficLocked(); return }
             val rx = t.rxBytes.get().coerceAtLeast(0L)
             val tx = t.txBytes.get().coerceAtLeast(0L)
             val now = System.currentTimeMillis()
             val dt = if (lastSampleMs == 0L) 1000L else (now - lastSampleMs).coerceAtLeast(1L)
             val inBps = if (lastSampleMs > 0L && rx >= lastRx) (rx - lastRx) * 1000L / dt else 0L
             val outBps = if (lastSampleMs > 0L && tx >= lastTx) (tx - lastTx) * 1000L / dt else 0L
-            lastRx = rx
-            lastTx = tx
-            lastSampleMs = now
+            lastRx = rx; lastTx = tx; lastSampleMs = now
             tSnap = AltTrafficSnapshot(rx, tx, inBps, outBps)
             currentTraffic = tSnap
         }
@@ -1235,31 +1221,21 @@ object AltTunnelStateHub {
 
     private fun dispatchState(snapshot: AltTunnelSnapshot) {
         if (stateListeners.isEmpty()) return
-        mainHandler.post {
-            for (l in stateListeners) {
-                runCatching { l.onAltHubStateChanged(snapshot) }
-            }
-        }
+        mainHandler.post { for (l in stateListeners) runCatching { l.onAltHubStateChanged(snapshot) } }
     }
 
     private fun dispatchTraffic(snapshot: AltTrafficSnapshot) {
         if (trafficListeners.isEmpty()) return
-        mainHandler.post {
-            for (l in trafficListeners) {
-                runCatching { l.onAltHubTrafficUpdated(snapshot) }
-            }
-        }
+        mainHandler.post { for (l in trafficListeners) runCatching { l.onAltHubTrafficUpdated(snapshot) } }
     }
 }
 
-/** Pembungkus transparan IpTunnel menggunakan delegasi Kotlin agar semua method engine tetap berjalan normal. */
 private class TrackedIpTunnel(
     private val sessionId: Long,
     private val delegate: IpTunnel
 ) : IpTunnel by delegate {
 
-    @Volatile
-    private var externalOnClosed: ((String, Boolean) -> Unit)? = null
+    @Volatile private var externalOnClosed: ((String, Boolean) -> Unit)? = null
 
     init {
         delegate.onClosed = { reason, isError ->

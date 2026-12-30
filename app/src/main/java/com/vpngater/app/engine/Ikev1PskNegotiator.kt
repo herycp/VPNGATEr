@@ -15,22 +15,6 @@ import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/**
- * Negosiator IKEv1 Main Mode (PSK) + NAT-T (RFC 3947 / draft-02) + Quick Mode
- * yang diperketat untuk kompatibilitas server SoftEther / VPN Gate:
- *
- * 1. Memvalidasi flag enkripsi (bit 0 byte ke-19 header ISAKMP) sebelum dekripsi,
- *    sehingga paket MM4 retransmit plaintext maupun Notify error plaintext tidak
- *    lagi memicu error "Blok IKE terenkripsi tidak valid".
- * 2. Memotong datagram sesuai field Total Length header ISAKMP (byte 24..27) agar
- *    trailing byte dari middlebox/NAT tidak merusak kelipatan block size AES/3DES.
- * 3. Membuang 4-byte non-ESP marker (00 00 00 00) pada port 4500 maupun saat port
- *    sumber ditulis ulang oleh NAT operator.
- * 4. Mendekode payload INFORMATIONAL/Notify (plaintext maupun terenkripsi) agar
- *    alasan penolakan server langsung terlihat jelas di tab Log.
- * 5. Melakukan ekspansi kunci RFC 2409 Appendix B (wajib untuk AES-256 + SHA-1)
- *    serta ekspansi KEYMAT Phase 2 sesuai RFC 2409 §5.5.
- */
 class Ikev1PskNegotiator : Ikev1Negotiator {
 
     private val rnd = SecureRandom()
@@ -74,7 +58,9 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
         val sock: DatagramSocket,
         val server: Inet4Address,
         val icky: ByteArray,
-        val log: VpnLogger
+        val log: VpnLogger,
+        val ikePort: Int,
+        val espPort: Int
     ) {
         var rcky: ByteArray = ByteArray(8)
         var hasRcky: Boolean = false
@@ -89,15 +75,14 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
         server: Inet4Address,
         localIp: InetAddress,
         psk: String,
-        log: VpnLogger
+        log: VpnLogger,
+        ikePort: Int,
+        espPort: Int
     ): Pair<EspSa, EspSa> {
         val icky = ByteArray(8).also { rnd.nextBytes(it) }
-        val st = SessionState(sock, server, icky, log)
+        val st = SessionState(sock, server, icky, log, ikePort, espPort)
         val localV4 = if (localIp is Inet4Address) localIp else InetAddress.getByName("10.0.0.2")
 
-        // ------------------------------------------------------------------
-        // MM1 -> MM2: Negosiasi proposal Phase 1 & deteksi NAT-T Vendor ID
-        // ------------------------------------------------------------------
         val saBody = buildPhase1SaBody(PHASE1_PROPOSALS)
         val vidPayloads = payload(13, VID_RFC3947) +
             payload(13, VID_DRAFT02_N) +
@@ -140,12 +125,9 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
 
         log.i("IKEv1: Phase1 dipilih (${p1.encName} / ${p1.hashAlg} / DH${p1.dhGroup}, draft02=$draft02)")
         if (!natTEnabled) {
-            log.w("IKEv1: server tidak mengirim Vendor ID NAT-T; koneksi ESP port 4500 mungkin ditolak")
+            log.w("IKEv1: server tidak mengirim Vendor ID NAT-T; koneksi ESP port $espPort mungkin ditolak")
         }
 
-        // ------------------------------------------------------------------
-        // MM3 -> MM4: Pertukaran kunci Diffie-Hellman, Nonce & NAT-D
-        // ------------------------------------------------------------------
         val expBytes = if (p1.dhGroup >= 14) 40 else 32
         val xPriv = BigInteger(1, ByteArray(expBytes).also { rnd.nextBytes(it) }).setBit(0)
         val gI = toFixedBytes(DH_GENERATOR.modPow(xPriv, p1.dhPrime), p1.dhByteLen)
@@ -196,9 +178,6 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
 
         log.d("IKEv1: MM4 diterima (NAT-T=$natTEnabled, natDetected=$natDetected, natD=${serverNatDs.size})")
 
-        // ------------------------------------------------------------------
-        // Derivasi kunci Phase 1 (RFC 2409 §5.4 & Appendix B)
-        // ------------------------------------------------------------------
         val gxy = toFixedBytes(peerPub.modPow(xPriv, p1.dhPrime), p1.dhByteLen)
         val pskBytes = psk.toByteArray(Charsets.UTF_8)
         val skeyid = prf(p1.macAlg, pskBytes, ni + nr)
@@ -206,20 +185,15 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
         val skeyidA = prf(p1.macAlg, skeyid, skeyidD + gxy + st.icky + st.rcky + byteArrayOf(0x01))
         val skeyidE = prf(p1.macAlg, skeyid, skeyidA + gxy + st.icky + st.rcky + byteArrayOf(0x02))
 
-        // Ekspansi RFC 2409 Appendix B (wajib jika AES-256 = 32B > SHA-1 = 20B)
         val encKey = expandPhase1EncKey(p1.macAlg, skeyidE, p1.keyBytes)
         val iv0 = hash(p1.hashAlg, gI + gR).copyOf(p1.blockSize)
         st.encKey = encKey
         st.phase1Iv = iv0
 
-        // Float ke UDP 4500 untuk NAT-T (L2tpIpsecEngine mengirim/menerima ESP di port 4500)
         if (natTEnabled) {
             st.floated = true
         }
 
-        // ------------------------------------------------------------------
-        // MM5 -> MM6: Autentikasi ID + HASH terenkripsi
-        // ------------------------------------------------------------------
         val idI = byteArrayOf(1, 0, 0, 0) + localV4.address
         val hashI = prf(p1.macAlg, skeyid, gI + gR + st.icky + st.rcky + saBody + idI)
         val mm5Plain = payload(8, idI) + payload(0, hashI)
@@ -254,9 +228,6 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
         }
         log.i("IKEv1: Phase 1 selesai (MM6 terverifikasi, floated=${st.floated})")
 
-        // ------------------------------------------------------------------
-        // QM1 -> QM2 -> QM3: Negosiasi ESP Security Association (Phase 2)
-        // ------------------------------------------------------------------
         var mid = rnd.nextInt()
         while (mid == 0) mid = rnd.nextInt()
         var spiInInt = rnd.nextInt()
@@ -267,7 +238,7 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
         val encapMode = when {
             !natTEnabled -> 2
             draft02 -> 61444
-            else -> 4 // RFC 3947 UDP-Encapsulated-Transport
+            else -> 4
         }
         val qmSaBody = buildPhase2SaBody(spiInInt, encapMode)
         val idCi = byteArrayOf(1, 17) + be16(1701) + localV4.address
@@ -330,13 +301,11 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
 
         val (spiOutLong, transId, keyBits, authAlg) = parsePhase2Sa(qm2Sa)
 
-        // QM3: Konfirmasi Quick Mode
         val h3 = prf(p1.macAlg, skeyidA, byteArrayOf(0x00) + be32(mid) + qmNi + qmNr)
         val qm3Iv = qm2Ct.copyOfRange(qm2Ct.size - p1.blockSize, qm2Ct.size)
         val qm3Ct = encryptBlock(p1, encKey, qm3Iv, payload(0, h3))
         val qm3 = header(st, nextPayload = 8, exch = 32, flags = 0x01, mid = mid, bodyLen = qm3Ct.size) + qm3Ct
         sendIke(st, qm3)
-        // Beri jeda singkat agar paket QM3 berangkat lebih dulu sebelum frame ESP SCCRQ pertama
         runCatching { Thread.sleep(30L) }
 
         val is3Des = transId == 3
@@ -377,12 +346,8 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
         return inSa to outSa
     }
 
-    // ------------------------------------------------------------------
-    // Transport UDP + validasi header ISAKMP ketat
-    // ------------------------------------------------------------------
-
     private fun sendIke(st: SessionState, msg: ByteArray) {
-        val port = if (st.floated) 4500 else 500
+        val port = if (st.floated) st.espPort else st.ikePort
         val data = if (st.floated) ByteArray(4) + msg else msg
         st.sock.send(DatagramPacket(data, data.size, st.server, port))
     }
@@ -457,8 +422,7 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
 
             var d = buf.copyOf(dp.length)
 
-            // Buang 4-byte non-ESP marker (00 00 00 00) pada port 4500 atau bila NAT mengubah port sumber
-            val hasNonEspMarker = dp.port == 4500 ||
+            val hasNonEspMarker = dp.port == st.espPort ||
                 (st.floated && d.size >= 32 && u32Long(d, 0) == 0L && (d[21].toInt() and 0xFF) == 0x10)
             if (hasNonEspMarker) {
                 if (d.size < 4 || u32Long(d, 0) != 0L) continue
@@ -466,12 +430,10 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
             }
 
             if (d.size < 28) continue
-            // Pastikan IKEv1 (Major=1, Minor=0) dan Initiator Cookie cocok
             if ((d[17].toInt() and 0xFF) != 0x10) continue
             if (!d.copyOfRange(0, 8).contentEquals(st.icky)) continue
             if (st.hasRcky && !d.copyOfRange(8, 16).contentEquals(st.rcky)) continue
 
-            // Potong sesuai ISAKMP Total Length agar trailing padding tidak merusak dekripsi blok
             val declaredLen = u32Long(d, 24)
             if (declaredLen < 28L || declaredLen > d.size.toLong()) {
                 st.log.d("IKEv1: mengabaikan paket dengan panjang header tidak valid ($declaredLen / ${d.size})")
@@ -484,7 +446,6 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
             val isEncrypted = (flags and 0x01) != 0
             val mid = u32Int(pkt, 20)
 
-            // Tangani INFORMATIONAL / Notify terpisah agar pesan error server terbaca jelas
             if (exch == 5) {
                 handleInformational(st, pkt, isEncrypted, mid)
                 continue
@@ -496,7 +457,6 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
             }
 
             if (expectEncrypted && !isEncrypted) {
-                // Contoh: SoftEther meretransmit MM4 plaintext saat menunggu MM5 akibat komputasi DH14
                 st.log.d("IKEv1: mengabaikan paket plaintext/retransmit di $stage (len=${pkt.size}, port=${dp.port})")
                 onPlaintextCollision?.invoke()
                 continue
@@ -565,22 +525,16 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
         return NotifyInfo(code, name, isFatal)
     }
 
-    // ------------------------------------------------------------------
-    // Penyusunan & parsing SA / Payload ISAKMP
-    // ------------------------------------------------------------------
-
     private fun buildPhase1SaBody(proposals: List<Phase1Proposal>): ByteArray {
         val transOut = ByteArrayOutputStream()
         proposals.forEachIndexed { idx, p ->
             var attrs = tv(1, p.encId) +
                 tv(2, p.hashId) +
-                tv(3, 1) + // PSK
+                tv(3, 1) +
                 tv(4, p.dhGroup) +
-                tv(11, 1) + // Life Type: Seconds
+                tv(11, 1) +
                 tlv(12, be32(28800))
-            if (p.encId == 7) {
-                attrs += tv(14, p.keyBits)
-            }
+            if (p.encId == 7) attrs += tv(14, p.keyBits)
             val next = if (idx == proposals.lastIndex) 0 else 3
             val tBody = byteArrayOf((idx + 1).toByte(), 1, 0, 0) + attrs
             transOut.write(payload(next, tBody))
@@ -639,64 +593,34 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
         }
 
         return Phase1Params(
-            encId = encId,
-            encName = encName,
-            cipherTransform = cipherTransform,
-            keyAlg = keyAlg,
-            keyBytes = keyBytes,
-            blockSize = blockSize,
-            hashId = hashId,
-            hashAlg = hashAlg,
-            macAlg = macAlg,
-            hashLen = hashLen,
-            dhGroup = dhGroup,
-            dhPrime = prime,
-            dhByteLen = byteLen
+            encId = encId, encName = encName, cipherTransform = cipherTransform, keyAlg = keyAlg,
+            keyBytes = keyBytes, blockSize = blockSize, hashId = hashId, hashAlg = hashAlg,
+            macAlg = macAlg, hashLen = hashLen, dhGroup = dhGroup, dhPrime = prime, dhByteLen = byteLen
         )
     }
 
-    private data class EncSpec(
-        val encName: String,
-        val cipherTransform: String,
-        val keyAlg: String,
-        val keyBytes: Int,
-        val blockSize: Int
-    )
+    private data class EncSpec(val encName: String, val cipherTransform: String, val keyAlg: String, val keyBytes: Int, val blockSize: Int)
 
     private fun buildPhase2SaBody(spiIn: Int, encapMode: Int): ByteArray {
         val transOut = ByteArrayOutputStream()
         PHASE2_TRANSFORMS.forEachIndexed { idx, t ->
-            var attrs = tv(1, 1) + // Life Type: Seconds
-                tlv(2, be32(3600)) +
-                tv(4, encapMode) +
-                tv(5, t.authAlg)
-            if (t.keyBits > 0) {
-                attrs += tv(6, t.keyBits)
-            }
+            var attrs = tv(1, 1) + tlv(2, be32(3600)) + tv(4, encapMode) + tv(5, t.authAlg)
+            if (t.keyBits > 0) attrs += tv(6, t.keyBits)
             val next = if (idx == PHASE2_TRANSFORMS.lastIndex) 0 else 3
             val tBody = byteArrayOf((idx + 1).toByte(), t.transId.toByte(), 0, 0) + attrs
             transOut.write(payload(next, tBody))
         }
-        val propBody = byteArrayOf(1, 3, 4, PHASE2_TRANSFORMS.size.toByte()) +
-            be32(spiIn) +
-            transOut.toByteArray()
+        val propBody = byteArrayOf(1, 3, 4, PHASE2_TRANSFORMS.size.toByte()) + be32(spiIn) + transOut.toByteArray()
         return be32(1) + be32(1) + payload(0, propBody)
     }
 
-    private data class Phase2Selected(
-        val spiOut: Long,
-        val transId: Int,
-        val keyBits: Int,
-        val authAlg: Int
-    )
+    private data class Phase2Selected(val spiOut: Long, val transId: Int, val keyBits: Int, val authAlg: Int)
 
     private fun parsePhase2Sa(saBody: ByteArray): Phase2Selected {
         if (saBody.size < 16) throw IOException("Payload SA Phase 2 terlalu pendek")
         val pOff = 8
         val spiSize = saBody[pOff + 6].toInt() and 0xFF
-        if (spiSize != 4 || pOff + 12 > saBody.size) {
-            throw IOException("Ukuran SPI ESP tidak didukung: $spiSize")
-        }
+        if (spiSize != 4 || pOff + 12 > saBody.size) throw IOException("Ukuran SPI ESP tidak didukung: $spiSize")
         val spiOut = u32Long(saBody, pOff + 8)
         val tOff = pOff + 8 + spiSize
         if (tOff + 8 > saBody.size) throw IOException("Transform Phase 2 tidak ditemukan")
@@ -738,40 +662,21 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
         return ParsedPayloads(list, off)
     }
 
-    private fun header(
-        st: SessionState,
-        nextPayload: Int,
-        exch: Int,
-        flags: Int,
-        mid: Int,
-        bodyLen: Int
-    ): ByteArray {
+    private fun header(st: SessionState, nextPayload: Int, exch: Int, flags: Int, mid: Int, bodyLen: Int): ByteArray {
         val total = 28 + bodyLen
-        return st.icky +
-            st.rcky +
-            byteArrayOf(nextPayload.toByte(), 0x10, exch.toByte(), flags.toByte()) +
-            be32(mid) +
-            be32(total)
+        return st.icky + st.rcky + byteArrayOf(nextPayload.toByte(), 0x10, exch.toByte(), flags.toByte()) + be32(mid) + be32(total)
     }
 
     private fun payload(nextPayload: Int, body: ByteArray): ByteArray =
         byteArrayOf(nextPayload.toByte(), 0) + be16(4 + body.size) + body
 
-    private fun tv(type: Int, value: Int): ByteArray =
-        be16(0x8000 or type) + be16(value)
-
-    private fun tlv(type: Int, value: ByteArray): ByteArray =
-        be16(type) + be16(value.size) + value
-
-    // ------------------------------------------------------------------
-    // Utilitas Kriptografi IKEv1
-    // ------------------------------------------------------------------
+    private fun tv(type: Int, value: Int): ByteArray = be16(0x8000 or type) + be16(value)
+    private fun tlv(type: Int, value: ByteArray): ByteArray = be16(type) + be16(value.size) + value
 
     private fun calcNatD(hashAlg: String, icky: ByteArray, rcky: ByteArray, ip4: ByteArray, port: Int): ByteArray =
         hash(hashAlg, icky + rcky + ip4 + be16(port))
 
-    private fun hash(alg: String, data: ByteArray): ByteArray =
-        MessageDigest.getInstance(alg).digest(data)
+    private fun hash(alg: String, data: ByteArray): ByteArray = MessageDigest.getInstance(alg).digest(data)
 
     private fun prf(macAlg: String, key: ByteArray, data: ByteArray): ByteArray {
         val mac = Mac.getInstance(macAlg)
@@ -779,7 +684,6 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
         return mac.doFinal(data)
     }
 
-    /** Ekspansi kunci enkripsi Phase 1 (RFC 2409 Appendix B). */
     private fun expandPhase1EncKey(macAlg: String, skeyidE: ByteArray, needBytes: Int): ByteArray {
         if (skeyidE.size >= needBytes) return skeyidE.copyOf(needBytes)
         val out = ByteArrayOutputStream()
@@ -792,7 +696,6 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
         return out.toByteArray().copyOf(needBytes)
     }
 
-    /** Ekspansi KEYMAT Phase 2 (RFC 2409 §5.5). */
     private fun expandKeymat(macAlg: String, skeyidD: ByteArray, seed: ByteArray, needBytes: Int): ByteArray {
         val out = ByteArrayOutputStream()
         var k = prf(macAlg, skeyidD, seed)
@@ -812,22 +715,14 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
         return cipher.doFinal(padded)
     }
 
-    private fun decryptBlock(
-        msg: ByteArray,
-        p1: Phase1Params,
-        encKey: ByteArray,
-        iv: ByteArray,
-        stage: String
-    ): ByteArray {
+    private fun decryptBlock(msg: ByteArray, p1: Phase1Params, encKey: ByteArray, iv: ByteArray, stage: String): ByteArray {
         val ct = msg.copyOfRange(28, msg.size)
         if (ct.isEmpty() || ct.size % p1.blockSize != 0) {
             val exch = msg[18].toInt() and 0xFF
             val flags = msg[19].toInt() and 0xFF
             val declared = u32Long(msg, 24)
             throw IOException(
-                "Blok IKE terenkripsi tidak valid di $stage " +
-                    "(exch=$exch, flags=0x${flags.toString(16)}, declared=$declared, " +
-                    "raw=${msg.size}, ct=${ct.size}, bs=${p1.blockSize})"
+                "Blok IKE terenkripsi tidak valid di $stage (exch=$exch, flags=0x${flags.toString(16)}, declared=$declared, raw=${msg.size}, ct=${ct.size}, bs=${p1.blockSize})"
             )
         }
         val cipher = Cipher.getInstance(p1.cipherTransform)
@@ -840,41 +735,27 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
         return when {
             raw.size == size -> raw
             raw.size > size -> raw.copyOfRange(raw.size - size, raw.size)
-            else -> ByteArray(size).also { out ->
-                System.arraycopy(raw, 0, out, size - raw.size, raw.size)
-            }
+            else -> ByteArray(size).also { out -> System.arraycopy(raw, 0, out, size - raw.size, raw.size) }
         }
     }
 
     private fun be16(v: Int): ByteArray = byteArrayOf((v ushr 8).toByte(), v.toByte())
-
-    private fun be32(v: Int): ByteArray = byteArrayOf(
-        (v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte()
-    )
-
-    private fun u16(b: ByteArray, o: Int): Int =
-        ((b[o].toInt() and 0xFF) shl 8) or (b[o + 1].toInt() and 0xFF)
-
+    private fun be32(v: Int): ByteArray = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
+    private fun u16(b: ByteArray, o: Int): Int = ((b[o].toInt() and 0xFF) shl 8) or (b[o + 1].toInt() and 0xFF)
     private fun u32Int(b: ByteArray, o: Int): Int =
-        ((b[o].toInt() and 0xFF) shl 24) or
-            ((b[o + 1].toInt() and 0xFF) shl 16) or
-            ((b[o + 2].toInt() and 0xFF) shl 8) or
-            (b[o + 3].toInt() and 0xFF)
-
+        ((b[o].toInt() and 0xFF) shl 24) or ((b[o + 1].toInt() and 0xFF) shl 16) or
+            ((b[o + 2].toInt() and 0xFF) shl 8) or (b[o + 3].toInt() and 0xFF)
     private fun u32Long(b: ByteArray, o: Int): Long = u32Int(b, o).toLong() and 0xFFFFFFFFL
 
     companion object {
         private val DH_GENERATOR = BigInteger.valueOf(2)
-
-        private fun md5(text: String): ByteArray =
-            MessageDigest.getInstance("MD5").digest(text.toByteArray(Charsets.US_ASCII))
+        private fun md5(text: String): ByteArray = MessageDigest.getInstance("MD5").digest(text.toByteArray(Charsets.US_ASCII))
 
         private val VID_RFC3947 = md5("RFC 3947")
         private val VID_DRAFT02 = md5("draft-ietf-ipsec-nat-t-ike-02")
         private val VID_DRAFT02_N = md5("draft-ietf-ipsec-nat-t-ike-02\n")
         private val VID_DRAFT03 = md5("draft-ietf-ipsec-nat-t-ike-03")
 
-        // Proposal Phase 1 urut dari paling umum didukung SoftEther VPN Gate
         private val PHASE1_PROPOSALS = listOf(
             Phase1Proposal(encId = 7, keyBits = 256, hashId = 2, dhGroup = 14),
             Phase1Proposal(encId = 7, keyBits = 128, hashId = 2, dhGroup = 14),
@@ -887,7 +768,6 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
             Phase1Proposal(encId = 5, keyBits = 0, hashId = 2, dhGroup = 14)
         )
 
-        // Transform ESP Phase 2 (AES-CBC / 3DES dengan SHA-1 / SHA-256 / MD5)
         private val PHASE2_TRANSFORMS = listOf(
             Phase2Transform(transId = 12, keyBits = 256, authAlg = 2),
             Phase2Transform(transId = 12, keyBits = 128, authAlg = 2),
@@ -898,18 +778,15 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
             Phase2Transform(transId = 12, keyBits = 256, authAlg = 1)
         )
 
-        // RFC 2409 §6.2 — Group 2 (1024-bit MODP)
         private val DH_GROUP2_PRIME = BigInteger(
             "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1" +
                 "29024E088A67CC74020BBEA63B139B22514A08798E3404DD" +
                 "EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245" +
                 "E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED" +
                 "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE65381" +
-                "FFFFFFFFFFFFFFFF",
-            16
+                "FFFFFFFFFFFFFFFF", 16
         )
 
-        // RFC 3526 §2 — Group 5 (1536-bit MODP)
         private val DH_GROUP5_PRIME = BigInteger(
             "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1" +
                 "29024E088A67CC74020BBEA63B139B22514A08798E3404DD" +
@@ -918,11 +795,9 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
                 "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3D" +
                 "C2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F" +
                 "83655D23DCA3AD961C62F356208552BB9ED529077096966D" +
-                "670C354E4ABC9804F1746C08CA237327FFFFFFFFFFFFFFFF",
-            16
+                "670C354E4ABC9804F1746C08CA237327FFFFFFFFFFFFFFFF", 16
         )
 
-        // RFC 3526 §3 — Group 14 (2048-bit MODP)
         private val DH_GROUP14_PRIME = BigInteger(
             "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1" +
                 "29024E088A67CC74020BBEA63B139B22514A08798E3404DD" +
@@ -934,38 +809,20 @@ class Ikev1PskNegotiator : Ikev1Negotiator {
                 "670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B" +
                 "E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9" +
                 "DE2BCBF6955817183995497CEA956AE515D2261898FA0510" +
-                "15728E5A8AACAA68FFFFFFFFFFFFFFFF",
-            16
+                "15728E5A8AACAA68FFFFFFFFFFFFFFFF", 16
         )
 
         private val NOTIFY_NAMES = mapOf(
-            1 to "INVALID-PAYLOAD-TYPE",
-            2 to "DOI-NOT-SUPPORTED",
-            3 to "SITUATION-NOT-SUPPORTED",
-            4 to "INVALID-COOKIE",
-            5 to "INVALID-MAJOR-VERSION",
-            6 to "INVALID-MINOR-VERSION",
-            7 to "INVALID-EXCHANGE-TYPE",
-            8 to "INVALID-FLAGS",
-            9 to "INVALID-MESSAGE-ID",
-            10 to "INVALID-PROTOCOL-ID",
-            11 to "INVALID-SPI",
-            12 to "INVALID-TRANSFORM-ID",
-            13 to "ATTRIBUTES-NOT-SUPPORTED",
-            14 to "NO-PROPOSAL-CHOSEN",
-            15 to "BAD-PROPOSAL-SYNTAX",
-            16 to "PAYLOAD-MALFORMED",
-            17 to "INVALID-KEY-INFORMATION",
-            18 to "INVALID-ID-INFORMATION",
-            23 to "INVALID-HASH-INFORMATION",
-            24 to "AUTHENTICATION-FAILED",
-            29 to "UNSUPPORTED-EXCHANGE-TYPE",
-            30 to "UNEQUAL-PAYLOAD-LENGTHS",
-            24576 to "RESPONDER-LIFETIME",
-            24577 to "REPLAY-STATUS",
-            24578 to "INITIAL-CONTACT",
-            36136 to "R-U-THERE",
-            36137 to "R-U-THERE-ACK"
+            1 to "INVALID-PAYLOAD-TYPE", 2 to "DOI-NOT-SUPPORTED", 3 to "SITUATION-NOT-SUPPORTED",
+            4 to "INVALID-COOKIE", 5 to "INVALID-MAJOR-VERSION", 6 to "INVALID-MINOR-VERSION",
+            7 to "INVALID-EXCHANGE-TYPE", 8 to "INVALID-FLAGS", 9 to "INVALID-MESSAGE-ID",
+            10 to "INVALID-PROTOCOL-ID", 11 to "INVALID-SPI", 12 to "INVALID-TRANSFORM-ID",
+            13 to "ATTRIBUTES-NOT-SUPPORTED", 14 to "NO-PROPOSAL-CHOSEN", 15 to "BAD-PROPOSAL-SYNTAX",
+            16 to "PAYLOAD-MALFORMED", 17 to "INVALID-KEY-INFORMATION", 18 to "INVALID-ID-INFORMATION",
+            23 to "INVALID-HASH-INFORMATION", 24 to "AUTHENTICATION-FAILED",
+            29 to "UNSUPPORTED-EXCHANGE-TYPE", 30 to "UNEQUAL-PAYLOAD-LENGTHS",
+            24576 to "RESPONDER-LIFETIME", 24577 to "REPLAY-STATUS", 24578 to "INITIAL-CONTACT",
+            36136 to "R-U-THERE", 36137 to "R-U-THERE-ACK"
         )
     }
 }

@@ -12,7 +12,6 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-// Fix: tambahkan AtomicReference untuk mengganti @Volatile pada variabel lokal di connect()
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.Mac
@@ -36,7 +35,9 @@ interface Ikev1Negotiator {
         server: Inet4Address,
         localIp: InetAddress,
         psk: String,
-        log: VpnLogger
+        log: VpnLogger,
+        ikePort: Int = 500,
+        espPort: Int = 4500
     ): Pair<EspSa, EspSa>
 }
 
@@ -56,7 +57,9 @@ class EspNatTransport(
     private val psk: String,
     private val ikeNegotiator: Ikev1Negotiator,
     private val log: VpnLogger,
-    private val protector: SocketProtector
+    private val protector: SocketProtector,
+    private val ikePort: Int = 500,
+    private val espPort: Int = 4500
 ) {
     private val rnd = SecureRandom()
     private val closed = AtomicBoolean(false)
@@ -77,7 +80,7 @@ class EspNatTransport(
         serverAddress = server
         val localIp = runCatching {
             DatagramSocket().use { s ->
-                s.connect(server, 500)
+                s.connect(server, ikePort)
                 s.localAddress
             }
         }.getOrNull()?.takeIf { !it.isAnyLocalAddress && it is Inet4Address }
@@ -87,8 +90,8 @@ class EspNatTransport(
         socketProtected = try { protector.protect(sock) } catch (_: Exception) { false }
         runCatching { sock.receiveBufferSize = 1 shl 20; sock.sendBufferSize = 1 shl 20 }
 
-        log.i("IPsec: memulai IKEv1 Main Mode (PSK) ke ${server.hostAddress}:500")
-        val (inBound, outBound) = ikeNegotiator.negotiate(sock, server, localIp, psk, log)
+        log.i("IPsec: memulai IKEv1 Main Mode (PSK) ke ${server.hostAddress}:$ikePort (ESP:$espPort)")
+        val (inBound, outBound) = ikeNegotiator.negotiate(sock, server, localIp, psk, log, ikePort, espPort)
         inSa = inBound
         outSa = outBound
         sock.soTimeout = 0
@@ -127,7 +130,7 @@ class EspNatTransport(
             System.arraycopy(mac.doFinal(), 0, out, 8 + iv.size + ct.size, sa.icvLen)
         }
         try {
-            sock.send(DatagramPacket(out, out.size, server, 4500))
+            sock.send(DatagramPacket(out, out.size, server, espPort))
         } catch (e: IOException) {
             if (!closed.get()) fail("ESP send gagal: ${e.message}")
         }
@@ -184,7 +187,7 @@ class EspNatTransport(
         while (!closed.get()) {
             try {
                 Thread.sleep(20_000L)
-                if (!closed.get()) sock.send(DatagramPacket(ka, 1, server, 4500))
+                if (!closed.get()) sock.send(DatagramPacket(ka, 1, server, espPort))
             } catch (_: InterruptedException) {
                 return
             } catch (_: Exception) {}
@@ -222,7 +225,9 @@ class L2tpIpsecEngine(
     ikeNegotiator: Ikev1Negotiator,
     private val pppSession: PppOverL2tpSession,
     private val log: VpnLogger,
-    private val protector: SocketProtector
+    private val protector: SocketProtector,
+    ikePort: Int = 500,
+    espPort: Int = 4500
 ) : IpTunnel {
 
     override var packetSink: ((ByteArray, Int, Int) -> Unit)? = null
@@ -232,7 +237,7 @@ class L2tpIpsecEngine(
     private val closed = AtomicBoolean(false)
     override val isClosed: Boolean get() = closed.get()
 
-    private val ipsec = EspNatTransport(host, fallbackIp, psk, ikeNegotiator, log, protector)
+    private val ipsec = EspNatTransport(host, fallbackIp, psk, ikeNegotiator, log, protector, ikePort, espPort)
     override val socketProtected: Boolean get() = ipsec.socketProtected
 
     private val exec: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
@@ -253,7 +258,6 @@ class L2tpIpsecEngine(
 
     override fun connect(): NegotiatedInfo {
         val ready = CountDownLatch(1)
-        // Fix: AtomicReference menggantikan @Volatile pada variabel lokal agar aman lintas thread dan valid saat kompilasi
         val info = AtomicReference<NegotiatedInfo?>(null)
         val err = AtomicReference<String?>(null)
 
