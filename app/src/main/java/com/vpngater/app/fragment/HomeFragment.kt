@@ -93,6 +93,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStreamReader
+import java.net.IDN
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -104,7 +105,6 @@ import java.util.ArrayDeque
 import java.util.Collections
 import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ScheduledExecutorService
@@ -334,7 +334,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     val bindAddr = InetAddress.getByName(if (lanShare) "0.0.0.0" else "127.0.0.1")
                     val directDialer = SocketDialer(protect = null)
                     val tunnelDialer = Dialer { host, targetPort ->
-                        val addrs = tunnelDns.resolve(host)
+                        val addrs: List<InetAddress> = tunnelDns.resolve(host)
                         var lastEx: IOException? = null
                         for (addr in addrs.take(3)) {
                             try {
@@ -521,6 +521,211 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     }
 
     // =========================================================================
+    // Helper byte/checksum/sequence untuk UserSpaceNetStack & UserSpaceTunnelDns
+    // =========================================================================
+    private object NetStackUtil {
+        const val FLAG_FIN = 0x01
+        const val FLAG_SYN = 0x02
+        const val FLAG_RST = 0x04
+        const val FLAG_PSH = 0x08
+        const val FLAG_ACK = 0x10
+        const val MAX_RCV_BUF = 65_535
+        const val MAX_IN_FLIGHT = 65_535
+        val EMPTY_BYTES = ByteArray(0)
+
+        fun bytesToInt(b: ByteArray): Int =
+            ((b[0].toInt() and 0xFF) shl 24) or
+                ((b[1].toInt() and 0xFF) shl 16) or
+                ((b[2].toInt() and 0xFF) shl 8) or
+                (b[3].toInt() and 0xFF)
+
+        fun readU16(b: ByteArray, off: Int): Int =
+            ((b[off].toInt() and 0xFF) shl 8) or (b[off + 1].toInt() and 0xFF)
+
+        fun readI32(b: ByteArray, off: Int): Int =
+            ((b[off].toInt() and 0xFF) shl 24) or
+                ((b[off + 1].toInt() and 0xFF) shl 16) or
+                ((b[off + 2].toInt() and 0xFF) shl 8) or
+                (b[off + 3].toInt() and 0xFF)
+
+        fun readU32(b: ByteArray, off: Int): Long = readI32(b, off).toLong() and 0xFFFFFFFFL
+
+        fun writeU16(b: ByteArray, off: Int, v: Int) {
+            b[off] = ((v ushr 8) and 0xFF).toByte()
+            b[off + 1] = (v and 0xFF).toByte()
+        }
+
+        fun writeU32(b: ByteArray, off: Int, v: Long) {
+            b[off] = ((v ushr 24) and 0xFF).toByte()
+            b[off + 1] = ((v ushr 16) and 0xFF).toByte()
+            b[off + 2] = ((v ushr 8) and 0xFF).toByte()
+            b[off + 3] = (v and 0xFF).toByte()
+        }
+
+        fun seqDiff(a: Long, b: Long): Int = ((a - b) and 0xFFFFFFFFL).toInt()
+
+        fun onesComplementChecksum(buf: ByteArray, off: Int, len: Int): Int {
+            var sum = 0L
+            var i = 0
+            while (i + 1 < len) {
+                sum += (((buf[off + i].toInt() and 0xFF) shl 8) or (buf[off + i + 1].toInt() and 0xFF)).toLong()
+                i += 2
+            }
+            if ((len and 1) == 1) {
+                sum += ((buf[off + len - 1].toInt() and 0xFF) shl 8).toLong()
+            }
+            while ((sum ushr 16) != 0L) sum = (sum and 0xFFFFL) + (sum ushr 16)
+            return sum.inv().toInt() and 0xFFFF
+        }
+
+        fun transportChecksum(
+            srcIpInt: Int,
+            dstIpInt: Int,
+            proto: Int,
+            buf: ByteArray,
+            off: Int,
+            len: Int
+        ): Int {
+            var sum = 0L
+            sum += ((srcIpInt ushr 16) and 0xFFFF).toLong()
+            sum += (srcIpInt and 0xFFFF).toLong()
+            sum += ((dstIpInt ushr 16) and 0xFFFF).toLong()
+            sum += (dstIpInt and 0xFFFF).toLong()
+            sum += (proto and 0xFF).toLong()
+            sum += len.toLong()
+            var i = 0
+            while (i + 1 < len) {
+                sum += (((buf[off + i].toInt() and 0xFF) shl 8) or (buf[off + i + 1].toInt() and 0xFF)).toLong()
+                i += 2
+            }
+            if ((len and 1) == 1) {
+                sum += ((buf[off + len - 1].toInt() and 0xFF) shl 8).toLong()
+            }
+            while ((sum ushr 16) != 0L) sum = (sum and 0xFFFFL) + (sum ushr 16)
+            return sum.inv().toInt() and 0xFFFF
+        }
+    }
+
+    // =========================================================================
+    // Resolver DNS UDP/53 melalui UserSpaceNetStack (anti DNS leak di Proxy Mode)
+    // =========================================================================
+    private class UserSpaceTunnelDns(
+        private val stack: UserSpaceNetStack,
+        private val servers: List<Inet4Address>,
+        private val log: VpnLogger
+    ) {
+        private val txIdGen = AtomicInteger(1)
+        private val cache = ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
+
+        fun resolve(hostRaw: String): List<InetAddress> {
+            val host = hostRaw.trim().removePrefix("[").removeSuffix("]")
+            if (host.isEmpty()) throw UnknownHostException("Empty host")
+            if (HostResolver.isIpLiteral(host)) {
+                return listOf(InetAddress.getByName(host))
+            }
+
+            val key = host.lowercase()
+            val now = System.currentTimeMillis()
+            cache[key]?.let { (exp, list) ->
+                if (exp > now && list.isNotEmpty()) return list
+            }
+
+            val (lp, q) = stack.allocateUdpPort()
+            try {
+                for (dnsIp in servers) {
+                    val txId = txIdGen.incrementAndGet() and 0xFFFF
+                    val query = buildDnsQuery(txId, host)
+                    try {
+                        stack.sendUdp(lp, dnsIp, 53, query)
+                    } catch (_: Exception) {
+                        continue
+                    }
+                    val deadline = System.currentTimeMillis() + 3_000L
+                    while (true) {
+                        val left = deadline - System.currentTimeMillis()
+                        if (left <= 0L) break
+                        val pkt = q.poll(left.coerceAtMost(500L), TimeUnit.MILLISECONDS) ?: continue
+                        val parsed = parseDnsAnswer(pkt.payload, txId)
+                        if (parsed != null) {
+                            val (ips, ttlSec) = parsed
+                            if (ips.isNotEmpty()) {
+                                cache[key] = (System.currentTimeMillis() + ttlSec.coerceAtMost(600).coerceAtLeast(30) * 1000L) to ips
+                                return ips
+                            }
+                            break
+                        }
+                    }
+                }
+            } finally {
+                stack.releaseUdpPort(lp)
+            }
+
+            // Fallback terakhir jika DNS UDP/53 di dalam tunnel tidak menjawab
+            log.w("DNS tunnel timeout untuk $host, fallback ke system DNS")
+            return InetAddress.getAllByName(host).filterIsInstance<Inet4Address>()
+                .ifEmpty { throw UnknownHostException("Tidak dapat resolve $host") }
+        }
+
+        private fun buildDnsQuery(txId: Int, host: String): ByteArray {
+            val out = ByteArrayOutputStream()
+            out.write((txId ushr 8) and 0xFF)
+            out.write(txId and 0xFF)
+            out.write(byteArrayOf(0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
+            val ascii = runCatching { IDN.toASCII(host.trimEnd('.')) }.getOrDefault(host.trimEnd('.'))
+            for (label in ascii.split('.')) {
+                val b = label.toByteArray(Charsets.US_ASCII)
+                if (b.isEmpty() || b.size > 63) continue
+                out.write(b.size)
+                out.write(b)
+            }
+            out.write(0)
+            out.write(byteArrayOf(0x00, 0x01, 0x00, 0x01)) // QTYPE A, QCLASS IN
+            return out.toByteArray()
+        }
+
+        private fun parseDnsAnswer(msg: ByteArray, expectedTxId: Int): Pair<List<InetAddress>, Int>? {
+            if (msg.size < 12) return null
+            if (NetStackUtil.readU16(msg, 0) != expectedTxId) return null
+            val qd = NetStackUtil.readU16(msg, 4)
+            val an = NetStackUtil.readU16(msg, 6)
+            var p = 12
+            repeat(qd) {
+                p = skipDnsName(msg, p) + 4
+                if (p > msg.size) return null
+            }
+            val ips = ArrayList<InetAddress>()
+            var ttlMin = Int.MAX_VALUE
+            for (i in 0 until an) {
+                if (p >= msg.size) break
+                p = skipDnsName(msg, p)
+                if (p + 10 > msg.size) break
+                val type = NetStackUtil.readU16(msg, p)
+                val ttl = NetStackUtil.readU32(msg, p + 4).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                val rdLen = NetStackUtil.readU16(msg, p + 8)
+                p += 10
+                if (p + rdLen > msg.size) break
+                if (type == 1 && rdLen == 4) {
+                    ips.add(InetAddress.getByAddress(msg.copyOfRange(p, p + 4)))
+                    ttlMin = minOf(ttlMin, ttl)
+                }
+                p += rdLen
+            }
+            return ips to (if (ttlMin == Int.MAX_VALUE) 120 else ttlMin)
+        }
+
+        private fun skipDnsName(msg: ByteArray, start: Int): Int {
+            var p = start
+            while (p < msg.size) {
+                val len = msg[p].toInt() and 0xFF
+                if (len == 0) return p + 1
+                if ((len and 0xC0) == 0xC0) return p + 2
+                p += 1 + len
+            }
+            return msg.size
+        }
+    }
+
+    // =========================================================================
     // User-Space IPv4 TCP/IP Stack (pengganti tun0 untuk Proxy Mode ala Tunnelix)
     // Mendukung ICMP Echo Reply, UDP (DNS), dan TCP Client RFC 793 dengan
     // reassembly out-of-order, MSS negotiation, fast retransmit & RTO timer.
@@ -531,7 +736,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         private val sendIp: (ByteArray, Int, Int) -> Unit,
         private val log: VpnLogger
     ) {
-        private val localIpInt = bytesToInt(localIp.address)
+        private val localIpInt = NetStackUtil.bytesToInt(localIp.address)
         private val localMss = (mtu - 40).coerceIn(536, 1400)
         private val ipIdGen = AtomicInteger(1)
         private val portGen = AtomicInteger(40_000 + SecureRandom().nextInt(15_000))
@@ -584,28 +789,27 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         fun sendUdp(localPort: Int, dstIp: Inet4Address, dstPort: Int, payload: ByteArray) {
             if (closed.get()) throw IOException("NetStack sudah ditutup")
-            val dstIpInt = bytesToInt(dstIp.address)
+            val dstIpInt = NetStackUtil.bytesToInt(dstIp.address)
             val udpLen = 8 + payload.size
             val totalLen = 20 + udpLen
             val pkt = ByteArray(totalLen)
             writeIpv4Header(pkt, totalLen, 17, dstIpInt)
-            writeU16(pkt, 20, localPort)
-            writeU16(pkt, 22, dstPort)
-            writeU16(pkt, 24, udpLen)
-            writeU16(pkt, 26, 0)
+            NetStackUtil.writeU16(pkt, 20, localPort)
+            NetStackUtil.writeU16(pkt, 22, dstPort)
+            NetStackUtil.writeU16(pkt, 24, udpLen)
+            NetStackUtil.writeU16(pkt, 26, 0)
             System.arraycopy(payload, 0, pkt, 28, payload.size)
-            val csum = transportChecksum(localIpInt, dstIpInt, 17, pkt, 20, udpLen)
-            writeU16(pkt, 26, if (csum == 0) 0xFFFF else csum)
+            val csum = NetStackUtil.transportChecksum(localIpInt, dstIpInt, 17, pkt, 20, udpLen)
+            NetStackUtil.writeU16(pkt, 26, if (csum == 0) 0xFFFF else csum)
             sendIpSafe(pkt)
         }
 
         fun connectTcp(dstAddr: InetAddress, dstPort: Int, timeoutMs: Int): ProxyConn {
             if (closed.get()) throw IOException("NetStack sudah ditutup")
             if (dstAddr !is Inet4Address) throw IOException("Proxy Mode hanya mendukung tujuan IPv4: ${dstAddr.hostAddress}")
-            val dstIpInt = bytesToInt(dstAddr.address)
+            val dstIpInt = NetStackUtil.bytesToInt(dstAddr.address)
             var key: TcpKey? = null
             var conn: UserTcpConn? = null
-            // Gunakan loop for + break agar tidak membocorkan 63 entri port ke tcpConns
             for (attempt in 0 until 64) {
                 val lp = 32768 + ((portGen.incrementAndGet() and 0x7FFF) % 27_000)
                 val k = TcpKey(dstIpInt, dstPort, lp)
@@ -653,23 +857,23 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             writeIpv4Header(pkt, totalLen, 6, dstIpInt)
 
             val t = 20
-            writeU16(pkt, t, localPort)
-            writeU16(pkt, t + 2, remotePort)
-            writeU32(pkt, t + 4, seq)
-            writeU32(pkt, t + 8, ack)
+            NetStackUtil.writeU16(pkt, t, localPort)
+            NetStackUtil.writeU16(pkt, t + 2, remotePort)
+            NetStackUtil.writeU32(pkt, t + 4, seq)
+            NetStackUtil.writeU32(pkt, t + 8, ack)
             pkt[t + 12] = ((tcpHdrLen / 4) shl 4).toByte()
             pkt[t + 13] = (flags and 0xFF).toByte()
-            writeU16(pkt, t + 14, window.coerceIn(0, 65535))
-            writeU16(pkt, t + 16, 0)
-            writeU16(pkt, t + 18, 0)
+            NetStackUtil.writeU16(pkt, t + 14, window.coerceIn(0, 65535))
+            NetStackUtil.writeU16(pkt, t + 16, 0)
+            NetStackUtil.writeU16(pkt, t + 18, 0)
             if (options.isNotEmpty()) {
                 System.arraycopy(options, 0, pkt, t + 20, options.size)
             }
             if (payloadLen > 0) {
                 System.arraycopy(payload, payloadOff, pkt, t + tcpHdrLen, payloadLen)
             }
-            val csum = transportChecksum(localIpInt, dstIpInt, 6, pkt, t, tcpLen)
-            writeU16(pkt, t + 16, csum)
+            val csum = NetStackUtil.transportChecksum(localIpInt, dstIpInt, 6, pkt, t, tcpLen)
+            NetStackUtil.writeU16(pkt, t + 16, csum)
             sendIpSafe(pkt)
         }
 
@@ -687,15 +891,15 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         private fun writeIpv4Header(pkt: ByteArray, totalLen: Int, protocol: Int, dstIpInt: Int) {
             pkt[0] = 0x45.toByte()
             pkt[1] = 0
-            writeU16(pkt, 2, totalLen)
-            writeU16(pkt, 4, ipIdGen.incrementAndGet() and 0xFFFF)
-            writeU16(pkt, 6, 0x4000) // DF
+            NetStackUtil.writeU16(pkt, 2, totalLen)
+            NetStackUtil.writeU16(pkt, 4, ipIdGen.incrementAndGet() and 0xFFFF)
+            NetStackUtil.writeU16(pkt, 6, 0x4000) // DF
             pkt[8] = 64
             pkt[9] = protocol.toByte()
-            writeU16(pkt, 10, 0)
-            writeU32(pkt, 12, localIpInt.toLong() and 0xFFFFFFFFL)
-            writeU32(pkt, 16, dstIpInt.toLong() and 0xFFFFFFFFL)
-            writeU16(pkt, 10, onesComplementChecksum(pkt, 0, 20))
+            NetStackUtil.writeU16(pkt, 10, 0)
+            NetStackUtil.writeU32(pkt, 12, localIpInt.toLong() and 0xFFFFFFFFL)
+            NetStackUtil.writeU32(pkt, 16, dstIpInt.toLong() and 0xFFFFFFFFL)
+            NetStackUtil.writeU16(pkt, 10, NetStackUtil.onesComplementChecksum(pkt, 0, 20))
         }
 
         fun input(buf: ByteArray, off: Int, len: Int) {
@@ -704,11 +908,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             if (ver != 4) return
             val ihl = (buf[off].toInt() and 0x0F) * 4
             if (ihl < 20 || len < ihl) return
-            val totalLen = readU16(buf, off + 2).coerceAtMost(len)
+            val totalLen = NetStackUtil.readU16(buf, off + 2).coerceAtMost(len)
             if (totalLen < ihl) return
-            val dstIpInt = readI32(buf, off + 16)
+            val dstIpInt = NetStackUtil.readI32(buf, off + 16)
             if (dstIpInt != localIpInt) return
-            val srcIpInt = readI32(buf, off + 12)
+            val srcIpInt = NetStackUtil.readI32(buf, off + 12)
             val proto = buf[off + 9].toInt() and 0xFF
             val ipEnd = off + totalLen
 
@@ -730,17 +934,17 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 System.arraycopy(buf, icmpOff, pkt, 20, icmpLen)
                 pkt[20] = 0 // Echo Reply
                 pkt[21] = 0
-                writeU16(pkt, 22, 0)
-                writeU16(pkt, 22, onesComplementChecksum(pkt, 20, icmpLen))
+                NetStackUtil.writeU16(pkt, 22, 0)
+                NetStackUtil.writeU16(pkt, 22, NetStackUtil.onesComplementChecksum(pkt, 20, icmpLen))
                 sendIpSafe(pkt)
             }
         }
 
         private fun handleUdp(buf: ByteArray, udpOff: Int, avail: Int, srcIpInt: Int) {
             if (avail < 8) return
-            val srcPort = readU16(buf, udpOff)
-            val dstPort = readU16(buf, udpOff + 2)
-            val udpLen = readU16(buf, udpOff + 4).coerceAtMost(avail)
+            val srcPort = NetStackUtil.readU16(buf, udpOff)
+            val dstPort = NetStackUtil.readU16(buf, udpOff + 2)
+            val udpLen = NetStackUtil.readU16(buf, udpOff + 4).coerceAtMost(avail)
             if (udpLen < 8) return
             val q = udpListeners[dstPort] ?: return
             val payload = buf.copyOfRange(udpOff + 8, udpOff + udpLen)
@@ -749,21 +953,21 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         private fun handleTcp(buf: ByteArray, tcpOff: Int, avail: Int, srcIpInt: Int) {
             if (avail < 20) return
-            val srcPort = readU16(buf, tcpOff)
-            val dstPort = readU16(buf, tcpOff + 2)
-            val seq = readU32(buf, tcpOff + 4)
-            val ack = readU32(buf, tcpOff + 8)
+            val srcPort = NetStackUtil.readU16(buf, tcpOff)
+            val dstPort = NetStackUtil.readU16(buf, tcpOff + 2)
+            val seq = NetStackUtil.readU32(buf, tcpOff + 4)
+            val ack = NetStackUtil.readU32(buf, tcpOff + 8)
             val dataOff = ((buf[tcpOff + 12].toInt() ushr 4) and 0x0F) * 4
             if (dataOff < 20 || dataOff > avail) return
             val flags = buf[tcpOff + 13].toInt() and 0xFF
-            val window = readU16(buf, tcpOff + 14)
+            val window = NetStackUtil.readU16(buf, tcpOff + 14)
 
             val key = TcpKey(srcIpInt, srcPort, dstPort)
             val conn = tcpConns[key]
             if (conn == null) {
-                if ((flags and FLAG_RST) == 0) {
-                    val rstAck = if ((flags and (FLAG_SYN or FLAG_FIN)) != 0) (seq + 1L) and 0xFFFFFFFFL else seq
-                    sendTcpSegment(srcIpInt, dstPort, srcPort, ack, rstAck, FLAG_RST or FLAG_ACK, 0, EMPTY_BYTES, EMPTY_BYTES, 0, 0)
+                if ((flags and NetStackUtil.FLAG_RST) == 0) {
+                    val rstAck = if ((flags and (NetStackUtil.FLAG_SYN or NetStackUtil.FLAG_FIN)) != 0) (seq + 1L) and 0xFFFFFFFFL else seq
+                    sendTcpSegment(srcIpInt, dstPort, srcPort, ack, rstAck, NetStackUtil.FLAG_RST or NetStackUtil.FLAG_ACK, 0, NetStackUtil.EMPTY_BYTES, NetStackUtil.EMPTY_BYTES, 0, 0)
                 }
                 return
             }
@@ -782,7 +986,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 val optLen = buf[optIdx + 1].toInt() and 0xFF
                 if (optLen < 2 || optIdx + optLen > optEnd) break
                 if (kind == 2 && optLen == 4) {
-                    peerMssOpt = readU16(buf, optIdx + 2)
+                    peerMssOpt = NetStackUtil.readU16(buf, optIdx + 2)
                 }
                 optIdx += optLen
             }
@@ -840,11 +1044,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 var sentAt: Long,
                 var retries: Int = 0
             ) {
-                val seqLen: Int get() = data.size + (if ((flags and (FLAG_SYN or FLAG_FIN)) != 0) 1 else 0)
+                val seqLen: Int get() = data.size + (if ((flags and (NetStackUtil.FLAG_SYN or NetStackUtil.FLAG_FIN)) != 0) 1 else 0)
             }
 
             private val lock = Object()
-            private val recvBuf = ByteRingBuffer(MAX_RCV_BUF)
+            private val recvBuf = ByteRingBuffer(NetStackUtil.MAX_RCV_BUF)
             private val ooo = TreeMap<Int, Pair<Long, ByteArray>>()
             private val unacked = ArrayDeque<SentSeg>()
 
@@ -861,7 +1065,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             private var appClosed = false
             private var errorMsg: String? = null
             private var closedAtMs = 0L
-            private var lastWindowAdvertised = MAX_RCV_BUF
+            private var lastWindowAdvertised = NetStackUtil.MAX_RCV_BUF
             private var lastProbeAt = 0L
 
             fun connect(timeoutMs: Int) {
@@ -870,9 +1074,9 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 val now = System.currentTimeMillis()
                 synchronized(lock) {
                     sndNxt = (iss + 1L) and 0xFFFFFFFFL
-                    unacked.addLast(SentSeg(iss, EMPTY_BYTES, FLAG_SYN, now))
+                    unacked.addLast(SentSeg(iss, NetStackUtil.EMPTY_BYTES, NetStackUtil.FLAG_SYN, now))
                 }
-                stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, iss, 0L, FLAG_SYN, MAX_RCV_BUF, synOpts, EMPTY_BYTES, 0, 0)
+                stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, iss, 0L, NetStackUtil.FLAG_SYN, NetStackUtil.MAX_RCV_BUF, synOpts, NetStackUtil.EMPTY_BYTES, 0, 0)
 
                 val deadline = now + timeoutMs
                 synchronized(lock) {
@@ -919,8 +1123,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 synchronized(lock) {
                     if (state == State.CLOSED) return
 
-                    if ((flags and FLAG_RST) != 0) {
-                        val wasSynSent = state == State.SYN_SENT
+                    if ((flags and NetStackUtil.FLAG_RST) != 0) {
+                        val wasSynSent = (state == State.SYN_SENT)
                         state = State.CLOSED
                         closedAtMs = now
                         errorMsg = if (wasSynSent) "Connection refused" else "Connection reset by peer"
@@ -931,7 +1135,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     }
 
                     if (state == State.SYN_SENT) {
-                        if ((flags and FLAG_SYN) != 0 && (flags and FLAG_ACK) != 0 && seqDiff(segAck, sndNxt) == 0) {
+                        if ((flags and NetStackUtil.FLAG_SYN) != 0 && (flags and NetStackUtil.FLAG_ACK) != 0 && NetStackUtil.seqDiff(segAck, sndNxt) == 0) {
                             if (peerMssOpt > 0) peerMss = minOf(localMss, peerMssOpt).coerceIn(536, 1400)
                             rcvNxt = (segSeq + 1L) and 0xFFFFFFFFL
                             sndUna = segAck
@@ -940,29 +1144,25 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                             state = State.ESTABLISHED
                             sendAckNow = true
                             ackVal = rcvNxt
-                            rcvWndVal = recvBuf.freeSpace.coerceIn(0, MAX_RCV_BUF)
+                            rcvWndVal = recvBuf.freeSpace.coerceIn(0, NetStackUtil.MAX_RCV_BUF)
                             lastWindowAdvertised = rcvWndVal
                             lock.notifyAll()
                         }
-                        if (sendAckNow) {
-                            // Dilepas di bawah setelah synchronized
-                        } else {
-                            return
-                        }
+                        if (!sendAckNow) return
                     } else {
                         // Proses ACK
-                        if ((flags and FLAG_ACK) != 0) {
-                            val ackAdvance = seqDiff(segAck, sndUna)
-                            if (ackAdvance > 0 && seqDiff(segAck, sndNxt) <= 0) {
+                        if ((flags and NetStackUtil.FLAG_ACK) != 0) {
+                            val ackAdvance = NetStackUtil.seqDiff(segAck, sndUna)
+                            if (ackAdvance > 0 && NetStackUtil.seqDiff(segAck, sndNxt) <= 0) {
                                 sndUna = segAck
                                 dupAckCount = 0
                                 while (unacked.isNotEmpty()) {
                                     val head = unacked.first
                                     val headEnd = (head.seq + head.seqLen) and 0xFFFFFFFFL
-                                    if (seqDiff(headEnd, sndUna) <= 0) {
+                                    if (NetStackUtil.seqDiff(headEnd, sndUna) <= 0) {
                                         unacked.removeFirst()
                                     } else {
-                                        val partial = seqDiff(sndUna, head.seq)
+                                        val partial = NetStackUtil.seqDiff(sndUna, head.seq)
                                         if (partial > 0 && partial < head.data.size) {
                                             head.data = head.data.copyOfRange(partial, head.data.size)
                                             head.seq = sndUna
@@ -979,7 +1179,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                                     closedAtMs = now
                                 }
                                 lock.notifyAll()
-                            } else if (ackAdvance == 0 && unacked.isNotEmpty() && payloadLen == 0 && (flags and FLAG_FIN) == 0 && window == peerWnd) {
+                            } else if (ackAdvance == 0 && unacked.isNotEmpty() && payloadLen == 0 && (flags and NetStackUtil.FLAG_FIN) == 0 && window == peerWnd) {
                                 dupAckCount++
                                 if (dupAckCount == 3) {
                                     val first = unacked.first
@@ -995,7 +1195,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
                         // Proses payload (in-order & out-of-order)
                         if (payloadLen > 0) {
-                            val offset = seqDiff(segSeq, rcvNxt)
+                            val offset = NetStackUtil.seqDiff(segSeq, rcvNxt)
                             if (offset <= 0) {
                                 val skip = -offset
                                 val rem = payloadLen - skip
@@ -1008,7 +1208,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                                     }
                                 }
                                 sendAckNow = true
-                            } else if (offset < MAX_RCV_BUF && ooo.size < 32) {
+                            } else if (offset < NetStackUtil.MAX_RCV_BUF && ooo.size < 32) {
                                 val chunk = buf.copyOfRange(payloadOff, payloadOff + payloadLen)
                                 ooo[offset] = segSeq to chunk
                                 sendAckNow = true
@@ -1016,11 +1216,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                         }
 
                         // Catat urutan FIN agar tail payload tidak terpotong
-                        if ((flags and FLAG_FIN) != 0) {
+                        if ((flags and NetStackUtil.FLAG_FIN) != 0) {
                             peerFinSeq = (segSeq + payloadLen) and 0xFFFFFFFFL
                             sendAckNow = true
                         }
-                        if (!peerFinReceived && peerFinSeq >= 0L && seqDiff(peerFinSeq, rcvNxt) == 0) {
+                        if (!peerFinReceived && peerFinSeq >= 0L && NetStackUtil.seqDiff(peerFinSeq, rcvNxt) == 0) {
                             peerFinReceived = true
                             rcvNxt = (rcvNxt + 1L) and 0xFFFFFFFFL
                             if (state == State.ESTABLISHED) {
@@ -1035,20 +1235,20 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
                         if (sendAckNow) {
                             ackVal = rcvNxt
-                            rcvWndVal = recvBuf.freeSpace.coerceIn(0, MAX_RCV_BUF)
+                            rcvWndVal = recvBuf.freeSpace.coerceIn(0, NetStackUtil.MAX_RCV_BUF)
                             lastWindowAdvertised = rcvWndVal
                         }
                     }
                 }
 
                 retransmitSeg?.let { s ->
-                    val opts = if ((s.flags and FLAG_SYN) != 0) {
+                    val opts = if ((s.flags and NetStackUtil.FLAG_SYN) != 0) {
                         byteArrayOf(2, 4, (localMss ushr 8).toByte(), localMss.toByte())
-                    } else EMPTY_BYTES
-                    stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, s.seq, rcvNxt, s.flags, recvBuf.freeSpace.coerceIn(0, MAX_RCV_BUF), opts, s.data, 0, s.data.size)
+                    } else NetStackUtil.EMPTY_BYTES
+                    stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, s.seq, rcvNxt, s.flags, recvBuf.freeSpace.coerceIn(0, NetStackUtil.MAX_RCV_BUF), opts, s.data, 0, s.data.size)
                 }
                 if (sendAckNow) {
-                    stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, sndNxt, ackVal, FLAG_ACK, rcvWndVal, EMPTY_BYTES, EMPTY_BYTES, 0, 0)
+                    stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, sndNxt, ackVal, NetStackUtil.FLAG_ACK, rcvWndVal, NetStackUtil.EMPTY_BYTES, NetStackUtil.EMPTY_BYTES, 0, 0)
                 }
             }
 
@@ -1058,7 +1258,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     var progressed = false
                     while (it.hasNext()) {
                         val (_, pair) = it.next()
-                        val off = seqDiff(pair.first, rcvNxt)
+                        val off = NetStackUtil.seqDiff(pair.first, rcvNxt)
                         if (off <= 0) {
                             val skip = -off
                             val data = pair.second
@@ -1080,11 +1280,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     }
                     if (!progressed) break
                 }
-                // Re-key remaining OOO entries relatif terhadap rcvNxt baru
                 if (ooo.isNotEmpty()) {
                     val rebuilt = TreeMap<Int, Pair<Long, ByteArray>>()
                     ooo.values.forEach { p ->
-                        val off = seqDiff(p.first, rcvNxt)
+                        val off = NetStackUtil.seqDiff(p.first, rcvNxt)
                         if (off > 0) rebuilt[off] = p
                     }
                     ooo.clear()
@@ -1106,18 +1305,18 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                             if (state == State.CLOSED || appClosed || state == State.FIN_WAIT_1 || state == State.LAST_ACK) {
                                 throw IOException(errorMsg ?: "Socket closed")
                             }
-                            val inFlight = seqDiff(sndNxt, sndUna).coerceAtLeast(0)
-                            val sendLimit = minOf(peerWnd, MAX_IN_FLIGHT).coerceAtLeast(0)
+                            val inFlight = NetStackUtil.seqDiff(sndNxt, sndUna).coerceAtLeast(0)
+                            val sendLimit = minOf(peerWnd, NetStackUtil.MAX_IN_FLIGHT).coerceAtLeast(0)
                             val canSend = sendLimit - inFlight
                             if (canSend > 0) {
                                 val chunk = minOf(rem, peerMss, canSend)
                                 segData = b.copyOfRange(pos, pos + chunk)
                                 segSeq = sndNxt
                                 segAck = rcvNxt
-                                wndAdv = recvBuf.freeSpace.coerceIn(0, MAX_RCV_BUF)
+                                wndAdv = recvBuf.freeSpace.coerceIn(0, NetStackUtil.MAX_RCV_BUF)
                                 lastWindowAdvertised = wndAdv
                                 sndNxt = (sndNxt + chunk) and 0xFFFFFFFFL
-                                unacked.addLast(SentSeg(segSeq, segData!!, FLAG_PSH or FLAG_ACK, System.currentTimeMillis()))
+                                unacked.addLast(SentSeg(segSeq, segData!!, NetStackUtil.FLAG_PSH or NetStackUtil.FLAG_ACK, System.currentTimeMillis()))
                                 pos += chunk
                                 rem -= chunk
                                 break
@@ -1131,7 +1330,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     }
 
                     segData?.let { data ->
-                        stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, segSeq, segAck, FLAG_PSH or FLAG_ACK, wndAdv, EMPTY_BYTES, data, 0, data.size)
+                        stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, segSeq, segAck, NetStackUtil.FLAG_PSH or NetStackUtil.FLAG_ACK, wndAdv, NetStackUtil.EMPTY_BYTES, data, 0, data.size)
                     }
                 }
             }
@@ -1147,7 +1346,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                         val n = recvBuf.read(b, off, len)
                         if (n > 0) {
                             readCount = n
-                            val free = recvBuf.freeSpace.coerceIn(0, MAX_RCV_BUF)
+                            val free = recvBuf.freeSpace.coerceIn(0, NetStackUtil.MAX_RCV_BUF)
                             if (lastWindowAdvertised < 16_384 && free >= 32_768 && state != State.CLOSED) {
                                 sendWindowUpdate = true
                                 ackVal = rcvNxt
@@ -1171,7 +1370,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 }
 
                 if (sendWindowUpdate) {
-                    stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, sndNxt, ackVal, FLAG_ACK, wndAdv, EMPTY_BYTES, EMPTY_BYTES, 0, 0)
+                    stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, sndNxt, ackVal, NetStackUtil.FLAG_ACK, wndAdv, NetStackUtil.EMPTY_BYTES, NetStackUtil.EMPTY_BYTES, 0, 0)
                 }
                 return readCount
             }
@@ -1185,16 +1384,16 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     if (state == State.ESTABLISHED || state == State.CLOSE_WAIT) {
                         finSeq = sndNxt
                         ackVal = rcvNxt
-                        wndAdv = recvBuf.freeSpace.coerceIn(0, MAX_RCV_BUF)
+                        wndAdv = recvBuf.freeSpace.coerceIn(0, NetStackUtil.MAX_RCV_BUF)
                         sndNxt = (sndNxt + 1L) and 0xFFFFFFFFL
-                        unacked.addLast(SentSeg(finSeq, EMPTY_BYTES, FLAG_FIN or FLAG_ACK, System.currentTimeMillis()))
+                        unacked.addLast(SentSeg(finSeq, NetStackUtil.EMPTY_BYTES, NetStackUtil.FLAG_FIN or NetStackUtil.FLAG_ACK, System.currentTimeMillis()))
                         state = if (state == State.ESTABLISHED) State.FIN_WAIT_1 else State.LAST_ACK
                         sendFin = true
                         lock.notifyAll()
                     }
                 }
                 if (sendFin) {
-                    stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, finSeq, ackVal, FLAG_FIN or FLAG_ACK, wndAdv, EMPTY_BYTES, EMPTY_BYTES, 0, 0)
+                    stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, finSeq, ackVal, NetStackUtil.FLAG_FIN or NetStackUtil.FLAG_ACK, wndAdv, NetStackUtil.EMPTY_BYTES, NetStackUtil.EMPTY_BYTES, 0, 0)
                 }
             }
 
@@ -1221,7 +1420,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 }
                 stack.removeTcp(key, this)
                 if (sendRst) {
-                    stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, seq, ack, FLAG_RST or FLAG_ACK, 0, EMPTY_BYTES, EMPTY_BYTES, 0, 0)
+                    stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, seq, ack, NetStackUtil.FLAG_RST or NetStackUtil.FLAG_ACK, 0, NetStackUtil.EMPTY_BYTES, NetStackUtil.EMPTY_BYTES, 0, 0)
                 }
             }
 
@@ -1255,20 +1454,86 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                                 first.sentAt = now
                                 toRetransmit = SentSeg(first.seq, first.data, first.flags, now, first.retries)
                                 toAck = rcvNxt
-                                wndAdv = recvBuf.freeSpace.coerceIn(0, MAX_RCV_BUF)
+                                wndAdv = recvBuf.freeSpace.coerceIn(0, NetStackUtil.MAX_RCV_BUF)
                             }
                         } else if (peerWnd == 0 && now - lastProbeAt >= 1_200L) {
                             lastProbeAt = now
-                            toRetransmit = SentSeg(first.seq, first.data.copyOfRange(0, minOf(1, first.data.size)), FLAG_ACK, now, first.retries)
+                            toRetransmit = SentSeg(first.seq, first.data.copyOfRange(0, minOf(1, first.data.size)), NetStackUtil.FLAG_ACK, now, first.retries)
                             toAck = rcvNxt
-                            wndAdv = recvBuf.freeSpace.coerceIn(0, MAX_RCV_BUF)
+                            wndAdv = recvBuf.freeSpace.coerceIn(0, NetStackUtil.MAX_RCV_BUF)
                         }
-                    } else if (state == State.FIN_WAIT_1 && unacked.isEmpty() && appClosed) {
-                        // Mulai hitung waktu tunggu penutupan setelah FIN lokal ter-ACK
-                        if (closedAtMs == 0L) {
-                            closedAtMs = now
-                        } else if (now - closedAtMs > 10_000L) {
-                            stack.removeTcp(key, this)
+                    } else if (state == State.FIN_WAIT_1 && peerFinReceived && now - closedAtMs > 10_000L && appClosed) {
+                        stack.removeTcp(key, this)
+                    }
+                }
+
+                if (shouldAbort) {
+                    forceAbort("TCP retransmit timeout")
+                    return
+                }
+                toRetransmit?.let { seg ->
+                    val opts = if ((seg.flags and NetStackUtil.FLAG_SYN) != 0) {
+                        byteArrayOf(2, 4, (localMss ushr 8).toByte(), localMss.toByte())
+                    } else NetStackUtil.EMPTY_BYTES
+                    stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, seg.seq, toAck, seg.flags, wndAdv, opts, seg.data, 0, seg.data.size)
+                }
+            }
+        }
+    }
+
+    private val proxyRuntimeListener = object : ProxyTunnelRuntime.Listener {
+        override fun onProxyStateChanged() {
+            if (!isAdded || _binding == null) return
+            refreshHeroState()
+        }
+
+        override fun onProxyTunnelLost(reason: String, isError: Boolean) {
+            if (!isAdded || _binding == null) return
+            connectTimeoutJob?.cancel()
+            isConnecting = false
+            isProxyRunning = false
+            proxyEndpointLabel = ""
+            statusDetailMessage = "Proxy terputus: $reason"
+
+            if (userWantsConnected && EnginePrefs.isProxyModeEnabled(requireContext())) {
+                if (isAutoReconnectEnabled(requireContext())) {
+                    scheduleAutoReconnect("Proxy tunnel terputus")
+                } else {
+                    userWantsConnected = false
+                    updateMonitorNotification("VPNGATEr • Proxy Terputus", statusDetailMessage, ongoing = false)
+                }
+            } else if (isError) {
+                Toast.makeText(requireContext(), statusDetailMessage, Toast.LENGTH_SHORT).show()
+            }
+            refreshHeroState()
+        }
+    }
+
+    private val vpnNetworkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            synchronized(activeVpnNetworks) {
+                activeVpnNetworks.add(network)
+            }
+            activity?.runOnUiThread {
+                if (isAdded && _binding != null) refreshHeroState()
+            }
+        }
+
+        override fun onLost(network: Network) {
+            synchronized(activeVpnNetworks) {
+                activeVpnNetworks.remove(network)
+            }
+            activity?.runOnUiThread {
+                if (isAdded && _binding != null) {
+                    refreshHeroState()
+                    if (userWantsConnected && !EnginePrefs.isProxyModeEnabled(requireContext()) && !isTunnelFullyConnected() && !isConnecting) {
+                        if (isAutoReconnectEnabled(requireContext())) {
+                            scheduleAutoReconnect("Tunnel VPN terputus")
+                        } else {
+                            userWantsConnected = false
+                            statusDetailMessage = "Koneksi VPN terputus"
+                            updateMonitorNotification("VPNGATEr • Terputus", statusDetailMessage, ongoing = false)
+                            refreshHeroState()
                         }
                     }
                 }
@@ -1939,6 +2204,48 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
     }
 
+    private fun buildAltConfigForProxy(
+        ctx: Context,
+        conn: VPNGateConnection,
+        protocol: DashboardProtocol
+    ): AltEngineConfig {
+        val useDomain = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
+        val fallbackIp = conn.ip.orEmpty()
+        val host = if (useDomain) conn.calculateHostName else fallbackIp.ifBlank { conn.calculateHostName }
+        val useUdp = protocol == DashboardProtocol.OPENVPN_UDP
+        val ovpnRaw = if (protocol == DashboardProtocol.OPENVPN_TCP || protocol == DashboardProtocol.OPENVPN_UDP) {
+            if (useUdp) conn.openVpnConfigDataUdp else conn.getOpenVpnConfigDataString()
+        } else null
+        val port = when (protocol) {
+            DashboardProtocol.OPENVPN_TCP -> if (conn.tcpPort > 0) conn.tcpPort else 443
+            DashboardProtocol.OPENVPN_UDP -> if (conn.udpPort > 0) conn.udpPort else 1194
+            DashboardProtocol.MS_SSTP -> if (conn.seTcpPort > 0) conn.seTcpPort else 443
+            else -> 443
+        }
+        val sniHost = conn.calculateHostName.takeIf { it.isNotBlank() && !HostResolver.isIpLiteral(it) }.orEmpty()
+
+        return AltEngineConfig(
+            host = host,
+            fallbackIp = fallbackIp,
+            port = port,
+            useUdp = useUdp,
+            username = "vpn",
+            password = "vpn",
+            psk = "vpn",
+            sni = sniHost,
+            trustAllCerts = true,
+            connectTimeoutMs = 15_000,
+            pppAuthTimeoutSec = 18,
+            enableIpv6 = false,
+            ovpnRawConfig = ovpnRaw,
+            proxyEnabled = EnginePrefs.isUpstreamProxyEnabled(ctx),
+            proxyHost = EnginePrefs.getUpstreamProxyHost(ctx),
+            proxyPort = EnginePrefs.getUpstreamProxyPort(ctx),
+            proxyUser = EnginePrefs.getUpstreamProxyUser(ctx),
+            proxyPass = EnginePrefs.getUpstreamProxyPass(ctx)
+        )
+    }
+
     /**
      * Memulai Proxy Mode ala Tunnelix:
      * - Tidak memanggil VpnService.prepare() & tidak membuat interface TUN Android.
@@ -1960,6 +2267,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
 
         val ctx = requireContext()
+        val appCtx = ctx.applicationContext
         val rawFactory: ((AltEngineConfig, VpnLogger, SocketProtector) -> IpTunnel)? = when (protocol) {
             DashboardProtocol.OPENVPN_TCP,
             DashboardProtocol.OPENVPN_UDP -> VpnEngineRouter.altOpenVpnFactory
@@ -1982,13 +2290,12 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             return
         }
 
-        val altConfig = buildAltConfigForProxy(conn, protocol) ?: return
-        // Gunakan SocketProtector.NONE karena Proxy Mode berjalan tanpa VpnService / tun0
-        val factory: (VpnLogger) -> IpTunnel = { logger ->
-            rawFactory(altConfig, logger, SocketProtector.NONE)
+        val altCfg = buildAltConfigForProxy(appCtx, conn, protocol)
+        val tunnelFactory: (VpnLogger) -> IpTunnel = { logger ->
+            rawFactory(altCfg, logger, SocketProtector.NONE)
         }
 
-        // Simpan pilihan server & protokol agar konsisten dengan pengaturan aplikasi
+        // Simpan pilihan server & protokol
         dataUtil.lastVPNConnection = conn
         TunnelConfigPrefs.setSelectedServerHost(ctx, conn.calculateHostName)
         TunnelConfigPrefs.setSelectedProtocol(ctx, protocol.name)
@@ -1998,7 +2305,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             if (protocol == DashboardProtocol.MS_SSTP) "sstp" else "openvpn"
         )
 
-        val appCtx = ctx.applicationContext
         val port = EnginePrefs.getProxyPort(appCtx)
         val lanShare = EnginePrefs.isProxyLanShare(appCtx)
         val auth = EnginePrefs.getProxyAuth(appCtx)
@@ -2023,7 +2329,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         stopRealtimePing()
         refreshHeroState()
 
-        // Beri waktu 45 detik agar profil TLS fallback di AltSstpEngine sempat dicoba
         connectTimeoutJob?.cancel()
         connectTimeoutJob = viewLifecycleOwner.lifecycleScope.launch {
             delay(45_000L)
@@ -2040,101 +2345,14 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         ProxyTunnelRuntime.start(
             protocolLabel = protocol.label,
-            serverLabel = altConfig.host,
-            tunnelFactory = factory,
+            serverLabel = "${altCfg.host}:${altCfg.port}",
+            tunnelFactory = tunnelFactory,
             port = port,
             lanShare = lanShare,
             auth = auth,
             extraDnsV4 = extraDns,
             bypassHostMatcher = bypassMatcher
         )
-    }
-
-    /** Membangun AltEngineConfig untuk OpenVPN (TCP/UDP) atau MS-SSTP pada Proxy Mode. */
-    private fun buildAltConfigForProxy(
-        conn: VPNGateConnection,
-        protocol: DashboardProtocol
-    ): AltEngineConfig? {
-        val useDomain = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
-        val ip = conn.ip.orEmpty().trim()
-        val hostName = conn.calculateHostName.orEmpty().trim()
-        val targetHost = if (useDomain) hostName.ifBlank { ip } else ip.ifBlank { hostName }
-        if (targetHost.isBlank()) {
-            val msg = "Alamat server kosong untuk ${protocol.label}"
-            AppLogger.error("Proxy", msg)
-            resetConnectingState(msg)
-            return null
-        }
-
-        return when (protocol) {
-            DashboardProtocol.OPENVPN_TCP -> {
-                val rawOvpn = conn.getOpenVpnConfigDataString()?.takeIf { it.isNotBlank() }
-                    ?: run {
-                        val msg = "Profil OpenVPN TCP tidak tersedia untuk server ini"
-                        AppLogger.error("Proxy", msg)
-                        resetConnectingState(msg)
-                        return null
-                    }
-                val port = if (conn.tcpPort > 0) conn.tcpPort else 443
-                AltEngineConfig(
-                    host = targetHost,
-                    fallbackIp = ip,
-                    port = port,
-                    useUdp = false,
-                    username = "vpn",
-                    password = "vpn",
-                    psk = "vpn",
-                    trustAllCerts = true,
-                    connectTimeoutMs = 12_000,
-                    enableIpv6 = false,
-                    ovpnRawConfig = rawOvpn
-                )
-            }
-            DashboardProtocol.OPENVPN_UDP -> {
-                val rawOvpn = conn.openVpnConfigDataUdp?.takeIf { it.isNotBlank() }
-                    ?: conn.getOpenVpnConfigDataString()?.takeIf { it.isNotBlank() }
-                    ?: run {
-                        val msg = "Profil OpenVPN UDP tidak tersedia untuk server ini"
-                        AppLogger.error("Proxy", msg)
-                        resetConnectingState(msg)
-                        return null
-                    }
-                val port = if (conn.udpPort > 0) conn.udpPort else 1194
-                AltEngineConfig(
-                    host = targetHost,
-                    fallbackIp = ip,
-                    port = port,
-                    useUdp = true,
-                    username = "vpn",
-                    password = "vpn",
-                    psk = "vpn",
-                    trustAllCerts = true,
-                    connectTimeoutMs = 12_000,
-                    enableIpv6 = false,
-                    ovpnRawConfig = rawOvpn
-                )
-            }
-            DashboardProtocol.MS_SSTP -> {
-                val port = if (conn.seTcpPort > 0) conn.seTcpPort else 443
-                // Kirim hostname sebagai SNI agar TLS fallback tetap mencoba SNI valid meski target berupa IP
-                val sniCandidate = hostName.takeIf { it.isNotBlank() && !HostResolver.isIpLiteral(it) }.orEmpty()
-                AltEngineConfig(
-                    host = targetHost,
-                    fallbackIp = ip,
-                    port = port,
-                    useUdp = false,
-                    username = "vpn",
-                    password = "vpn",
-                    psk = "vpn",
-                    sni = sniCandidate,
-                    trustAllCerts = true,
-                    connectTimeoutMs = 10_000,
-                    pppAuthTimeoutSec = 15,
-                    enableIpv6 = false
-                )
-            }
-            else -> null
-        }
     }
 
     private fun buildBypassHostMatcher(ctx: Context): (String) -> Boolean {
