@@ -750,8 +750,8 @@ object VpnEngineRouter {
         PppOverL2tpAdapter(username = user, password = pass, enableIpv6 = v6, log = log)
     }
 
-    /** Menunggu port lokal 127.0.0.1 siap menerima koneksi agar terhindar dari ECONNREFUSED sesaat. */
-    private fun waitForLocalTcpReady(port: Int, label: String, log: VpnLogger, timeoutMs: Long = 2000L) {
+    /** Memastikan port lokal 127.0.0.1 benar-benar listening agar tidak gagal ECONNREFUSED sesaat. */
+    private fun waitForLocalTcpReady(port: Int, label: String, log: VpnLogger, timeoutMs: Long = 2000L): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastErr: Exception? = null
         while (System.currentTimeMillis() < deadline) {
@@ -759,7 +759,7 @@ object VpnEngineRouter {
                 Socket().use { probe ->
                     probe.connect(InetSocketAddress("127.0.0.1", port), 150)
                 }
-                return
+                return true
             } catch (e: Exception) {
                 lastErr = e
                 try {
@@ -771,6 +771,7 @@ object VpnEngineRouter {
             }
         }
         log.w("$label: port lokal 127.0.0.1:$port belum merespons dalam ${timeoutMs}ms (${lastErr?.message ?: "unknown"})")
+        return false
     }
 
     /** Membuat instance WireGuard / WARP / AmneziaWG Pure Kotlin standalone. */
@@ -832,7 +833,9 @@ object VpnEngineRouter {
         if (chainWgProfile == null) return factory(cfg, log, protector)
         return WgChainedIpTunnel(chainWgProfile, log, protector) { chain ->
             val proxyPort = chain.openHttpConnectProxy(log)
-            waitForLocalTcpReady(proxyPort, "SSTP-Alt + WG", log)
+            if (!waitForLocalTcpReady(proxyPort, "SSTP-Alt + WG", log)) {
+                throw IOException("WG local HTTP CONNECT proxy 127.0.0.1:$proxyPort tidak listening (ECONNREFUSED)")
+            }
             factory(
                 cfg.copy(
                     proxyEnabled = true,
@@ -867,7 +870,9 @@ object VpnEngineRouter {
                 chain.openUdpForwarder(targetIp, rPort)
             } else {
                 chain.openTcpForwarder(targetIp, rPort, log).also { p ->
-                    waitForLocalTcpReady(p, "OpenVPN-Alt TCP + WG", log)
+                    if (!waitForLocalTcpReady(p, "OpenVPN-Alt TCP + WG", log)) {
+                        throw IOException("WG local TCP forwarder 127.0.0.1:$p tidak listening (ECONNREFUSED) — cek openTcpForwarder di WgChainedIpTunnel")
+                    }
                 }
             }
             val rewritten = cfg.ovpnRawConfig?.let {

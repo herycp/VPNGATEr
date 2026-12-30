@@ -64,6 +64,8 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private var ipLookupJob: Job? = null
     private var vpnCallbackRegistered = false
     private var lastKnownSystemVpnActive = false
+    private var detectedLocalCountryCode: String = ""
+
     private data class RouteArgs(
         val x1: Float,
         val y1: Float,
@@ -170,6 +172,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
         dataUtil = (requireActivity().application as App).dataUtil!!
         prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
+        detectedLocalCountryCode = prefs.getString(KEY_LAST_LOCAL_COUNTRY, "").orEmpty()
 
         isMapLoaded = false
         binding.webviewRouteMap?.apply {
@@ -224,6 +227,32 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         isMapLoaded = false
         super.onDestroyView()
         _binding = null
+    }
+
+    private fun resolveLocalCountryCode(): String {
+        val cached = detectedLocalCountryCode.trim().uppercase(Locale.US)
+        if (cached.length == 2 && cached != "ZZ") return cached
+
+        val fromPrefs = prefs.getString(KEY_LAST_LOCAL_COUNTRY, "").orEmpty().trim().uppercase(Locale.US)
+        if (fromPrefs.length == 2 && fromPrefs != "ZZ") {
+            detectedLocalCountryCode = fromPrefs
+            return fromPrefs
+        }
+
+        val fromSimOrNet = try {
+            val tm = requireContext().getSystemService(TelephonyManager::class.java)
+            tm?.networkCountryIso?.trim().orEmpty()
+                .ifBlank { tm?.simCountryIso?.trim().orEmpty() }
+                .uppercase(Locale.US)
+        } catch (_: Exception) {
+            ""
+        }
+        if (fromSimOrNet.length == 2 && fromSimOrNet != "ZZ") return fromSimOrNet
+
+        val fromLocale = Locale.getDefault().country.orEmpty().trim().uppercase(Locale.US)
+        if (fromLocale.length == 2 && fromLocale != "ZZ") return fromLocale
+
+        return "ZZ"
     }
 
     private fun registerVpnNetworkCallback() {
@@ -301,12 +330,10 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private fun isSystemVpnActive(): Boolean {
         return try {
             val cm = requireContext().getSystemService(ConnectivityManager::class.java) ?: return false
-            // Cek activeNetwork terlebih dahulu
             val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
             if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
                 return true
             }
-            // Fallback penting untuk WireGuard / VpnService di Android 10+
             @Suppress("DEPRECATION")
             cm.allNetworks.any { network ->
                 cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
@@ -363,13 +390,15 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             else -> {
                 sessionGeneration++
                 val localIsp = detectLocalIspFallback()
+                val localCode = resolveLocalCountryCode()
+                val localName = if (localCode == "ZZ") "Mendeteksi lokasi..." else Locale("", localCode).displayCountry.ifBlank { localCode }
                 currentCheckIpUrl = "https://ipwho.is/"
                 applySwitchState(connected = false)
                 b.txtStatusBadge?.apply {
                     text = "DISCONNECTED"
                     setTextColor(Color.parseColor("#94A3B8"))
                 }
-                bindCircularFlag("ID", "Indonesia")
+                bindCircularFlag(localCode, localName)
                 b.txtServerHost?.text = "Server: -"
                 b.txtRemoteIp?.text = "Remote IP: -"
                 b.txtServerIsp?.text = "Server ISP: -"
@@ -379,7 +408,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                 b.trafficGraphView?.reset()
                 b.txtDownloadSpeed?.text = "↓ 0.0 KB/s"
                 b.txtUploadSpeed?.text = "↑ 0.0 KB/s"
-                updateRouteMap("ID", "ID", "ID", "Local", active = false)
+                updateRouteMap(localCode, localCode, localCode, "Local", active = false)
                 fetchPublicIpInfo(vpnActive = false, isWireGuard = false)
             }
         }
@@ -389,6 +418,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val b = _binding ?: return
         sessionGeneration++
 
+        val localCode = resolveLocalCountryCode()
         val lastConn = dataUtil.lastVPNConnection
         val rawCountryCode = if (isWireGuard) "" else lastConn?.countryShort?.trim().orEmpty()
         val hasKnownServerCountry = rawCountryCode.isNotEmpty() && !rawCountryCode.equals("UNKNOWN", true)
@@ -399,7 +429,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             hasKnownServerCountry -> Locale("", normalizeCountryCode(rawCountryCode)).displayCountry
             else -> "Mendeteksi lokasi..."
         }
-        val countryCode = if (hasKnownServerCountry) normalizeCountryCode(rawCountryCode) else "ID"
+        val countryCode = if (hasKnownServerCountry) normalizeCountryCode(rawCountryCode) else localCode
         val serverHost = if (isWireGuard) "WireGuard / WARP" else lastConn?.calculateHostName?.takeIf { it.isNotBlank() } ?: "-"
         val remoteIp = if (isWireGuard) "Memeriksa..." else lastConn?.ip?.takeIf { it.isNotBlank() } ?: "-"
         val displayIp = assignedIp.ifEmpty { remoteIp }
@@ -408,7 +438,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val serverIsp = if (isWireGuard) "Memeriksa..." else lastConn?.operator?.takeIf { it.isNotBlank() } ?: "-"
         val localIsp = detectLocalIspFallback()
 
-        currentCheckIpUrl = "https://ipleak.net/"
+        currentCheckIpUrl = if (isWireGuard) "https://ipinfo.io/" else "https://ipleak.net/"
         applySwitchState(connected = true)
         b.txtStatusBadge?.apply {
             text = badge
@@ -424,7 +454,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         b.txtClientIsp?.text = formatLocalAndExitIsp(localIsp, "Memeriksa...")
 
         if (!isWireGuard) {
-            updateRouteMap("ID", countryCode, "ID", countryCode, active = true)
+            updateRouteMap(localCode, countryCode, localCode, countryCode, active = true)
         }
         fetchPublicIpInfo(vpnActive = true, isWireGuard = isWireGuard)
     }
@@ -436,6 +466,11 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val lower = normalized.lowercase(Locale.US)
 
         b.txtConnectedCountry?.text = countryName
+
+        if (normalized == "ZZ") {
+            flagView.setImageResource(R.drawable.bg_node_circle)
+            return
+        }
 
         val resId = resources.getIdentifier("flag_$lower", "drawable", requireContext().packageName)
         if (resId != 0) {
@@ -506,6 +541,59 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         return if (combined.length <= 54) combined else "$localText\n$exitText"
     }
 
+    private fun queryCloudflareTrace(): IpLookupResult? {
+        return try {
+            val conn = (URL("https://1.1.1.1/cdn-cgi/trace").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3500
+                readTimeout = 3500
+                setRequestProperty("User-Agent", "VPNGATEr-Android")
+                setRequestProperty("Cache-Control", "no-cache")
+            }
+            val body = conn.inputStream.use { it.bufferedReader().readText() }
+            conn.disconnect()
+            var ip = ""
+            var loc = ""
+            var warp = ""
+            for (line in body.lines()) {
+                val eq = line.indexOf('=')
+                if (eq <= 0) continue
+                val k = line.substring(0, eq).trim().lowercase(Locale.US)
+                val v = line.substring(eq + 1).trim()
+                when (k) {
+                    "ip" -> ip = v
+                    "loc" -> loc = v.uppercase(Locale.US)
+                    "warp" -> warp = v
+                }
+            }
+            val ispLabel = if (warp.equals("on", true) || warp.equals("plus", true)) "Cloudflare WARP" else ""
+            if (ip.isEmpty() && loc.isEmpty()) null else IpLookupResult(ip, ispLabel, loc, "cloudflare-trace")
+        } catch (e: Exception) {
+            AppLogger.warn("NET", "cloudflare trace gagal: ${e.message}")
+            null
+        }
+    }
+
+    private fun queryIpInfoIo(): IpLookupResult? {
+        return try {
+            val conn = (URL("https://ipinfo.io/json").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3500
+                readTimeout = 3500
+                setRequestProperty("User-Agent", "VPNGATEr-Android")
+                setRequestProperty("Cache-Control", "no-cache")
+            }
+            val body = conn.inputStream.use { it.bufferedReader().readText() }
+            conn.disconnect()
+            val json = JSONObject(body)
+            val ip = json.optString("ip", "").trim()
+            val isp = normalizeIspLabel(json.optString("org", ""))
+            val cc = json.optString("country", "").trim().uppercase(Locale.US)
+            if (ip.isEmpty() && isp.isEmpty()) null else IpLookupResult(ip, isp, cc, "ipinfo.io")
+        } catch (e: Exception) {
+            AppLogger.warn("NET", "ipinfo.io gagal: ${e.message}")
+            null
+        }
+    }
+
     private fun queryIpWhoIs(): IpLookupResult? {
         return try {
             val conn = (URL("https://ipwho.is/?nocache=${System.currentTimeMillis()}").openConnection() as HttpURLConnection).apply {
@@ -524,7 +612,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                 connObj?.optString("isp", "").orEmpty()
                     .ifBlank { connObj?.optString("org", "").orEmpty() }
             )
-            val cc = json.optString("country_code", "").trim()
+            val cc = json.optString("country_code", "").trim().uppercase(Locale.US)
             if (ip.isEmpty() && isp.isEmpty()) null else IpLookupResult(ip, isp, cc, "ipwho.is")
         } catch (e: Exception) {
             AppLogger.warn("NET", "ipwho.is gagal: ${e.message}")
@@ -545,7 +633,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             val json = JSONObject(body)
             val ip = json.optString("ip", "").trim()
             val isp = normalizeIspLabel(json.optString("org", ""))
-            val cc = json.optString("country_code", "").trim()
+            val cc = json.optString("country_code", "").trim().uppercase(Locale.US)
             if (ip.isEmpty() && isp.isEmpty()) null else IpLookupResult(ip, isp, cc, "ipapi.co")
         } catch (e: Exception) {
             AppLogger.warn("NET", "ipapi.co gagal: ${e.message}")
@@ -566,7 +654,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             val json = JSONObject(body)
             val ip = json.optString("ip", "").trim()
             val isp = normalizeIspLabel(json.optString("asn_org", ""))
-            val cc = json.optString("country_iso", "").trim()
+            val cc = json.optString("country_iso", "").trim().uppercase(Locale.US)
             if (ip.isEmpty() && isp.isEmpty()) null else IpLookupResult(ip, isp, cc, "ifconfig.co")
         } catch (e: Exception) {
             AppLogger.warn("NET", "ifconfig.co gagal: ${e.message}")
@@ -579,19 +667,41 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val gen = sessionGeneration
         val localIp = detectLocalIpv4()
         val localIsp = detectLocalIspFallback()
+        val localCode = resolveLocalCountryCode()
         val serverIspFallback = if (isWireGuard) "" else normalizeIspLabel(dataUtil.lastVPNConnection?.operator)
 
         ipLookupJob?.cancel()
         ipLookupJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            val candidates = listOfNotNull(queryIpWhoIs(), queryIpApiCo(), queryIfConfigCo())
-            val primary = candidates.firstOrNull { it.isp.isNotBlank() } ?: candidates.firstOrNull()
+            val candidates = if (isWireGuard) {
+                listOfNotNull(queryCloudflareTrace(), queryIpInfoIo(), queryIpWhoIs(), queryIfConfigCo())
+            } else {
+                listOfNotNull(queryIpWhoIs(), queryIpInfoIo(), queryIpApiCo(), queryIfConfigCo())
+            }
+
+            val bestCountryCandidate = if (isWireGuard && localCode != "ZZ") {
+                candidates.firstOrNull { it.countryCode.isNotBlank() && it.countryCode != localCode }
+                    ?: candidates.firstOrNull { it.countryCode.isNotBlank() }
+            } else {
+                candidates.firstOrNull { it.countryCode.isNotBlank() }
+            }
+
+            val primary = if (isWireGuard) {
+                bestCountryCandidate?.takeIf { it.isp.isNotBlank() }
+                    ?: candidates.firstOrNull { it.isp.isNotBlank() && (localCode == "ZZ" || it.countryCode != localCode) }
+                    ?: candidates.firstOrNull { it.isp.isNotBlank() }
+                    ?: bestCountryCandidate
+                    ?: candidates.firstOrNull()
+            } else {
+                candidates.firstOrNull { it.isp.isNotBlank() } ?: candidates.firstOrNull()
+            }
 
             withContext(Dispatchers.Main) {
                 val b = _binding ?: return@withContext
                 if (gen != sessionGeneration || vpnActive != isAnyVpnActive()) return@withContext
 
                 if (vpnActive) {
-                    val exitIp = primary?.ip?.ifBlank { "-" } ?: "-"
+                    val exitIp = primary?.ip?.ifBlank { bestCountryCandidate?.ip.orEmpty() }
+                        ?.ifBlank { "-" } ?: "-"
                     val exitIsp = when {
                         primary != null && !isLocalPlaceholderIsp(primary.isp, localIsp) -> primary.isp
                         serverIspFallback.isNotBlank() -> serverIspFallback
@@ -605,32 +715,37 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                     b.txtClientIp?.text = "Local IP: $localIp • Exit IP: $exitIp"
                     b.txtClientIsp?.text = formatLocalAndExitIsp(localIsp, exitIsp)
 
-                    val apiCode = primary?.countryCode?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotBlank() }
+                    val apiCode = (bestCountryCandidate?.countryCode ?: primary?.countryCode)
+                        ?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotBlank() }
                     val serverCode = dataUtil.lastVPNConnection?.countryShort?.trim()?.uppercase(Locale.US)
                         ?.takeIf { it.isNotBlank() && !it.equals("UNKNOWN", true) }
 
-                    // Untuk koneksi non-WireGuard yang sudah punya negara server, jangan timpa kembali ke ID oleh hasil lookup API
                     if (isWireGuard) {
                         if (apiCode != null) {
                             val exitCode = normalizeCountryCode(apiCode)
                             val exitName = Locale("", exitCode).displayCountry.ifBlank { exitCode }
                             bindCircularFlag(exitCode, exitName)
-                            updateRouteMap("ID", exitCode, "ID", exitCode, active = true)
+                            updateRouteMap(localCode, exitCode, localCode, exitCode, active = true)
                         }
-                    } else if (serverCode == null && apiCode != null && apiCode != "ID") {
+                    } else if (serverCode == null && apiCode != null && apiCode != localCode) {
                         val exitCode = normalizeCountryCode(apiCode)
                         val exitName = Locale("", exitCode).displayCountry.ifBlank { exitCode }
                         bindCircularFlag(exitCode, exitName)
-                        updateRouteMap("ID", exitCode, "ID", exitCode, active = true)
+                        updateRouteMap(localCode, exitCode, localCode, exitCode, active = true)
                     }
                 } else {
                     val finalIp = primary?.ip?.ifBlank { localIp } ?: localIp
                     val finalIsp = primary?.isp?.ifBlank { localIsp } ?: localIsp
-                    val code = normalizeCountryCode(primary?.countryCode ?: "ID")
+                    val detectedCode = normalizeCountryCode(primary?.countryCode ?: localCode)
+                    if (detectedCode != "ZZ") {
+                        detectedLocalCountryCode = detectedCode
+                        prefs.edit { putString(KEY_LAST_LOCAL_COUNTRY, detectedCode) }
+                    }
+                    val displayName = if (detectedCode == "ZZ") "Unknown" else Locale("", detectedCode).displayCountry.ifBlank { detectedCode }
                     b.txtClientIp?.text = "Local IP: $finalIp"
                     b.txtClientIsp?.text = "Local ISP: $finalIsp"
-                    bindCircularFlag(code, Locale("", code).displayCountry.ifBlank { "Indonesia" })
-                    updateRouteMap("ID", code, "ID", code, active = false)
+                    bindCircularFlag(detectedCode, displayName)
+                    updateRouteMap(detectedCode, detectedCode, detectedCode, "Local", active = false)
                 }
             }
         }
@@ -647,7 +762,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private fun normalizeCountryCode(rawCode: String?): String {
         val cleaned = rawCode.orEmpty().trim().uppercase(Locale.US)
         return when (cleaned) {
-            "", "UNKNOWN", "ZZ" -> "ID"
+            "", "UNKNOWN", "ZZ" -> "ZZ"
             "UK" -> "GB"
             else -> cleaned.take(2)
         }
@@ -710,5 +825,9 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val sEsc = args.serverLabel.replace("'", "\\'")
         val js = "if(window.updateRoute){window.updateRoute(${args.x1},${args.y1},${args.x2},${args.y2},'$cEsc','$sEsc',${args.active});}"
         webView.evaluateJavascript(js, null)
+    }
+
+    companion object {
+        private const val KEY_LAST_LOCAL_COUNTRY = "last_local_country_code"
     }
 }
