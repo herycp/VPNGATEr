@@ -983,7 +983,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         binding.pillSstp.setOnClickListener { selectProtocol(DashboardProtocol.MS_SSTP) }
         binding.pillL2tp.setOnClickListener { selectProtocol(DashboardProtocol.L2TP) }
     }
-    }
+    // Fix: menghapus 1 kurung kurawal tutup berlebih yang sebelumnya menutup class HomeFragment lebih awal
 
     private fun selectProtocol(protocol: DashboardProtocol) {
         selectedProtocol = protocol

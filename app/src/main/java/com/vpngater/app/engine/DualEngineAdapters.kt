@@ -19,7 +19,10 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+// Fix: tambahkan AtomicInteger dan AtomicReference untuk mengganti @Volatile pada variabel lokal
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.SNIHostName
@@ -509,10 +512,11 @@ class AltSstpEngine(
 
     private fun runSstpAndPppLoop(tls: TlsChannel, serverAddr: InetAddress, usedSni: String?): NegotiatedInfo {
         val ready = CountDownLatch(1)
-        @Volatile var result: NegotiatedInfo? = null
-        @Volatile var pppErr: String? = null
-        @Volatile var hashProto = 2 // 2=SHA-256, 1=SHA-1
-        @Volatile var serverNonce = ByteArray(32)
+        // Fix: gunakan AtomicReference/AtomicInteger menggantikan @Volatile pada variabel lokal
+        val result = AtomicReference<NegotiatedInfo?>(null)
+        val pppErr = AtomicReference<String?>(null)
+        val hashProto = AtomicInteger(2) // 2=SHA-256, 1=SHA-1
+        val serverNonce = AtomicReference<ByteArray>(ByteArray(32))
         val input = DataInputStream(tls.input)
 
         val enginePpp = PppEngine(
@@ -530,15 +534,15 @@ class AltSstpEngine(
             log = log,
             onAuthComplete = { authName, hlak32 ->
                 log.i("SSTP-Alt: auth $authName OK, mengirim SSTP_MSG_CALL_CONNECTED...")
-                sendCallConnected(hashProto, serverNonce, tls.peerCertBytes, hlak32)
+                sendCallConnected(hashProto.get(), serverNonce.get(), tls.peerCertBytes, hlak32)
             },
             onReady = { info ->
-                result = info
+                result.set(info)
                 established = true
                 ready.countDown()
             },
             onFail = { err ->
-                pppErr = err
+                pppErr.set(err)
                 ready.countDown()
             }
         )
@@ -567,12 +571,12 @@ class AltSstpEngine(
                                     val aLen = ((buf[off + 2].toInt() and 0x0F) shl 8) or (buf[off + 3].toInt() and 0xFF)
                                     if (attrId == 4 && aLen >= 40 && off + aLen <= n) {
                                         val mask = buf[off + 7].toInt() and 0xFF
-                                        hashProto = if ((mask and 0x02) != 0) 2 else 1
-                                        serverNonce = buf.copyOfRange(off + 8, off + 40)
+                                        hashProto.set(if ((mask and 0x02) != 0) 2 else 1)
+                                        serverNonce.set(buf.copyOfRange(off + 8, off + 40))
                                     }
                                     off += aLen
                                 }
-                                log.i("SSTP-Alt: CALL_CONNECT_ACK diterima, memulai PppEngine (hashProto=$hashProto)...")
+                                log.i("SSTP-Alt: CALL_CONNECT_ACK diterima, memulai PppEngine (hashProto=${hashProto.get()})...")
                                 enginePpp.start()
                             }
                             0x0009 -> sendSstpControl(0x000A) // ECHO_REQUEST -> ECHO_RESPONSE
@@ -599,7 +603,7 @@ class AltSstpEngine(
                 }
             } catch (e: Exception) {
                 if (!closed.get()) {
-                    pppErr = e.message
+                    pppErr.set(e.message)
                     ready.countDown()
                     closed.set(true)
                     if (established) onClosed?.invoke("SSTP-Alt terputus: ${e.message}", true)
@@ -611,7 +615,7 @@ class AltSstpEngine(
         if (!ready.await(cfg.pppAuthTimeoutSec.toLong().coerceAtLeast(15L), TimeUnit.SECONDS)) {
             throw IOException("Timeout menunggu negosiasi PPP/IPCP SSTP")
         }
-        val finalInfo = result ?: throw IOException(pppErr ?: "Negosiasi PPP SSTP gagal")
+        val finalInfo = result.get() ?: throw IOException(pppErr.get() ?: "Negosiasi PPP SSTP gagal")
         log.i("SSTP-Alt: TUNNEL UP! IP=${finalInfo.localIPv4?.hostAddress ?: "-"}, Auth=${finalInfo.auth}, DNS=${finalInfo.dnsServers.firstOrNull()?.hostAddress ?: "-"}")
         return finalInfo
     }

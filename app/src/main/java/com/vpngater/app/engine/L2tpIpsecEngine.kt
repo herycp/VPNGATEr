@@ -12,6 +12,8 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+// Fix: tambahkan AtomicReference untuk mengganti @Volatile pada variabel lokal di connect()
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
@@ -251,11 +253,18 @@ class L2tpIpsecEngine(
 
     override fun connect(): NegotiatedInfo {
         val ready = CountDownLatch(1)
-        @Volatile var info: NegotiatedInfo? = null
-        @Volatile var err: String? = null
+        // Fix: AtomicReference menggantikan @Volatile pada variabel lokal agar aman lintas thread dan valid saat kompilasi
+        val info = AtomicReference<NegotiatedInfo?>(null)
+        val err = AtomicReference<String?>(null)
 
-        ipsec.onL2tp = { b, o, l -> onL2tpFrame(b, o, l, ready, { info = it }, { err = it }) }
-        ipsec.onFail = { r -> err = r; shutdown(r, true); ready.countDown() }
+        ipsec.onL2tp = { b, o, l ->
+            onL2tpFrame(b, o, l, ready, { info.set(it) }, { err.set(it) })
+        }
+        ipsec.onFail = { r ->
+            err.set(r)
+            shutdown(r, true)
+            ready.countDown()
+        }
         ipsec.connect()
 
         exec.execute { sendSccrq() }
@@ -264,7 +273,7 @@ class L2tpIpsecEngine(
             shutdown("L2TP/PPP negosiasi timeout (state=$l2tpState)", true)
             throw IOException("L2TP/PPP timeout (state=$l2tpState)")
         }
-        val finalInfo = info ?: throw IOException(err ?: "L2TP gagal terhubung")
+        val finalInfo = info.get() ?: throw IOException(err.get() ?: "L2TP gagal terhubung")
         return finalInfo.copy(serverAddress = ipsec.serverAddress ?: finalInfo.serverAddress)
     }
 

@@ -62,6 +62,9 @@ import com.vpngater.app.utils.InsetUtils
 import com.vpngater.app.utils.NotificationUtil
 import com.vpngater.app.utils.TunnelConfigApplicator
 import com.vpngater.app.utils.TunnelConfigPrefs
+// Fix: tambahkan import VpnProfile dan ConfigParser yang sebelumnya hilang
+import de.blinkt.openvpn.VpnProfile
+import de.blinkt.openvpn.core.ConfigParser
 import de.blinkt.openvpn.core.ConfigParser.ConfigParseError
 import de.blinkt.openvpn.core.ConnectionStatus
 import de.blinkt.openvpn.core.IOpenVPNServiceInternal
@@ -1026,7 +1029,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
 
     private fun loadVpnProfile(
         useUDP: Boolean,
-        rules: com.vpngater.app.models.ResolvedTunnelRules
+        rules: ResolvedTunnelRules
     ): Boolean {
         val raw = if (useUDP) mVpnGateConnection?.openVpnConfigDataUdp else mVpnGateConnection?.getOpenVpnConfigDataString()
         val data = raw?.toByteArray() ?: return false
