@@ -6,7 +6,9 @@ import android.content.SharedPreferences
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.LinkProperties
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Bundle
 import android.telephony.TelephonyManager
@@ -31,6 +33,7 @@ import kittoku.osc.preference.OscPrefKey
 import kittoku.osc.service.SstpTrafficSnapshot
 import kittoku.osc.service.SstpVpnService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -58,6 +61,8 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private var isSstpConnected = false
     private var softEtherAssignedIp: String = ""
     private var sessionGeneration: Long = 0L
+    private var ipLookupJob: Job? = null
+    private var vpnCallbackRegistered = false
 
     private data class RouteArgs(
         val x1: Float,
@@ -75,6 +80,32 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val countryCode: String,
         val source: String
     )
+
+    private val vpnNetworkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            if (!isAdded || _binding == null) return
+            activity?.runOnUiThread {
+                if (!isAdded || _binding == null) return@runOnUiThread
+                refreshConnectionSummary()
+            }
+        }
+
+        override fun onLost(network: Network) {
+            if (!isAdded || _binding == null) return
+            activity?.runOnUiThread {
+                if (!isAdded || _binding == null) return@runOnUiThread
+                refreshConnectionSummary()
+            }
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            if (!isAdded || _binding == null) return
+            activity?.runOnUiThread {
+                if (!isAdded || _binding == null) return@runOnUiThread
+                refreshConnectionSummary()
+            }
+        }
+    }
 
     private val softEtherStateListener = object : SoftEtherVpnService.StateListener {
         override fun onSoftEtherStateChanged(state: String, assignedIp: String) {
@@ -164,6 +195,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         SoftEtherVpnService.addTrafficListener(softEtherTrafficListener)
         SstpVpnService.addTrafficListener(sstpTrafficListener)
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
+        registerVpnNetworkCallback()
         syncSstpStateFromPrefs()
         refreshConnectionSummary()
     }
@@ -176,12 +208,41 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         SoftEtherVpnService.removeTrafficListener(softEtherTrafficListener)
         SstpVpnService.removeTrafficListener(sstpTrafficListener)
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+        unregisterVpnNetworkCallback()
     }
 
     override fun onDestroyView() {
+        ipLookupJob?.cancel()
+        ipLookupJob = null
         isMapLoaded = false
         super.onDestroyView()
         _binding = null
+    }
+
+    private fun registerVpnNetworkCallback() {
+        if (vpnCallbackRegistered) return
+        try {
+            val cm = requireContext().getSystemService(ConnectivityManager::class.java) ?: return
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            cm.registerNetworkCallback(request, vpnNetworkCallback)
+            vpnCallbackRegistered = true
+        } catch (_: Exception) {
+            vpnCallbackRegistered = false
+        }
+    }
+
+    private fun unregisterVpnNetworkCallback() {
+        if (!vpnCallbackRegistered) return
+        try {
+            val cm = requireContext().getSystemService(ConnectivityManager::class.java)
+            cm?.unregisterNetworkCallback(vpnNetworkCallback)
+        } catch (_: Exception) {
+        } finally {
+            vpnCallbackRegistered = false
+        }
     }
 
     override fun updateState(
@@ -233,9 +294,16 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private fun isSystemVpnActive(): Boolean {
         return try {
             val cm = requireContext().getSystemService(ConnectivityManager::class.java) ?: return false
-            val active = cm.activeNetwork ?: return false
-            val caps = cm.getNetworkCapabilities(active) ?: return false
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            // Cek activeNetwork terlebih dahulu
+            val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+                return true
+            }
+            // Fallback penting untuk WireGuard / VpnService di Android 10+
+            @Suppress("DEPRECATION")
+            cm.allNetworks.any { network ->
+                cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }
         } catch (_: Exception) {
             false
         }
@@ -273,14 +341,16 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             isOpenVpnConnected -> updateConnectedUi("CONNECTED • OpenVPN", lastConn?.ip.orEmpty())
             systemVpnActive -> {
                 val badge = when {
-                    lastMethod.equals("wireguard", true) -> "CONNECTED • WireGuard"
+                    lastMethod.contains("wireguard", true) || lastMethod.contains("wg", true) || lastMethod.contains("warp", true) ->
+                        "CONNECTED • WireGuard"
                     lastMethod.equals("l2tp", true) -> "CONNECTED • L2TP/IPsec"
                     lastMethod.equals("sstp", true) -> "CONNECTED • MS-SSTP"
                     lastMethod.equals("softether", true) -> "CONNECTED • SoftEther"
                     lastMethod.equals("openvpn", true) -> "CONNECTED • OpenVPN"
                     else -> "CONNECTED • VPN"
                 }
-                updateConnectedUi(badge, lastConn?.ip.orEmpty())
+                val isWgMode = badge.contains("WireGuard", true)
+                updateConnectedUi(badge, if (isWgMode) "" else lastConn?.ip.orEmpty(), isWireGuard = isWgMode)
             }
             else -> {
                 sessionGeneration++
@@ -302,28 +372,32 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                 b.txtDownloadSpeed?.text = "↓ 0.0 KB/s"
                 b.txtUploadSpeed?.text = "↑ 0.0 KB/s"
                 updateRouteMap("ID", "ID", "ID", "Local", active = false)
-                fetchPublicIpInfo(vpnActive = false)
+                fetchPublicIpInfo(vpnActive = false, isWireGuard = false)
             }
         }
     }
 
-    private fun updateConnectedUi(badge: String, assignedIp: String) {
+    private fun updateConnectedUi(badge: String, assignedIp: String, isWireGuard: Boolean = false) {
         val b = _binding ?: return
         sessionGeneration++
 
         val lastConn = dataUtil.lastVPNConnection
-        val rawCountryCode = lastConn?.countryShort?.trim().orEmpty()
+        val rawCountryCode = if (isWireGuard) "" else lastConn?.countryShort?.trim().orEmpty()
         val hasKnownServerCountry = rawCountryCode.isNotEmpty() && !rawCountryCode.equals("UNKNOWN", true)
 
-        val country = lastConn?.countryLong?.takeIf { it.isNotBlank() }
-            ?: if (hasKnownServerCountry) Locale("", normalizeCountryCode(rawCountryCode)).displayCountry else "Mendeteksi lokasi..."
+        val country = when {
+            isWireGuard -> "Mendeteksi lokasi exit..."
+            lastConn?.countryLong?.isNotBlank() == true -> lastConn.countryLong
+            hasKnownServerCountry -> Locale("", normalizeCountryCode(rawCountryCode)).displayCountry
+            else -> "Mendeteksi lokasi..."
+        }
         val countryCode = if (hasKnownServerCountry) normalizeCountryCode(rawCountryCode) else "ID"
-        val serverHost = lastConn?.calculateHostName?.takeIf { it.isNotBlank() } ?: "-"
-        val remoteIp = lastConn?.ip?.takeIf { it.isNotBlank() } ?: "-"
+        val serverHost = if (isWireGuard) "WireGuard / WARP" else lastConn?.calculateHostName?.takeIf { it.isNotBlank() } ?: "-"
+        val remoteIp = if (isWireGuard) "Memeriksa..." else lastConn?.ip?.takeIf { it.isNotBlank() } ?: "-"
         val displayIp = assignedIp.ifEmpty { remoteIp }
-        val pingText = lastConn?.pingAsString?.takeIf { it.isNotBlank() } ?: "-"
-        val scoreText = lastConn?.scoreAsString?.takeIf { it.isNotBlank() } ?: "-"
-        val serverIsp = lastConn?.operator?.takeIf { it.isNotBlank() } ?: "-"
+        val pingText = if (isWireGuard) "-" else lastConn?.pingAsString?.takeIf { it.isNotBlank() } ?: "-"
+        val scoreText = if (isWireGuard) "-" else lastConn?.scoreAsString?.takeIf { it.isNotBlank() } ?: "-"
+        val serverIsp = if (isWireGuard) "Memeriksa..." else lastConn?.operator?.takeIf { it.isNotBlank() } ?: "-"
         val localIsp = detectLocalIspFallback()
 
         currentCheckIpUrl = "https://ipleak.net/"
@@ -341,8 +415,10 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         b.txtClientIp?.text = "Local IP: ${detectLocalIpv4()} • Exit IP: Memeriksa..."
         b.txtClientIsp?.text = formatLocalAndExitIsp(localIsp, "Memeriksa...")
 
-        updateRouteMap("ID", countryCode, "ID", countryCode, active = true)
-        fetchPublicIpInfo(vpnActive = true)
+        if (!isWireGuard) {
+            updateRouteMap("ID", countryCode, "ID", countryCode, active = true)
+        }
+        fetchPublicIpInfo(vpnActive = true, isWireGuard = isWireGuard)
     }
 
     private fun bindCircularFlag(countryCode: String, countryName: String) {
@@ -490,14 +566,15 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         }
     }
 
-    private fun fetchPublicIpInfo(vpnActive: Boolean) {
+    private fun fetchPublicIpInfo(vpnActive: Boolean, isWireGuard: Boolean) {
         if (!isAdded) return
         val gen = sessionGeneration
         val localIp = detectLocalIpv4()
         val localIsp = detectLocalIspFallback()
-        val serverIspFallback = normalizeIspLabel(dataUtil.lastVPNConnection?.operator)
+        val serverIspFallback = if (isWireGuard) "" else normalizeIspLabel(dataUtil.lastVPNConnection?.operator)
 
-        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+        ipLookupJob?.cancel()
+        ipLookupJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val candidates = listOfNotNull(queryIpWhoIs(), queryIpApiCo(), queryIfConfigCo())
             val primary = candidates.firstOrNull { it.isp.isNotBlank() } ?: candidates.firstOrNull()
 
@@ -513,18 +590,21 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                         primary != null && primary.isp.isNotBlank() -> primary.isp
                         else -> "Tidak terdeteksi"
                     }
+                    if (isWireGuard) {
+                        b.txtRemoteIp?.text = "Remote IP: $exitIp"
+                        b.txtServerIsp?.text = "Server ISP: $exitIsp"
+                    }
                     b.txtClientIp?.text = "Local IP: $localIp • Exit IP: $exitIp"
                     b.txtClientIsp?.text = formatLocalAndExitIsp(localIsp, exitIsp)
 
-                    // Perbarui bendera & peta rute menggunakan country code dari IP exit node
-                    // (penting untuk WireGuard/WARP yang tidak memiliki countryShort di profil)
-                    val exitCode = normalizeCountryCode(
-                        primary?.countryCode?.takeIf { it.isNotBlank() }
-                            ?: dataUtil.lastVPNConnection?.countryShort
-                    )
-                    val exitName = Locale("", exitCode).displayCountry.ifBlank { exitCode }
-                    bindCircularFlag(exitCode, exitName)
-                    updateRouteMap("ID", exitCode, "ID", exitCode, active = true)
+                    val resolvedCode = primary?.countryCode?.takeIf { it.isNotBlank() }
+                        ?: if (!isWireGuard) dataUtil.lastVPNConnection?.countryShort?.takeIf { it.isNotBlank() } else null
+                    if (resolvedCode != null) {
+                        val exitCode = normalizeCountryCode(resolvedCode)
+                        val exitName = Locale("", exitCode).displayCountry.ifBlank { exitCode }
+                        bindCircularFlag(exitCode, exitName)
+                        updateRouteMap("ID", exitCode, "ID", exitCode, active = true)
+                    }
                 } else {
                     val finalIp = primary?.ip?.ifBlank { localIp } ?: localIp
                     val finalIsp = primary?.isp?.ifBlank { localIsp } ?: localIsp

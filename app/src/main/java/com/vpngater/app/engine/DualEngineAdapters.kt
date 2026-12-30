@@ -750,6 +750,29 @@ object VpnEngineRouter {
         PppOverL2tpAdapter(username = user, password = pass, enableIpv6 = v6, log = log)
     }
 
+    /** Menunggu port lokal 127.0.0.1 siap menerima koneksi agar terhindar dari ECONNREFUSED sesaat. */
+    private fun waitForLocalTcpReady(port: Int, label: String, log: VpnLogger, timeoutMs: Long = 2000L) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var lastErr: Exception? = null
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                Socket().use { probe ->
+                    probe.connect(InetSocketAddress("127.0.0.1", port), 150)
+                }
+                return
+            } catch (e: Exception) {
+                lastErr = e
+                try {
+                    Thread.sleep(60L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+        }
+        log.w("$label: port lokal 127.0.0.1:$port belum merespons dalam ${timeoutMs}ms (${lastErr?.message ?: "unknown"})")
+    }
+
     /** Membuat instance WireGuard / WARP / AmneziaWG Pure Kotlin standalone. */
     fun buildWireGuardTunnel(
         profile: WgProfile,
@@ -809,6 +832,7 @@ object VpnEngineRouter {
         if (chainWgProfile == null) return factory(cfg, log, protector)
         return WgChainedIpTunnel(chainWgProfile, log, protector) { chain ->
             val proxyPort = chain.openHttpConnectProxy(log)
+            waitForLocalTcpReady(proxyPort, "SSTP-Alt + WG", log)
             factory(
                 cfg.copy(
                     proxyEnabled = true,
@@ -842,7 +866,9 @@ object VpnEngineRouter {
             val localPort = if (cfg.useUdp) {
                 chain.openUdpForwarder(targetIp, rPort)
             } else {
-                chain.openTcpForwarder(targetIp, rPort, log)
+                chain.openTcpForwarder(targetIp, rPort, log).also { p ->
+                    waitForLocalTcpReady(p, "OpenVPN-Alt TCP + WG", log)
+                }
             }
             val rewritten = cfg.ovpnRawConfig?.let {
                 WireGuardChainManager.rewriteOvpnConfig(it, localPort, cfg.useUdp, null)
