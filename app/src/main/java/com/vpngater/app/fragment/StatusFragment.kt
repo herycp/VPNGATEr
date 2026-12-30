@@ -111,6 +111,28 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         }
     }
 
+    private val softEtherStateListener = object : SoftEtherVpnService.StateListener {
+        override fun onSoftEtherStateChanged(state: String, assignedIp: String) {
+            if (!isAdded || _binding == null) return
+            activity?.runOnUiThread {
+                if (!isAdded || _binding == null) return@runOnUiThread
+                when (state) {
+                    SoftEtherVpnService.STATE_CONNECTED -> {
+                        isSoftEtherConnected = true
+                        softEtherAssignedIp = assignedIp
+                        updateConnectedUi("CONNECTED • SoftEther", assignedIp)
+                    }
+                    SoftEtherVpnService.STATE_DISCONNECTED,
+                    SoftEtherVpnService.STATE_ERROR -> {
+                        isSoftEtherConnected = false
+                        softEtherAssignedIp = ""
+                        refreshConnectionSummary()
+                    }
+                }
+            }
+        }
+    }
+
     private val softEtherTrafficListener = object : SoftEtherVpnService.TrafficListener {
         override fun onSoftEtherTrafficUpdated(snapshot: SoftEtherTrafficSnapshot) {
             if (!isAdded || _binding == null || !isSoftEtherConnected) return
