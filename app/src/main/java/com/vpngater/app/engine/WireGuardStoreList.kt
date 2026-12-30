@@ -16,6 +16,7 @@ data class WireGuardServerEntry(
 
 object WireGuardStore {
     private const val PREFS_NAME = "vpngater_wg_store"
+    private const val EXTRA_PREFS_NAME = "wg_extra_metadata"
     private const val KEY_LIST = "wg_server_list"
     private const val KEY_SELECTED_ID = "wg_selected_id"
 
@@ -80,7 +81,11 @@ object WireGuardStore {
         return true
     }
 
-    fun addFromConfigText(ctx: Context, rawText: String, source: String = "Import"): Pair<WireGuardServerEntry?, String?> {
+    fun addFromConfigText(
+        ctx: Context,
+        rawText: String,
+        source: String = "Import"
+    ): Pair<WireGuardServerEntry?, String?> {
         val parsed = runCatching { WgConfig.parseAuto(rawText.trim()) }.getOrNull()
             ?: return null to "Format konfigurasi WireGuard tidak dikenali."
         val err = parsed.validate()
@@ -93,7 +98,9 @@ object WireGuardStore {
             source = source
         )
         val current = list(ctx).toMutableList()
-        val dup = current.firstOrNull { it.endpoint.equals(entry.endpoint, true) && it.rawConfig == entry.rawConfig }
+        val dup = current.firstOrNull {
+            it.endpoint.equals(entry.endpoint, true) && it.rawConfig == entry.rawConfig
+        }
         if (dup != null) {
             setSelected(ctx, dup.id)
             return dup to null
@@ -104,12 +111,78 @@ object WireGuardStore {
         return entry to null
     }
 
+    /**
+     * Memperbarui konfigurasi WireGuard yang sudah tersimpan berdasarkan [id].
+     * Otomatis memvalidasi dan menormalkan .conf sambil tetap mempertahankan metadata ekstra
+     * (reserved/noise/AmneziaWG) via WgExtraStore bila parser profil utama tersedia.
+     */
+    fun updateConfig(
+        ctx: Context,
+        id: String,
+        newRawText: String,
+        customName: String? = null
+    ): Pair<WireGuardServerEntry?, String?> {
+        val raw = newRawText.trim()
+        if (raw.isEmpty()) return null to "Konfigurasi tidak boleh kosong."
+
+        val parsed = runCatching { WgConfig.parseAuto(raw) }.getOrNull()
+            ?: return null to "Format konfigurasi WireGuard tidak dikenali."
+        val err = parsed.validate()
+        if (err != null) return null to err
+
+        runCatching {
+            val profile = WgUriParser.parseAuto(raw)
+            if (profile.validate() == null) {
+                WgExtraStore.save(ctx, profile)
+            }
+        }
+
+        val current = list(ctx).toMutableList()
+        val idx = current.indexOfFirst { it.id == id }
+        val existing = current.getOrNull(idx)
+
+        val resolvedName = customName?.trim()?.takeIf { it.isNotBlank() }
+            ?: parsed.name.ifBlank { existing?.name?.ifBlank { "WG ${parsed.endpoint}" } ?: "WG ${parsed.endpoint}" }
+
+        val updated = WireGuardServerEntry(
+            id = existing?.id ?: id,
+            name = resolvedName,
+            endpoint = parsed.endpoint,
+            rawConfig = parsed.toWgQuickString(),
+            source = existing?.source ?: "Edited",
+            createdAt = existing?.createdAt ?: System.currentTimeMillis()
+        )
+
+        if (idx >= 0) {
+            current[idx] = updated
+        } else {
+            current.add(0, updated)
+        }
+        saveList(ctx, current)
+        setSelected(ctx, updated.id)
+        return updated to null
+    }
+
     fun remove(ctx: Context, id: String) {
         val current = list(ctx).filterNot { it.id == id }
         saveList(ctx, current)
         if (prefs(ctx).getString(KEY_SELECTED_ID, "") == id) {
             setSelected(ctx, current.firstOrNull()?.id.orEmpty())
         }
+    }
+
+    /**
+     * Menghapus SELURUH daftar konfigurasi WireGuard & WARP beserta cache metadata ekstranya.
+     */
+    fun clearAll(ctx: Context) {
+        prefs(ctx).edit()
+            .remove(KEY_LIST)
+            .remove(KEY_SELECTED_ID)
+            .apply()
+        ctx.applicationContext.getSharedPreferences(EXTRA_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .apply()
     }
 
     private fun saveList(ctx: Context, items: List<WireGuardServerEntry>) {

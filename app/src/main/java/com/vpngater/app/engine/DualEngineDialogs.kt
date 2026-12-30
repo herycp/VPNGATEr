@@ -1,8 +1,12 @@
 package com.vpngater.app.engine
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
 import android.text.InputType
+import android.view.Gravity
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -18,9 +22,11 @@ import kotlinx.coroutines.withContext
 
 /**
  * Kumpulan dialog UI/UX untuk mengonfigurasi:
- * 1. Cloudflare WARP / WireGuard (Paste .conf / URI + Scan Endpoint tercepat)
- * 2. Local Proxy Server (SOCKS5/HTTP + Port + LAN Share + Auth)
- * 3. Watchdog & Auto-Retry (Maksimum percobaan & jeda dasar)
+ * 1. Cloudflare WARP / WireGuard (Paste .conf / URI + Scan Endpoint tercepat + Reset List)
+ * 2. View & Edit konfigurasi WireGuard yang sudah tersimpan
+ * 3. Reset (Hapus Semua) daftar konfigurasi WireGuard
+ * 4. Local Proxy Server (SOCKS5/HTTP + Port + LAN Share + Auth)
+ * 5. Watchdog & Auto-Retry (Maksimum percobaan & jeda dasar)
  */
 object DualEngineDialogs {
 
@@ -83,7 +89,22 @@ object DualEngineDialogs {
             minLines = 6
             maxLines = 10
             textSize = 12f
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            typeface = Typeface.MONOSPACE
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+
+        val btnResetAllList = Button(ctx).apply {
+            text = "Reset / Hapus Semua List (${WireGuardStore.list(ctx).size})"
+            isAllCaps = false
+            setTextColor(Color.parseColor("#EF4444"))
+            setOnClickListener {
+                showResetWireGuardListDialog(ctx) {
+                    text = "Reset / Hapus Semua List (0)"
+                    onSaved()
+                }
+            }
         }
 
         root.addView(info)
@@ -91,6 +112,7 @@ object DualEngineDialogs {
         root.addView(btnScan)
         root.addView(txtScanStatus)
         root.addView(edtConfig)
+        root.addView(btnResetAllList)
 
         val scroll = ScrollView(ctx).apply { addView(root) }
 
@@ -101,10 +123,10 @@ object DualEngineDialogs {
                 val raw = edtConfig.text.toString().trim()
                 val ep = edtEndpoint.text.toString().trim()
                 if (raw.isNotBlank()) {
-                    val parsed = WgConfig.parseAuto(raw)
-                    val err = parsed.validate()
-                    if (err != null) {
-                        Toast.makeText(ctx, "Konfigurasi belum valid: $err", Toast.LENGTH_LONG).show()
+                    val parsed = runCatching { WgConfig.parseAuto(raw) }.getOrNull()
+                    val err = parsed?.validate()
+                    if (parsed == null || err != null) {
+                        Toast.makeText(ctx, "Konfigurasi belum valid: ${err ?: "format salah"}", Toast.LENGTH_LONG).show()
                         return@setPositiveButton
                     }
                 }
@@ -120,6 +142,88 @@ object DualEngineDialogs {
                 onSaved()
             }
             .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /**
+     * Dialog View & Edit konfigurasi WireGuard yang sudah tersimpan.
+     * Pengguna dapat melihat, menyalin .conf, mengedit langsung, atau menghapus konfigurasi.
+     */
+    fun showWireGuardViewConfigDialog(
+        ctx: Context,
+        entry: WireGuardServerEntry,
+        onUpdated: () -> Unit = {}
+    ) {
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 24, 40, 12)
+        }
+
+        val edtConfig = EditText(ctx).apply {
+            setText(entry.rawConfig)
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            setPadding(24, 20, 24, 20)
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.TOP or Gravity.START
+            minLines = 10
+            maxLines = 16
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+
+        val hint = TextView(ctx).apply {
+            text = "Anda dapat langsung mengedit isi konfigurasi di atas, lalu tekan \"Simpan Edit\"."
+            textSize = 11f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, 10, 0, 0)
+        }
+
+        root.addView(edtConfig)
+        root.addView(hint)
+        val scroll = ScrollView(ctx).apply { addView(root) }
+
+        AlertDialog.Builder(ctx)
+            .setTitle(entry.name)
+            .setView(scroll)
+            .setPositiveButton("Simpan Edit") { _, _ ->
+                val newText = edtConfig.text?.toString().orEmpty()
+                val (updated, err) = WireGuardStore.updateConfig(ctx, entry.id, newText)
+                if (updated != null) {
+                    Toast.makeText(ctx, "Konfigurasi berhasil diperbarui", Toast.LENGTH_SHORT).show()
+                    onUpdated()
+                } else {
+                    Toast.makeText(ctx, "Gagal menyimpan: $err", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNeutralButton("Salin .conf") { _, _ ->
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText(entry.name, edtConfig.text?.toString().orEmpty()))
+                Toast.makeText(ctx, "Konfigurasi .conf disalin", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    /**
+     * Dialog konfirmasi Reset (Hapus Semua) daftar konfigurasi WireGuard & WARP.
+     */
+    fun showResetWireGuardListDialog(
+        ctx: Context,
+        onResetDone: () -> Unit = {}
+    ) {
+        val count = WireGuardStore.list(ctx).size
+        AlertDialog.Builder(ctx)
+            .setTitle("Reset Daftar WireGuard")
+            .setMessage("Hapus semua ($count) konfigurasi WireGuard & WARP yang tersimpan? Tindakan ini tidak dapat dibatalkan.")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Hapus Semua") { _, _ ->
+                WireGuardStore.clearAll(ctx)
+                Toast.makeText(ctx, "Semua daftar konfigurasi telah dihapus", Toast.LENGTH_SHORT).show()
+                onResetDone()
+            }
             .show()
     }
 

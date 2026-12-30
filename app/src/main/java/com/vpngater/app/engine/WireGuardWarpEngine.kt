@@ -28,8 +28,8 @@ import javax.crypto.spec.SecretKeySpec
 // Pure Kotlin WireGuard Engine (Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s)
 // Mendukung:
 // - Standard WireGuard (minSdk 24+)
-// - Cloudflare WARP 3-byte reserved (client_id)
-// - Hiddify/Anon anti-DPI noise (wnoise, wnoisecount, wnoisedelay, wpayloadsize)
+// - Cloudflare WARP 3-byte reserved (client_id) + auto-fallback polos (0,0,0)
+// - Hiddify/Anon anti-DPI noise + auto-fallback tanpa noise
 // - AmneziaWG (Jc/Jmin/Jmax, S1/S2, H1-H4)
 // - CookieReply (Type 3) & XChaCha20-Poly1305
 // - PersistentKeepalive, rekey otomatis, replay window, dan pemotongan padding IP
@@ -980,7 +980,8 @@ class PureKotlinWireGuardEngine(
     } else {
         ByteArray(32)
     }
-    private val reserved3: ByteArray = profile.reserved?.copyOf(3) ?: ByteArray(3)
+    private val originalReserved3: ByteArray = profile.reserved?.copyOf(3) ?: ByteArray(3)
+    @Volatile private var activeReserved3: ByteArray = originalReserved3.copyOf(3)
     private val mac1Key = WgBlake2s.hash(LABEL_MAC1 + serverPub)
     private val cookieKey = WgBlake2s.hash(LABEL_COOKIE + serverPub)
 
@@ -1076,8 +1077,9 @@ class PureKotlinWireGuardEngine(
             ds.sendBufferSize = 2 shl 20
         }
 
+        val hasNonZeroReserved = originalReserved3.any { it != 0.toByte() }
         log.i("WG: memulai handshake Noise_IKpsk2 ke ${ep.address.hostAddress}:${ep.port} (${profile.name})")
-        if (profile.reserved != null) {
+        if (hasNonZeroReserved) {
             log.d("WG: memakai reserved bytes [${profile.reservedLabel}]")
         }
 
@@ -1086,8 +1088,30 @@ class PureKotlinWireGuardEngine(
         var ok = false
         for (attempt in 1..4) {
             if (closed.get()) throw IOException("Dibatalkan")
-            sendNoiseAndJunk()
+
+            // Urutan fallback baru:
+            // 1: Asli (Reserved + Noise)
+            // 2: Hilangkan Reserved (0,0,0), tetap pakai Noise
+            // 3: Hilangkan Noise (tetap Reserved = 0,0,0)
+            // 4: Ulangi polos (Reserved = 0,0,0, tanpa Noise)
+            val useNoise = attempt <= 2 && profile.hasNoise
+            activeReserved3 = if (attempt >= 2 && hasNonZeroReserved) {
+                ByteArray(3)
+            } else {
+                originalReserved3.copyOf(3)
+            }
+
+            if (attempt == 2 && hasNonZeroReserved) {
+                log.w("WG: fallback percobaan 2 tanpa reserved (0,0,0), tetap pakai Noise...")
+            } else if (attempt == 3 && profile.hasNoise) {
+                log.w("WG: fallback percobaan 3 polos (tanpa reserved & tanpa Noise)...")
+            }
+
+            if (useNoise || (attempt == 1 && profile.jc > 0)) {
+                sendNoiseAndJunk(includeNoise = useNoise)
+            }
             sendHandshakeInitiation()
+
             val deadline = System.currentTimeMillis() + 3800L
             while (!closed.get() && System.currentTimeMillis() < deadline) {
                 if (activeSession != null) {
@@ -1112,7 +1136,6 @@ class PureKotlinWireGuardEngine(
         established = true
         lastRxAtMs = System.currentTimeMillis()
         lastTxAtMs = lastRxAtMs
-        // Kirim keepalive awal agar server langsung mengenali endpoint klien
         sendKeepalive()
 
         val kaSec = (if (profile.keepalive > 0) profile.keepalive else 20).coerceIn(5, 120)
@@ -1124,7 +1147,8 @@ class PureKotlinWireGuardEngine(
             listOf(InetAddress.getByName("1.1.1.1"), InetAddress.getByName("1.0.0.1"))
         }
 
-        log.i("WG: TUNNEL UP! IP=${localV4.hostAddress}, MTU=${profile.effectiveMtu}")
+        val usingReserved = activeReserved3.any { it != 0.toByte() }
+        log.i("WG: TUNNEL UP! IP=${localV4.hostAddress}, MTU=${profile.effectiveMtu}, reserved=${if (usingReserved) profile.reservedLabel else "0,0,0"}")
         return NegotiatedInfo(
             localIPv4 = localV4,
             remoteIPv4 = null,
@@ -1135,7 +1159,7 @@ class PureKotlinWireGuardEngine(
             sni = null,
             tlsProtocol = "ChaCha20-Poly1305/BLAKE2s",
             cipherSuite = "ChaCha20-Poly1305",
-            auth = if (profile.reserved != null) "WARP/Noise_IKpsk2" else "Noise_IKpsk2"
+            auth = if (usingReserved) "WARP/Noise_IKpsk2" else "Noise_IKpsk2"
         )
     }
 
@@ -1149,18 +1173,18 @@ class PureKotlinWireGuardEngine(
         val ds = sock ?: return
         val target = peerAddr ?: return
 
-        // Pad ke kelipatan 16 byte sesuai spesifikasi WireGuard
         val paddedLen = (len + 15) and 15.inv()
         val padded = ByteArray(paddedLen)
         System.arraycopy(buf, off, padded, 0, len)
 
         val counter = s.txCounter.getAndIncrement()
         val ct = WgChaCha20Poly1305.encrypt(s.sendKey, WgChaCha20Poly1305.nonceFromCounter(counter), padded)
+        val r3 = activeReserved3
         val frame = ByteArray(16 + ct.size)
         putLe32(frame, 0, msgTypeData)
-        frame[1] = reserved3[0]
-        frame[2] = reserved3[1]
-        frame[3] = reserved3[2]
+        frame[1] = r3[0]
+        frame[2] = r3[1]
+        frame[3] = r3[2]
         putLe32(frame, 4, s.peerIndex)
         putLe64(frame, 8, counter)
         System.arraycopy(ct, 0, frame, 16, ct.size)
@@ -1180,9 +1204,10 @@ class PureKotlinWireGuardEngine(
         val target = peerAddr ?: return
         val counter = s.txCounter.getAndIncrement()
         val tag = WgChaCha20Poly1305.encrypt(s.sendKey, WgChaCha20Poly1305.nonceFromCounter(counter), ByteArray(0))
+        val r3 = activeReserved3
         val frame = ByteArray(16 + tag.size)
         putLe32(frame, 0, msgTypeData)
-        frame[1] = reserved3[0]; frame[2] = reserved3[1]; frame[3] = reserved3[2]
+        frame[1] = r3[0]; frame[2] = r3[1]; frame[3] = r3[2]
         putLe32(frame, 4, s.peerIndex)
         putLe64(frame, 8, counter)
         System.arraycopy(tag, 0, frame, 16, tag.size)
@@ -1194,12 +1219,11 @@ class PureKotlinWireGuardEngine(
         }
     }
 
-    private fun sendNoiseAndJunk() {
+    private fun sendNoiseAndJunk(includeNoise: Boolean) {
         val ds = sock ?: return
         val target = peerAddr ?: return
 
-        // Hiddify / Anon noise packets (contoh: wnoise=random&wnoisecount=5&wnoisedelay=2-5&wpayloadsize=5-10)
-        if (profile.hasNoise) {
+        if (includeNoise && profile.hasNoise) {
             val count = parseRangeRandom(profile.noiseCount, 3, 1, 20)
             for (i in 0 until count) {
                 val sz = parseRangeRandom(profile.noiseSize, 8, 1, 512)
@@ -1212,7 +1236,6 @@ class PureKotlinWireGuardEngine(
             }
         }
 
-        // AmneziaWG junk packets
         if (profile.jc > 0 && profile.jmax >= profile.jmin && profile.jmax > 0) {
             val span = (profile.jmax - profile.jmin + 1).coerceAtLeast(1)
             repeat(profile.jc.coerceAtMost(32)) {
@@ -1253,11 +1276,12 @@ class PureKotlinWireGuardEngine(
             val encTs = WgChaCha20Poly1305.encrypt(k2, ZERO_NONCE_12, tai64nNow(), h)
             h = WgBlake2s.hash(h + encTs)
 
+            val r3 = activeReserved3
             val packet = ByteArray(148)
             putLe32(packet, 0, msgTypeInit)
-            packet[1] = reserved3[0]
-            packet[2] = reserved3[1]
-            packet[3] = reserved3[2]
+            packet[1] = r3[0]
+            packet[2] = r3[1]
+            packet[3] = r3[2]
             putLe32(packet, 4, senderIdx)
             System.arraycopy(ePub, 0, packet, 8, 32)
             System.arraycopy(encStatic, 0, packet, 40, 48)
