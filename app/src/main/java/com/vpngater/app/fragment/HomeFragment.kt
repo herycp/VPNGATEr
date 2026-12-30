@@ -1,6 +1,9 @@
 package com.vpngater.app.fragment
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
@@ -11,7 +14,9 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -28,6 +33,7 @@ import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -117,11 +123,31 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private var proxyEndpointLabel: String = ""
     private var statusDetailMessage: String = "Siap terhubung"
 
+    // Status keinginan pengguna & mekanisme Auto-Reconnect (OPSIONAL sesuai pengaturan)
+    private var userWantsConnected = false
+    private var lastConnectedProtocol: DashboardProtocol? = null
+    private var reconnectAttempt = 0
+    private var reconnectJob: Job? = null
+    private var lastNotifText: String = ""
+
+    private val activeVpnNetworks = mutableSetOf<Network>()
+    private var isVpnCallbackRegistered = false
+
     private var pingJob: Job? = null
 
     private var appProfilesCache: List<AppFilterProfile> = emptyList()
     private var hostProfilesCache: List<HostFilterProfile> = emptyList()
     private var activeFilterKeyword: String = ""
+
+    companion object {
+        private const val MONITOR_NOTIF_CHANNEL_ID = "vpngater_conn_monitor"
+        private const val MONITOR_NOTIF_ID = 9421
+        private const val MAX_RECONNECT_ATTEMPTS = 5
+
+        // Key pengaturan (default false / opsional)
+        private const val PREF_AUTO_RECONNECT = "auto_reconnect"
+        private const val PREF_KEEP_IN_BACKGROUND = "keep_in_background"
+    }
 
     enum class DashboardProtocol(val label: String) {
         OPENVPN_TCP("OpenVPN TCP"),
@@ -132,9 +158,18 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         L2TP("L2TP")
     }
 
+    private fun isAutoReconnectEnabled(ctx: Context): Boolean {
+        val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
+        return sp.getBoolean(PREF_AUTO_RECONNECT, false)
+    }
+
+    private fun isKeepInBackgroundEnabled(ctx: Context): Boolean {
+        val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
+        return sp.getBoolean(PREF_KEEP_IN_BACKGROUND, false)
+    }
+
     /**
      * Server proxy lokal mandiri (SOCKS5 + HTTP CONNECT) tanpa membuat VpnService TUN.
-     * Dipakai langsung saat EnginePrefs.isProxyModeEnabled(context) == true.
      */
     private object LocalProxyRuntime {
         private val running = AtomicBoolean(false)
@@ -402,7 +437,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         private fun readHttpHead(ins: InputStream): String? {
             val buf = ByteArrayOutputStream()
             var state = 0
-            while (buf.size() < 65536) {
+            while (buf.size() < 16_384) {
                 val c = ins.read()
                 if (c < 0) return null
                 buf.write(c)
@@ -411,25 +446,63 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     c == '\n'.code && (state == 1 || state == 3) -> state + 1
                     else -> 0
                 }
-                if (state == 4) return buf.toString("ISO-8859-1").removeSuffix("\r\n\r\n")
+                if (state == 4) return String(buf.toByteArray(), Charsets.ISO_8859_1)
             }
             return null
         }
 
-        private fun findLanIpv4(): String? {
-            return try {
-                val ifaces = Collections.list(NetworkInterface.getNetworkInterfaces())
-                for (ni in ifaces) {
-                    if (!ni.isUp || ni.isLoopback) continue
-                    for (addr in Collections.list(ni.inetAddresses)) {
-                        if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                            return addr.hostAddress
+        private fun findLanIpv4(): String? = try {
+            Collections.list(NetworkInterface.getNetworkInterfaces())
+                .filter { it.isUp && !it.isLoopback && !it.name.startsWith("tun") && !it.name.startsWith("ppp") }
+                .flatMap { Collections.list(it.inetAddresses) }
+                .firstOrNull { it is Inet4Address && !it.isLoopbackAddress && it.isSiteLocalAddress }
+                ?.hostAddress
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private val vpnNetworkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            synchronized(activeVpnNetworks) {
+                activeVpnNetworks.add(network)
+            }
+            activity?.runOnUiThread {
+                if (isAdded && _binding != null) refreshHeroState()
+            }
+        }
+
+        override fun onLost(network: Network) {
+            synchronized(activeVpnNetworks) {
+                activeVpnNetworks.remove(network)
+            }
+            activity?.runOnUiThread {
+                if (isAdded && _binding != null) {
+                    refreshHeroState()
+                    if (userWantsConnected && !isTunnelFullyConnected() && !isConnecting) {
+                        if (isAutoReconnectEnabled(requireContext())) {
+                            scheduleAutoReconnect("Tunnel VPN terputus")
+                        } else {
+                            userWantsConnected = false
+                            statusDetailMessage = "Koneksi VPN terputus"
+                            updateMonitorNotification("VPNGATEr • Terputus", statusDetailMessage, ongoing = false)
+                            refreshHeroState()
                         }
                     }
                 }
-                null
-            } catch (_: Exception) {
-                null
+            }
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            synchronized(activeVpnNetworks) {
+                if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    activeVpnNetworks.add(network)
+                } else {
+                    activeVpnNetworks.remove(network)
+                }
+            }
+            activity?.runOnUiThread {
+                if (isAdded && _binding != null) refreshHeroState()
             }
         }
     }
@@ -557,6 +630,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
         excludeAppsManager = ExcludeAppsManager(requireActivity())
 
+        createMonitorNotificationChannel()
+
         selectedProtocol = DashboardProtocol.entries.firstOrNull {
             it.name == TunnelConfigPrefs.getSelectedProtocol(requireContext())
         } ?: DashboardProtocol.OPENVPN_TCP
@@ -573,6 +648,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     override fun onResume() {
         super.onResume()
+        registerVpnNetworkCallback()
         VpnStatus.addStateListener(this)
         SoftEtherVpnService.addStateListener(softEtherStateListener)
         prefs.registerOnSharedPreferenceChangeListener(sstpPrefListener)
@@ -593,8 +669,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     override fun onPause() {
         super.onPause()
         stopRealtimePing()
-        stopStatusPollLoop()
-        connectTimeoutJob?.cancel()
+        // Hanya pertahankan polling/reconnect di background jika opsi di pengaturan aktif
+        if (!isKeepInBackgroundEnabled(requireContext())) {
+            stopStatusPollLoop()
+            reconnectJob?.cancel()
+        }
         VpnStatus.removeStateListener(this)
         SoftEtherVpnService.removeStateListener(softEtherStateListener)
         prefs.unregisterOnSharedPreferenceChangeListener(sstpPrefListener)
@@ -608,6 +687,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         stopRealtimePing()
         stopStatusPollLoop()
         connectTimeoutJob?.cancel()
+        reconnectJob?.cancel()
+        unregisterVpnNetworkCallback()
         super.onDestroyView()
         _binding = null
     }
@@ -627,6 +708,128 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private fun stopStatusPollLoop() {
         statusPollJob?.cancel()
         statusPollJob = null
+    }
+
+    private fun registerVpnNetworkCallback() {
+        if (isVpnCallbackRegistered) return
+        try {
+            val cm = requireContext().getSystemService(ConnectivityManager::class.java) ?: return
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            cm.registerNetworkCallback(request, vpnNetworkCallback)
+            isVpnCallbackRegistered = true
+        } catch (_: Exception) {
+            isVpnCallbackRegistered = false
+        }
+    }
+
+    private fun unregisterVpnNetworkCallback() {
+        if (!isVpnCallbackRegistered) return
+        try {
+            val cm = requireContext().getSystemService(ConnectivityManager::class.java)
+            cm?.unregisterNetworkCallback(vpnNetworkCallback)
+        } catch (_: Exception) {
+        } finally {
+            isVpnCallbackRegistered = false
+            synchronized(activeVpnNetworks) { activeVpnNetworks.clear() }
+        }
+    }
+
+    private fun createMonitorNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = requireContext().getSystemService(NotificationManager::class.java) ?: return
+            val ch = NotificationChannel(
+                MONITOR_NOTIF_CHANNEL_ID,
+                "Status & Reconnect VPN",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Memantau status tunnel VPN asli dan percobaan sambung ulang otomatis"
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(ch)
+        }
+    }
+
+    private fun updateMonitorNotification(title: String, detail: String, ongoing: Boolean) {
+        val ctx = context?.applicationContext ?: return
+        val key = "$title|$detail|$ongoing"
+        if (key == lastNotifText) return
+        lastNotifText = key
+
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        val launchIntent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            ctx,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(ctx, MONITOR_NOTIF_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(detail)
+            .setOngoing(ongoing)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(pi)
+            .build()
+
+        try {
+            nm.notify(MONITOR_NOTIF_ID, notification)
+        } catch (_: SecurityException) {
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun cancelMonitorNotification() {
+        lastNotifText = ""
+        try {
+            val nm = context?.applicationContext?.getSystemService(NotificationManager::class.java)
+            nm?.cancel(MONITOR_NOTIF_ID)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun scheduleAutoReconnect(reason: String) {
+        if (!userWantsConnected || EnginePrefs.isProxyModeEnabled(requireContext())) return
+        if (!isAutoReconnectEnabled(requireContext())) {
+            userWantsConnected = false
+            isConnecting = false
+            statusDetailMessage = reason
+            updateMonitorNotification("VPNGATEr • Terputus", statusDetailMessage, ongoing = false)
+            refreshHeroState()
+            return
+        }
+        if (reconnectJob?.isActive == true) return
+        if (reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
+            userWantsConnected = false
+            isConnecting = false
+            statusDetailMessage = "Gagal reconnect ($MAX_RECONNECT_ATTEMPTS percobaan). Ketuk untuk coba lagi."
+            AppLogger.error("AutoRetry", statusDetailMessage)
+            updateMonitorNotification("VPNGATEr • Terputus", statusDetailMessage, ongoing = false)
+            refreshHeroState()
+            return
+        }
+
+        val target = lastConnectedProtocol ?: selectedProtocol
+        reconnectAttempt++
+        val delaySec = minOf(30, 3 * (1 shl (reconnectAttempt - 1)))
+        statusDetailMessage = "$reason — Reconnect $reconnectAttempt/$MAX_RECONNECT_ATTEMPTS dalam ${delaySec}d..."
+        AppLogger.info("AutoRetry", statusDetailMessage)
+        updateMonitorNotification("VPNGATEr • Reconnecting...", statusDetailMessage, ongoing = true)
+        refreshHeroState()
+
+        reconnectJob = viewLifecycleOwner.lifecycleScope.launch {
+            delay(delaySec * 1000L)
+            if (!isActive || !userWantsConnected || isTunnelFullyConnected()) return@launch
+            if (isAdded && _binding != null) {
+                executeProtocolConnect(target)
+            }
+        }
     }
 
     fun openServerListFromHeader() {
@@ -917,7 +1120,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 return@setOnClickListener
             }
 
-            // PERBAIKAN UTAMA: Saat Proxy Mode aktif, jangan jalankan VPN / VpnService.prepare()
             if (EnginePrefs.isProxyModeEnabled(requireContext())) {
                 startLocalProxyMode()
                 return@setOnClickListener
@@ -948,7 +1150,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             try {
-                // Pastikan tidak ada sesi VPN yang sedang aktif ketika beralih ke Proxy Mode
                 if (isSystemVpnActive()) {
                     withContext(Dispatchers.Main) {
                         disconnectAllVpns()
@@ -1327,7 +1528,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         val conn = selectedServer ?: return
         isConnecting = true
+        userWantsConnected = true
+        lastConnectedProtocol = protocol
         statusDetailMessage = "Menyiapkan koneksi ${protocol.label}..."
+        updateMonitorNotification("VPNGATEr • Connecting...", statusDetailMessage, ongoing = true)
         stopRealtimePing()
         dataUtil.lastVPNConnection = conn
         TunnelConfigPrefs.setSelectedServerHost(requireContext(), conn.calculateHostName)
@@ -1337,7 +1541,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         connectTimeoutJob = viewLifecycleOwner.lifecycleScope.launch {
             delay(22_000L)
             if (isAdded && _binding != null && isConnecting && !isTunnelFullyConnected()) {
-                resetConnectingState("Timeout — tunnel VPN belum terbentuk")
+                if (userWantsConnected && isAutoReconnectEnabled(requireContext())) {
+                    scheduleAutoReconnect("Timeout — tunnel belum terbentuk")
+                } else {
+                    resetConnectingState("Timeout — tunnel VPN belum terbentuk")
+                }
             }
         }
 
@@ -1490,6 +1698,9 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     }
 
     private fun disconnectAllVpns() {
+        userWantsConnected = false
+        reconnectAttempt = 0
+        reconnectJob?.cancel()
         connectTimeoutJob?.cancel()
         isConnecting = false
         isOpenVpnConnected = false
@@ -1503,6 +1714,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             AppLogger.info("Proxy", "Server proxy lokal dihentikan")
         }
 
+        cancelMonitorNotification()
         statusDetailMessage = "Memutuskan koneksi..."
         refreshHeroState()
         try {
@@ -1582,8 +1794,23 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     override fun setConnectedVPN(uuid: String?) = Unit
 
     private fun isSystemVpnActive(): Boolean {
+        val ctx = context ?: return false
         return try {
-            val cm = requireContext().getSystemService(ConnectivityManager::class.java) ?: return false
+            val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false
+
+            synchronized(activeVpnNetworks) {
+                val it = activeVpnNetworks.iterator()
+                while (it.hasNext()) {
+                    val net = it.next()
+                    val caps = try { cm.getNetworkCapabilities(net) } catch (_: Exception) { null }
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                        return true
+                    } else if (caps == null) {
+                        it.remove()
+                    }
+                }
+            }
+
             val net = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(net) ?: return false
             caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
@@ -1613,7 +1840,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         isSstpConnected = sstpRawActive && sysVpn
 
         val connected = isProxyRunning || sysVpn || isSoftEtherConnected
-        val awaitingTunnel = !connected && (isConnecting || ovpnRawActive || sstpRawActive)
+        val awaitingTunnel = !connected && (isConnecting || ovpnRawActive || sstpRawActive || reconnectJob?.isActive == true)
 
         val dotDrawable = (b.viewStatusDot.background as? GradientDrawable)
             ?: GradientDrawable().apply { shape = GradientDrawable.OVAL }
@@ -1622,6 +1849,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             connected -> {
                 stopRealtimePing()
                 connectTimeoutJob?.cancel()
+                reconnectJob?.cancel()
+                reconnectAttempt = 0
                 isConnecting = false
                 dotDrawable.setColor(Color.parseColor("#34D399"))
                 b.viewStatusDot.background = dotDrawable
@@ -1637,12 +1866,23 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 b.txtDashboardStatusDetail.setTextColor(Color.parseColor("#6EE7B7"))
                 b.heroRingOuter.setBackgroundResource(R.drawable.bg_hero_ring_connected)
                 b.txtHeroAction.text = if (isProxyRunning) "STOP PROXY" else "TAP TO DISCONNECT"
+                updateMonitorNotification(
+                    if (isProxyRunning) "VPNGATEr • Proxy Active" else "VPNGATEr • Connected",
+                    b.txtDashboardStatusDetail.text.toString(),
+                    ongoing = true
+                )
             }
             awaitingTunnel -> {
                 stopRealtimePing()
                 dotDrawable.setColor(Color.parseColor("#FBBF24"))
                 b.viewStatusDot.background = dotDrawable
-                b.txtDashboardStatus.text = if (proxyMode) "Status: Starting Proxy..." else "Status: Connecting..."
+                b.txtDashboardStatus.text = if (proxyMode) {
+                    "Status: Starting Proxy..."
+                } else if (reconnectAttempt > 0) {
+                    "Status: Reconnecting..."
+                } else {
+                    "Status: Connecting..."
+                }
                 b.txtDashboardStatus.setTextColor(Color.parseColor("#FBBF24"))
                 b.txtDashboardStatusDetail.text = if (statusDetailMessage == "Siap terhubung") {
                     if (proxyMode) "Menyalakan server proxy lokal..." else "Menunggu tunnel VPN terbentuk..."
@@ -1652,6 +1892,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 b.txtDashboardStatusDetail.setTextColor(Color.parseColor("#FCD34D"))
                 b.heroRingOuter.setBackgroundResource(R.drawable.bg_hero_ring_connecting)
                 b.txtHeroAction.text = "CANCEL"
+                updateMonitorNotification(
+                    if (reconnectAttempt > 0) "VPNGATEr • Reconnecting..." else "VPNGATEr • Connecting...",
+                    b.txtDashboardStatusDetail.text.toString(),
+                    ongoing = true
+                )
             }
             else -> {
                 dotDrawable.setColor(Color.parseColor("#F97316"))
@@ -1666,6 +1911,13 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 b.txtDashboardStatusDetail.setTextColor(Color.parseColor("#94A3B8"))
                 b.heroRingOuter.setBackgroundResource(R.drawable.bg_hero_ring)
                 b.txtHeroAction.text = if (proxyMode) "START PROXY" else "TAP TO CONNECT"
+                if (userWantsConnected && !proxyMode) {
+                    if (isAutoReconnectEnabled(requireContext())) {
+                        scheduleAutoReconnect("Koneksi VPN terputus")
+                    } else {
+                        userWantsConnected = false
+                    }
+                }
                 startRealtimePing()
             }
         }
