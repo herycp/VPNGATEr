@@ -436,9 +436,13 @@ class WgChainSession(
     }
 
     fun openTcpForwarder(targetIp: Inet4Address, targetPort: Int, log: VpnLogger): Int {
-        val serverSock = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+        val serverSock = ServerSocket().apply {
+            reuseAddress = true
+            bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 16)
+        }
         val localPort = serverSock.localPort
         addCloseHook { runCatching { serverSock.close() } }
+        log.i("WG: TCP forwarder listening di 127.0.0.1:$localPort -> ${targetIp.hostAddress}:$targetPort")
 
         Thread({
             while (!closed.get()) {
@@ -457,9 +461,13 @@ class WgChainSession(
     }
 
     fun openHttpConnectProxy(log: VpnLogger): Int {
-        val serverSock = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+        val serverSock = ServerSocket().apply {
+            reuseAddress = true
+            bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 16)
+        }
         val localPort = serverSock.localPort
         addCloseHook { runCatching { serverSock.close() } }
+        log.i("WG: HTTP CONNECT proxy listening di 127.0.0.1:$localPort")
 
         Thread({
             while (!closed.get()) {
@@ -478,7 +486,7 @@ class WgChainSession(
     }
 
     fun openUdpForwarder(targetIp: Inet4Address, targetPort: Int): Int {
-        val localSock = DatagramSocket(0, InetAddress.getLoopbackAddress())
+        val localSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
         val localPort = localSock.localPort
         val wgClientPort = 30000 + SecureRandom().nextInt(25000)
         val lastClientAddr = AtomicReference<InetSocketAddress?>(null)

@@ -833,9 +833,6 @@ object VpnEngineRouter {
         if (chainWgProfile == null) return factory(cfg, log, protector)
         return WgChainedIpTunnel(chainWgProfile, log, protector) { chain ->
             val proxyPort = chain.openHttpConnectProxy(log)
-            if (!waitForLocalTcpReady(proxyPort, "SSTP-Alt + WG", log)) {
-                throw IOException("WG local HTTP CONNECT proxy 127.0.0.1:$proxyPort tidak listening (ECONNREFUSED)")
-            }
             factory(
                 cfg.copy(
                     proxyEnabled = true,
@@ -869,11 +866,7 @@ object VpnEngineRouter {
             val localPort = if (cfg.useUdp) {
                 chain.openUdpForwarder(targetIp, rPort)
             } else {
-                chain.openTcpForwarder(targetIp, rPort, log).also { p ->
-                    if (!waitForLocalTcpReady(p, "OpenVPN-Alt TCP + WG", log)) {
-                        throw IOException("WG local TCP forwarder 127.0.0.1:$p tidak listening (ECONNREFUSED) — cek openTcpForwarder di WgChainedIpTunnel")
-                    }
-                }
+                chain.openTcpForwarder(targetIp, rPort, log)
             }
             val rewritten = cfg.ovpnRawConfig?.let {
                 WireGuardChainManager.rewriteOvpnConfig(it, localPort, cfg.useUdp, null)
