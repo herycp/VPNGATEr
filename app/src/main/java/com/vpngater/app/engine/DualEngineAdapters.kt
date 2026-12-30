@@ -238,13 +238,12 @@ private class FragmentedEngineTlsChannel(
             netInBuf.compact()
             when (r.status) {
                 SSLEngineResult.Status.BUFFER_UNDERFLOW -> {
-                    val tmp = ByteArray(4096)
+                    val space = netInBuf.remaining()
+                    if (space <= 0) throw IOException("Buffer TLS penuh")
+                    val tmp = ByteArray(minOf(4096, space))
                     val n = rawIn.read(tmp)
                     if (n < 0) throw IOException("Connection closed by peer")
-                    if (n > 0) {
-                        if (netInBuf.remaining() < n) throw IOException("Buffer TLS penuh")
-                        netInBuf.put(tmp, 0, n)
-                    }
+                    if (n > 0) netInBuf.put(tmp, 0, n)
                 }
                 SSLEngineResult.Status.CLOSED -> throw IOException("Connection closed by peer")
                 else -> return r.handshakeStatus
@@ -288,18 +287,25 @@ private class FragmentedEngineTlsChannel(
                     netInBuf.compact()
                     when (r.status) {
                         SSLEngineResult.Status.OK -> {
-                            if (appInBuf.position() > 0) unwrapped = true
-                            else {
-                                val n = rawIn.read(tmp)
+                            if (appInBuf.position() > 0) {
+                                unwrapped = true
+                            } else if (r.bytesConsumed() == 0) {
+                                // Hanya baca socket jika tidak ada record TLS utuh lagi yang bisa di-unwrap
+                                val space = netInBuf.remaining()
+                                if (space <= 0) throw IOException("Buffer TLS penuh")
+                                val n = rawIn.read(tmp, 0, minOf(tmp.size, space))
                                 if (n < 0) return -1
-                                netInBuf.put(tmp, 0, n)
+                                if (n > 0) netInBuf.put(tmp, 0, n)
                             }
                         }
                         SSLEngineResult.Status.BUFFER_UNDERFLOW -> {
-                            val n = rawIn.read(tmp)
+                            val space = netInBuf.remaining()
+                            if (space <= 0) throw IOException("Buffer TLS penuh")
+                            val n = rawIn.read(tmp, 0, minOf(tmp.size, space))
                             if (n < 0) return -1
-                            netInBuf.put(tmp, 0, n)
+                            if (n > 0) netInBuf.put(tmp, 0, n)
                         }
+                        SSLEngineResult.Status.BUFFER_OVERFLOW -> throw IOException("TLS buffer overflow")
                         SSLEngineResult.Status.CLOSED -> return -1
                         else -> break
                     }
@@ -465,7 +471,7 @@ class AltSstpEngine(
                 }
 
                 val statusLine = readHttpStatusLine(tls.input)
-                if (!statusLine.contains("200")) {
+                if (!Regex("""^HTTP/\d(\.\d)? 200\b""").containsMatchIn(statusLine)) {
                     throw IOException("Server menolak SSTP_DUPLEX_POST: ${statusLine.ifBlank { "(empty)" }}")
                 }
                 log.i("SSTP-Alt: HTTP Duplex OK ($statusLine), mengirim CALL_CONNECT_REQUEST...")
@@ -527,6 +533,8 @@ class AltSstpEngine(
             }
         )
         ppp = enginePpp
+        // Matikan timeout baca sebelum thread RX berjalan agar tidak terjadi race
+        tls.setReadTimeout(0)
 
         Thread({
             val hdr = ByteArray(4)
@@ -589,7 +597,6 @@ class AltSstpEngine(
             }
         }, "sstp-alt-rx").apply { isDaemon = true; start() }
 
-        tls.setReadTimeout(0)
         if (!ready.await(cfg.pppAuthTimeoutSec.toLong().coerceAtLeast(15L), TimeUnit.SECONDS)) {
             throw IOException("Timeout menunggu negosiasi PPP/IPCP SSTP")
         }

@@ -47,14 +47,17 @@ import com.vpngater.app.activities.MainActivity
 import com.vpngater.app.databinding.FragmentHomeBinding
 import com.vpngater.app.dialog.ServerListBottomSheetDialog
 import com.vpngater.app.dialog.TunnelFeatureDialogs
+import com.vpngater.app.engine.AltEngineConfig
 import com.vpngater.app.engine.Dialer
 import com.vpngater.app.engine.EnginePrefs
+import com.vpngater.app.engine.HostResolver
 import com.vpngater.app.engine.IpTunnel
 import com.vpngater.app.engine.NegotiatedInfo
 import com.vpngater.app.engine.ProxyAuth
 import com.vpngater.app.engine.ProxyConn
 import com.vpngater.app.engine.ProxyServerEngine
 import com.vpngater.app.engine.SocketDialer
+import com.vpngater.app.engine.SocketProtector
 import com.vpngater.app.engine.VpnEngineRouter
 import com.vpngater.app.engine.VpnLogger
 import com.vpngater.app.models.AppFilterProfile
@@ -242,7 +245,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         fun start(
             protocolLabel: String,
             serverLabel: String,
-            tunnelFactory: () -> IpTunnel,
+            tunnelFactory: (VpnLogger) -> IpTunnel,
             port: Int,
             lanShare: Boolean,
             auth: ProxyAuth?,
@@ -272,7 +275,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     if (activeSessionId != mySession) return@Thread
 
                     bridgeLogger.i("Proxy Mode: memulai tunnel $protocolLabel ke $serverLabel (tanpa VpnService TUN)")
-                    val created = tunnelFactory.invoke()
+                    val created = tunnelFactory.invoke(bridgeLogger)
                     tunnel = created
                     synchronized(stateLock) {
                         if (activeSessionId != mySession) {
@@ -600,18 +603,17 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             if (closed.get()) throw IOException("NetStack sudah ditutup")
             if (dstAddr !is Inet4Address) throw IOException("Proxy Mode hanya mendukung tujuan IPv4: ${dstAddr.hostAddress}")
             val dstIpInt = bytesToInt(dstAddr.address)
-            var chosenPort = 0
             var key: TcpKey? = null
             var conn: UserTcpConn? = null
-            repeat(64) {
+            // Gunakan loop for + break agar tidak membocorkan 63 entri port ke tcpConns
+            for (attempt in 0 until 64) {
                 val lp = 32768 + ((portGen.incrementAndGet() and 0x7FFF) % 27_000)
                 val k = TcpKey(dstIpInt, dstPort, lp)
                 val c = UserTcpConn(this, k, localMss)
                 if (tcpConns.putIfAbsent(k, c) == null) {
-                    chosenPort = lp
                     key = k
                     conn = c
-                    return@repeat
+                    break
                 }
             }
             val finalConn = conn ?: throw IOException("Port TCP lokal habis")
@@ -918,9 +920,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     if (state == State.CLOSED) return
 
                     if ((flags and FLAG_RST) != 0) {
+                        val wasSynSent = state == State.SYN_SENT
                         state = State.CLOSED
                         closedAtMs = now
-                        errorMsg = if (state == State.SYN_SENT) "Connection refused" else "Connection reset by peer"
+                        errorMsg = if (wasSynSent) "Connection refused" else "Connection reset by peer"
                         unacked.clear()
                         lock.notifyAll()
                         stack.removeTcp(key, this)
@@ -1260,303 +1263,12 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                             toAck = rcvNxt
                             wndAdv = recvBuf.freeSpace.coerceIn(0, MAX_RCV_BUF)
                         }
-                    } else if (state == State.FIN_WAIT_1 && now - closedAtMs > 10_000L && appClosed) {
-                        stack.removeTcp(key, this)
-                    }
-                }
-
-                if (shouldAbort) {
-                    forceAbort("TCP retransmit timeout")
-                    return
-                }
-                toRetransmit?.let { seg ->
-                    val opts = if ((seg.flags and FLAG_SYN) != 0) {
-                        byteArrayOf(2, 4, (localMss ushr 8).toByte(), localMss.toByte())
-                    } else EMPTY_BYTES
-                    stack.sendTcpSegment(key.remoteIp, key.localPort, key.remotePort, seg.seq, toAck, seg.flags, wndAdv, opts, seg.data, 0, seg.data.size)
-                }
-            }
-        }
-
-        companion object {
-            private const val FLAG_FIN = 0x01
-            private const val FLAG_SYN = 0x02
-            private const val FLAG_RST = 0x04
-            private const val FLAG_PSH = 0x08
-            private const val FLAG_ACK = 0x10
-            private const val MAX_RCV_BUF = 65_535
-            private const val MAX_IN_FLIGHT = 65_535
-            private val EMPTY_BYTES = ByteArray(0)
-
-            private fun seqDiff(a: Long, b: Long): Int = (a - b).toInt()
-
-            private fun bytesToInt(b: ByteArray): Int =
-                ((b[0].toInt() and 0xFF) shl 24) or
-                    ((b[1].toInt() and 0xFF) shl 16) or
-                    ((b[2].toInt() and 0xFF) shl 8) or
-                    (b[3].toInt() and 0xFF)
-
-            private fun readU16(b: ByteArray, o: Int): Int =
-                ((b[o].toInt() and 0xFF) shl 8) or (b[o + 1].toInt() and 0xFF)
-
-            private fun readI32(b: ByteArray, o: Int): Int =
-                ((b[o].toInt() and 0xFF) shl 24) or
-                    ((b[o + 1].toInt() and 0xFF) shl 16) or
-                    ((b[o + 2].toInt() and 0xFF) shl 8) or
-                    (b[o + 3].toInt() and 0xFF)
-
-            private fun readU32(b: ByteArray, o: Int): Long = readI32(b, o).toLong() and 0xFFFFFFFFL
-
-            private fun writeU16(b: ByteArray, o: Int, v: Int) {
-                b[o] = ((v ushr 8) and 0xFF).toByte()
-                b[o + 1] = (v and 0xFF).toByte()
-            }
-
-            private fun writeU32(b: ByteArray, o: Int, v: Long) {
-                b[o] = ((v ushr 24) and 0xFF).toByte()
-                b[o + 1] = ((v ushr 16) and 0xFF).toByte()
-                b[o + 2] = ((v ushr 8) and 0xFF).toByte()
-                b[o + 3] = (v and 0xFF).toByte()
-            }
-
-            private fun onesComplementChecksum(buf: ByteArray, off: Int, len: Int): Int {
-                var sum = 0L
-                var i = 0
-                while (i + 1 < len) {
-                    sum += (((buf[off + i].toInt() and 0xFF) shl 8) or (buf[off + i + 1].toInt() and 0xFF)).toLong()
-                    i += 2
-                }
-                if ((len and 1) == 1) {
-                    sum += ((buf[off + len - 1].toInt() and 0xFF) shl 8).toLong()
-                }
-                while ((sum ushr 16) != 0L) sum = (sum and 0xFFFFL) + (sum ushr 16)
-                return sum.inv().toInt() and 0xFFFF
-            }
-
-            private fun transportChecksum(
-                srcIp: Int,
-                dstIp: Int,
-                proto: Int,
-                buf: ByteArray,
-                off: Int,
-                len: Int
-            ): Int {
-                var sum = 0L
-                sum += (srcIp ushr 16) and 0xFFFF
-                sum += srcIp and 0xFFFF
-                sum += (dstIp ushr 16) and 0xFFFF
-                sum += dstIp and 0xFFFF
-                sum += proto.toLong()
-                sum += len.toLong()
-                var i = 0
-                while (i + 1 < len) {
-                    sum += (((buf[off + i].toInt() and 0xFF) shl 8) or (buf[off + i + 1].toInt() and 0xFF)).toLong()
-                    i += 2
-                }
-                if ((len and 1) == 1) {
-                    sum += ((buf[off + len - 1].toInt() and 0xFF) shl 8).toLong()
-                }
-                while ((sum ushr 16) != 0L) sum = (sum and 0xFFFFL) + (sum ushr 16)
-                return sum.inv().toInt() and 0xFFFF
-            }
-        }
-    }
-
-    // =========================================================================
-    // DNS Resolver di dalam UserSpaceNetStack (mencegah DNS leak & blokir ISP)
-    // =========================================================================
-    private class UserSpaceTunnelDns(
-        private val stack: UserSpaceNetStack,
-        private val servers: List<Inet4Address>,
-        private val log: VpnLogger
-    ) {
-        private data class CacheEntry(val addrs: List<Inet4Address>, val expiresAt: Long)
-        private val cache = ConcurrentHashMap<String, CacheEntry>()
-        private val txSeq = AtomicInteger(SecureRandom().nextInt(0x7FFF))
-
-        fun resolve(hostRaw: String): List<Inet4Address> {
-            val host = hostRaw.trim().removePrefix("[").removeSuffix("]")
-            if (host.isEmpty()) throw UnknownHostException("Host kosong")
-
-            if (Regex("""^(\d{1,3}\.){3}\d{1,3}$""").matches(host)) {
-                val parts = host.split('.')
-                if (parts.all { it.toIntOrNull() in 0..255 }) {
-                    val bytes = ByteArray(4) { parts[it].toInt().toByte() }
-                    return listOf(InetAddress.getByAddress(bytes) as Inet4Address)
-                }
-            }
-
-            val key = host.lowercase()
-            val now = System.currentTimeMillis()
-            cache[key]?.takeIf { it.expiresAt > now }?.let { return it.addrs }
-
-            if (servers.isEmpty()) throw UnknownHostException("Tidak ada DNS server tunnel untuk $host")
-
-            val (localPort, queue) = stack.allocateUdpPort()
-            try {
-                for (round in 0 until 3) {
-                    for (srv in servers) {
-                        val txid = txSeq.incrementAndGet() and 0xFFFF
-                        val query = buildQuery(txid, host)
-                        stack.sendUdp(localPort, srv, 53, query)
-
-                        val deadline = System.currentTimeMillis() + 2_200L
-                        while (true) {
-                            val left = deadline - System.currentTimeMillis()
-                            if (left <= 0) break
-                            val pkt = queue.poll(left, TimeUnit.MILLISECONDS) ?: break
-                            val resp = pkt.payload
-                            if (resp.size < 12) continue
-                            val rTx = ((resp[0].toInt() and 0xFF) shl 8) or (resp[1].toInt() and 0xFF)
-                            if (rTx != txid) continue
-                            if ((resp[2].toInt() and 0x80) == 0) continue
-
-                            val rcode = resp[3].toInt() and 0x0F
-                            if (rcode == 3) {
-                                throw UnknownHostException("DNS NXDOMAIN: $host")
-                            }
-                            if (rcode != 0) continue
-
-                            val (addrs, ttlSec) = parseResponse(resp)
-                            if (addrs.isNotEmpty()) {
-                                val ttlMs = ttlSec.coerceIn(60, 600) * 1000L
-                                cache[key] = CacheEntry(addrs, System.currentTimeMillis() + ttlMs)
-                                return addrs
-                            }
-                            break
-                        }
-                    }
-                    if (round == 1) log.d("DNS tunnel retry untuk $host")
-                }
-            } finally {
-                stack.releaseUdpPort(localPort)
-            }
-            throw UnknownHostException("DNS tunnel timeout untuk $host")
-        }
-
-        private fun buildQuery(txid: Int, host: String): ByteArray {
-            val out = ByteArrayOutputStream()
-            out.write((txid ushr 8) and 0xFF)
-            out.write(txid and 0xFF)
-            out.write(0x01) // RD = 1
-            out.write(0x00)
-            out.write(0x00); out.write(0x01) // QDCOUNT = 1
-            out.write(0x00); out.write(0x00) // ANCOUNT = 0
-            out.write(0x00); out.write(0x00) // NSCOUNT = 0
-            out.write(0x00); out.write(0x00) // ARCOUNT = 0
-            for (label in host.trimEnd('.').split('.')) {
-                val bytes = label.toByteArray(Charsets.US_ASCII)
-                if (bytes.isEmpty() || bytes.size > 63) continue
-                out.write(bytes.size)
-                out.write(bytes)
-            }
-            out.write(0x00)
-            out.write(0x00); out.write(0x01) // QTYPE = A
-            out.write(0x00); out.write(0x01) // QCLASS = IN
-            return out.toByteArray()
-        }
-
-        private fun parseResponse(resp: ByteArray): Pair<List<Inet4Address>, Int> {
-            val qd = ((resp[4].toInt() and 0xFF) shl 8) or (resp[5].toInt() and 0xFF)
-            val an = ((resp[6].toInt() and 0xFF) shl 8) or (resp[7].toInt() and 0xFF)
-            var pos = 12
-            repeat(qd) {
-                pos = skipName(resp, pos)
-                pos += 4
-                if (pos > resp.size) return emptyList<Inet4Address>() to 60
-            }
-            val result = ArrayList<Inet4Address>()
-            var minTtl = 300
-            repeat(an) {
-                if (pos >= resp.size) return@repeat
-                pos = skipName(resp, pos)
-                if (pos + 10 > resp.size) return@repeat
-                val type = ((resp[pos].toInt() and 0xFF) shl 8) or (resp[pos + 1].toInt() and 0xFF)
-                val cls = ((resp[pos + 2].toInt() and 0xFF) shl 8) or (resp[pos + 3].toInt() and 0xFF)
-                val ttl = ((resp[pos + 4].toInt() and 0xFF) shl 24) or
-                    ((resp[pos + 5].toInt() and 0xFF) shl 16) or
-                    ((resp[pos + 6].toInt() and 0xFF) shl 8) or
-                    (resp[pos + 7].toInt() and 0xFF)
-                val rdLen = ((resp[pos + 8].toInt() and 0xFF) shl 8) or (resp[pos + 9].toInt() and 0xFF)
-                pos += 10
-                if (pos + rdLen > resp.size) return@repeat
-                if (type == 1 && cls == 1 && rdLen == 4) {
-                    val addr = InetAddress.getByAddress(resp.copyOfRange(pos, pos + 4))
-                    if (addr is Inet4Address) {
-                        result.add(addr)
-                        if (ttl > 0 && ttl < minTtl) minTtl = ttl
-                    }
-                }
-                pos += rdLen
-            }
-            return result to minTtl
-        }
-
-        private fun skipName(pkt: ByteArray, start: Int): Int {
-            var i = start
-            while (i < pkt.size) {
-                val len = pkt[i].toInt() and 0xFF
-                if (len == 0) return i + 1
-                if ((len and 0xC0) == 0xC0) return i + 2
-                i += 1 + len
-            }
-            return pkt.size
-        }
-    }
-
-    private val proxyRuntimeListener = object : ProxyTunnelRuntime.Listener {
-        override fun onProxyStateChanged() {
-            if (!isAdded || _binding == null) return
-            refreshHeroState()
-        }
-
-        override fun onProxyTunnelLost(reason: String, isError: Boolean) {
-            if (!isAdded || _binding == null) return
-            connectTimeoutJob?.cancel()
-            isConnecting = false
-            isProxyRunning = false
-            proxyEndpointLabel = ""
-            statusDetailMessage = "Proxy terputus: $reason"
-
-            if (userWantsConnected && EnginePrefs.isProxyModeEnabled(requireContext())) {
-                if (isAutoReconnectEnabled(requireContext())) {
-                    scheduleAutoReconnect("Proxy tunnel terputus")
-                } else {
-                    userWantsConnected = false
-                    updateMonitorNotification("VPNGATEr • Proxy Terputus", statusDetailMessage, ongoing = false)
-                }
-            } else if (isError) {
-                Toast.makeText(requireContext(), statusDetailMessage, Toast.LENGTH_SHORT).show()
-            }
-            refreshHeroState()
-        }
-    }
-
-    private val vpnNetworkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            synchronized(activeVpnNetworks) {
-                activeVpnNetworks.add(network)
-            }
-            activity?.runOnUiThread {
-                if (isAdded && _binding != null) refreshHeroState()
-            }
-        }
-
-        override fun onLost(network: Network) {
-            synchronized(activeVpnNetworks) {
-                activeVpnNetworks.remove(network)
-            }
-            activity?.runOnUiThread {
-                if (isAdded && _binding != null) {
-                    refreshHeroState()
-                    if (userWantsConnected && !EnginePrefs.isProxyModeEnabled(requireContext()) && !isTunnelFullyConnected() && !isConnecting) {
-                        if (isAutoReconnectEnabled(requireContext())) {
-                            scheduleAutoReconnect("Tunnel VPN terputus")
-                        } else {
-                            userWantsConnected = false
-                            statusDetailMessage = "Koneksi VPN terputus"
-                            updateMonitorNotification("VPNGATEr • Terputus", statusDetailMessage, ongoing = false)
-                            refreshHeroState()
+                    } else if (state == State.FIN_WAIT_1 && unacked.isEmpty() && appClosed) {
+                        // Mulai hitung waktu tunggu penutupan setelah FIN lokal ter-ACK
+                        if (closedAtMs == 0L) {
+                            closedAtMs = now
+                        } else if (now - closedAtMs > 10_000L) {
+                            stack.removeTcp(key, this)
                         }
                     }
                 }
@@ -2248,14 +1960,14 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
 
         val ctx = requireContext()
-        val factory: (() -> IpTunnel)? = when (protocol) {
+        val rawFactory: ((AltEngineConfig, VpnLogger, SocketProtector) -> IpTunnel)? = when (protocol) {
             DashboardProtocol.OPENVPN_TCP,
             DashboardProtocol.OPENVPN_UDP -> VpnEngineRouter.altOpenVpnFactory
             DashboardProtocol.MS_SSTP -> VpnEngineRouter.altSstpFactory
             else -> null
         }
 
-        if (factory == null) {
+        if (rawFactory == null) {
             val reason = when (protocol) {
                 DashboardProtocol.OPENVPN_TCP,
                 DashboardProtocol.OPENVPN_UDP ->
@@ -2270,7 +1982,13 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             return
         }
 
-        // Simpan pilihan server & protokol agar factory di VpnEngineRouter membaca server yang benar
+        val altConfig = buildAltConfigForProxy(conn, protocol) ?: return
+        // Gunakan SocketProtector.NONE karena Proxy Mode berjalan tanpa VpnService / tun0
+        val factory: (VpnLogger) -> IpTunnel = { logger ->
+            rawFactory(altConfig, logger, SocketProtector.NONE)
+        }
+
+        // Simpan pilihan server & protokol agar konsisten dengan pengaturan aplikasi
         dataUtil.lastVPNConnection = conn
         TunnelConfigPrefs.setSelectedServerHost(ctx, conn.calculateHostName)
         TunnelConfigPrefs.setSelectedProtocol(ctx, protocol.name)
@@ -2305,9 +2023,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         stopRealtimePing()
         refreshHeroState()
 
+        // Beri waktu 45 detik agar profil TLS fallback di AltSstpEngine sempat dicoba
         connectTimeoutJob?.cancel()
         connectTimeoutJob = viewLifecycleOwner.lifecycleScope.launch {
-            delay(28_000L)
+            delay(45_000L)
             if (isAdded && _binding != null && ProxyTunnelRuntime.isConnecting() && !ProxyTunnelRuntime.isActive()) {
                 ProxyTunnelRuntime.stop(notifyListener = true)
                 if (userWantsConnected && isAutoReconnectEnabled(requireContext())) {
@@ -2321,7 +2040,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         ProxyTunnelRuntime.start(
             protocolLabel = protocol.label,
-            serverLabel = conn.ip?.takeIf { it.isNotBlank() } ?: conn.calculateHostName,
+            serverLabel = altConfig.host,
             tunnelFactory = factory,
             port = port,
             lanShare = lanShare,
@@ -2329,6 +2048,93 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             extraDnsV4 = extraDns,
             bypassHostMatcher = bypassMatcher
         )
+    }
+
+    /** Membangun AltEngineConfig untuk OpenVPN (TCP/UDP) atau MS-SSTP pada Proxy Mode. */
+    private fun buildAltConfigForProxy(
+        conn: VPNGateConnection,
+        protocol: DashboardProtocol
+    ): AltEngineConfig? {
+        val useDomain = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
+        val ip = conn.ip.orEmpty().trim()
+        val hostName = conn.calculateHostName.orEmpty().trim()
+        val targetHost = if (useDomain) hostName.ifBlank { ip } else ip.ifBlank { hostName }
+        if (targetHost.isBlank()) {
+            val msg = "Alamat server kosong untuk ${protocol.label}"
+            AppLogger.error("Proxy", msg)
+            resetConnectingState(msg)
+            return null
+        }
+
+        return when (protocol) {
+            DashboardProtocol.OPENVPN_TCP -> {
+                val rawOvpn = conn.getOpenVpnConfigDataString()?.takeIf { it.isNotBlank() }
+                    ?: run {
+                        val msg = "Profil OpenVPN TCP tidak tersedia untuk server ini"
+                        AppLogger.error("Proxy", msg)
+                        resetConnectingState(msg)
+                        return null
+                    }
+                val port = if (conn.tcpPort > 0) conn.tcpPort else 443
+                AltEngineConfig(
+                    host = targetHost,
+                    fallbackIp = ip,
+                    port = port,
+                    useUdp = false,
+                    username = "vpn",
+                    password = "vpn",
+                    psk = "vpn",
+                    trustAllCerts = true,
+                    connectTimeoutMs = 12_000,
+                    enableIpv6 = false,
+                    ovpnRawConfig = rawOvpn
+                )
+            }
+            DashboardProtocol.OPENVPN_UDP -> {
+                val rawOvpn = conn.openVpnConfigDataUdp?.takeIf { it.isNotBlank() }
+                    ?: conn.getOpenVpnConfigDataString()?.takeIf { it.isNotBlank() }
+                    ?: run {
+                        val msg = "Profil OpenVPN UDP tidak tersedia untuk server ini"
+                        AppLogger.error("Proxy", msg)
+                        resetConnectingState(msg)
+                        return null
+                    }
+                val port = if (conn.udpPort > 0) conn.udpPort else 1194
+                AltEngineConfig(
+                    host = targetHost,
+                    fallbackIp = ip,
+                    port = port,
+                    useUdp = true,
+                    username = "vpn",
+                    password = "vpn",
+                    psk = "vpn",
+                    trustAllCerts = true,
+                    connectTimeoutMs = 12_000,
+                    enableIpv6 = false,
+                    ovpnRawConfig = rawOvpn
+                )
+            }
+            DashboardProtocol.MS_SSTP -> {
+                val port = if (conn.seTcpPort > 0) conn.seTcpPort else 443
+                // Kirim hostname sebagai SNI agar TLS fallback tetap mencoba SNI valid meski target berupa IP
+                val sniCandidate = hostName.takeIf { it.isNotBlank() && !HostResolver.isIpLiteral(it) }.orEmpty()
+                AltEngineConfig(
+                    host = targetHost,
+                    fallbackIp = ip,
+                    port = port,
+                    useUdp = false,
+                    username = "vpn",
+                    password = "vpn",
+                    psk = "vpn",
+                    sni = sniCandidate,
+                    trustAllCerts = true,
+                    connectTimeoutMs = 10_000,
+                    pppAuthTimeoutSec = 15,
+                    enableIpv6 = false
+                )
+            }
+            else -> null
+        }
     }
 
     private fun buildBypassHostMatcher(ctx: Context): (String) -> Boolean {
