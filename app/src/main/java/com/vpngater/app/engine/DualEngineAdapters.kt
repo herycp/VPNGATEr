@@ -1022,12 +1022,13 @@ object AltTunnelStateHub {
                     if (cur.phase == AltTunnelPhase.CONNECTED || cur.phase == AltTunnelPhase.NEGOTIATED) {
                         snapToEmit = null
                     } else {
-                        snapToEmit = cur.copy(
+                        val updated = cur.copy(
                             phase = AltTunnelPhase.CONNECTING,
                             serviceInfo = info,
                             errorMessage = ""
                         )
-                        currentSnapshot = snapToEmit
+                        currentSnapshot = updated
+                        snapToEmit = updated
                     }
                 }
                 AltTunnelPhase.CONNECTED -> {
@@ -1035,27 +1036,29 @@ object AltTunnelStateHub {
                         snapToEmit = null
                     } else {
                         val extractedIp = IPV4_REGEX.find(info)?.value.orEmpty()
-                        snapToEmit = cur.copy(
+                        val updated = cur.copy(
                             phase = AltTunnelPhase.CONNECTED,
                             assignedIp = cur.assignedIp.ifBlank { extractedIp },
                             serviceInfo = info,
                             errorMessage = "",
                             connectedAtMs = if (cur.connectedAtMs > 0L) cur.connectedAtMs else System.currentTimeMillis()
                         )
-                        currentSnapshot = snapToEmit
+                        currentSnapshot = updated
+                        snapToEmit = updated
                         startTrafficLocked()
                     }
                 }
                 AltTunnelPhase.ERROR -> {
                     stopTrafficLocked()
                     activeTunnel = null
-                    snapToEmit = cur.copy(
+                    val updated = cur.copy(
                         phase = AltTunnelPhase.ERROR,
                         serviceInfo = info,
                         errorMessage = info.ifBlank { "Koneksi gagal" },
                         connectedAtMs = 0L
                     )
-                    currentSnapshot = snapToEmit
+                    currentSnapshot = updated
+                    snapToEmit = updated
                 }
                 AltTunnelPhase.DISCONNECTED -> {
                     val ageMs = System.currentTimeMillis() - lastStartReqMs
@@ -1068,15 +1071,16 @@ object AltTunnelStateHub {
                         activeTunnel = null
                         snapToEmit = null
                     } else {
-                        stopTrafficLocked()
-                        activeTunnel = null
-                        snapToEmit = AltTunnelSnapshot(
+                        val updated = AltTunnelSnapshot(
                             sessionId = ++seqGen,
                             phase = AltTunnelPhase.DISCONNECTED,
                             engineLabel = cur.engineLabel
                         )
-                        currentSnapshot = snapToEmit
+                        currentSnapshot = updated
                         currentTraffic = AltTrafficSnapshot()
+                        activeTunnel = null
+                        stopTrafficLocked()
+                        snapToEmit = updated
                     }
                 }
                 AltTunnelPhase.NEGOTIATED -> snapToEmit = null
@@ -1089,7 +1093,7 @@ object AltTunnelStateHub {
 
     /** Mempromosikan fase NEGOTIATED -> CONNECTED segera setelah interface VPN OS aktif (mengatasi miss callback saat pindah tab). */
     fun promoteConnectedIfNegotiated(sessionId: Long) {
-        val snapToEmit: AltTunnelSnapshot?
+        val snapToEmit: AltTunnelSnapshot
         synchronized(lock) {
             val cur = currentSnapshot
             if (cur.sessionId != sessionId || cur.phase != AltTunnelPhase.NEGOTIATED) return
