@@ -33,6 +33,7 @@ import kotlinx.coroutines.withContext
  * 2. Fetch otomatis dari GitHub NVrabiei/wg-config-fetcher
  * 3. Generator akun & config Cloudflare WARP lengkap sesuai skrip warp-register.sh
  * 4. Import manual / paste (.conf, wireguard://, base64 subscription)
+ * 5. Edit konfigurasi tersimpan langsung & Reset (hapus semua) daftar
  */
 object WireGuardMenuDialogs {
 
@@ -42,6 +43,7 @@ object WireGuardMenuDialogs {
     private val ACCENT_CYAN = Color.parseColor("#38BDF8")
     private val ACCENT_GREEN = Color.parseColor("#34D399")
     private val ACCENT_ORANGE = Color.parseColor("#F97316")
+    private val ACCENT_RED = Color.parseColor("#F87171")
     private val TEXT_PRIMARY = Color.parseColor("#F8FAFC")
     private val TEXT_MUTED = Color.parseColor("#94A3B8")
 
@@ -104,6 +106,22 @@ object WireGuardMenuDialogs {
         actionRow.addView(btnPaste, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(actionRow)
 
+        // Tombol Reset / Hapus Semua List
+        val btnResetAll = Button(ctx).apply {
+            text = "Reset / Hapus Semua List"
+            isAllCaps = false
+            textSize = 11.5f
+            setTextColor(ACCENT_RED)
+            setTypeface(typeface, Typeface.BOLD)
+            background = roundBg(BG_INPUT, 8f, Color.parseColor("#7F1D1D"))
+            setPadding(dp(ctx, 8), dp(ctx, 6), dp(ctx, 8), dp(ctx, 6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(ctx, 4) }
+        }
+        root.addView(btnResetAll)
+
         val statusTxt = TextView(ctx).apply {
             setTextColor(ACCENT_CYAN)
             textSize = 11f
@@ -122,7 +140,7 @@ object WireGuardMenuDialogs {
         val scroll = ScrollView(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(ctx, 300)
+                dp(ctx, 280)
             )
         }
         val listContainer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -141,6 +159,8 @@ object WireGuardMenuDialogs {
             val selectedId = WireGuardStore.getSelected(ctx)?.id
             val chainId = WgChainPrefs.getSelectedChainEntry(ctx)?.id
             listTitle.text = "Daftar Config Tersimpan (${items.size}) — ketuk untuk pilih"
+            btnResetAll.visibility = if (items.isNotEmpty()) View.VISIBLE else View.GONE
+            btnResetAll.text = "Reset / Hapus Semua List (${items.size})"
 
             if (items.isEmpty()) {
                 listContainer.addView(TextView(ctx).apply {
@@ -210,10 +230,13 @@ object WireGuardMenuDialogs {
                     renderList()
                     Toast.makeText(ctx, "Chain WG diset ke: ${entry.name}", Toast.LENGTH_SHORT).show()
                 })
-                btnRow.addView(makeTinyLink(ctx, "Lihat/Salin", ACCENT_CYAN) {
-                    showConfigDetailDialog(ctx, entry, prof)
+                btnRow.addView(makeTinyLink(ctx, "Lihat/Edit", ACCENT_CYAN) {
+                    showConfigDetailDialog(ctx, entry, prof) {
+                        onSelectionChanged(WireGuardStore.getSelected(ctx))
+                        renderList()
+                    }
                 })
-                btnRow.addView(makeTinyLink(ctx, "Hapus", Color.parseColor("#F87171")) {
+                btnRow.addView(makeTinyLink(ctx, "Hapus", ACCENT_RED) {
                     WireGuardStore.remove(ctx, entry.id)
                     onSelectionChanged(WireGuardStore.getSelected(ctx))
                     renderList()
@@ -221,6 +244,25 @@ object WireGuardMenuDialogs {
                 card.addView(btnRow)
                 listContainer.addView(card)
             }
+        }
+
+        btnResetAll.setOnClickListener {
+            val count = WireGuardStore.list(ctx).size
+            if (count == 0) return@setOnClickListener
+            AlertDialog.Builder(ctx)
+                .setTitle("Reset Daftar WireGuard")
+                .setMessage("Hapus semua ($count) konfigurasi WireGuard & WARP yang tersimpan? Tindakan ini tidak dapat dibatalkan.")
+                .setNegativeButton("Batal", null)
+                .setPositiveButton("Hapus Semua") { _, _ ->
+                    WireGuardStore.clearAll(ctx)
+                    statusTxt.visibility = View.VISIBLE
+                    statusTxt.setTextColor(ACCENT_ORANGE)
+                    statusTxt.text = "Semua daftar konfigurasi telah dihapus."
+                    onSelectionChanged(null)
+                    renderList()
+                    Toast.makeText(ctx, "Semua konfigurasi dihapus", Toast.LENGTH_SHORT).show()
+                }
+                .show()
         }
 
         btnFetch.setOnClickListener {
@@ -243,7 +285,7 @@ object WireGuardMenuDialogs {
                     renderList()
                     onSelectionChanged(WireGuardStore.getSelected(ctx))
                 }.onFailure { err ->
-                    statusTxt.setTextColor(Color.parseColor("#F87171"))
+                    statusTxt.setTextColor(ACCENT_RED)
                     statusTxt.text = "Gagal fetch: ${err.message}"
                     AppLogger.error("WireGuard", "Gagal fetch GitHub: ${err.message}")
                 }
@@ -428,7 +470,7 @@ object WireGuardMenuDialogs {
                     onGenerated(saved)
                     Toast.makeText(ctx, "WARP berhasil dibuat & disimpan: ${r.profile.name}", Toast.LENGTH_LONG).show()
                 }.onFailure { err ->
-                    resultTxt.setTextColor(Color.parseColor("#F87171"))
+                    resultTxt.setTextColor(ACCENT_RED)
                     resultTxt.text = "Gagal generate WARP:\n${err.message}"
                     resultTxt.visibility = View.VISIBLE
                     AppLogger.error("WARP", "Gagal registrasi WARP: ${err.message}")
@@ -481,26 +523,64 @@ object WireGuardMenuDialogs {
             .show()
     }
 
-    private fun showConfigDetailDialog(ctx: Context, entry: WireGuardServerEntry, prof: WgProfile?) {
+    private fun showConfigDetailDialog(
+        ctx: Context,
+        entry: WireGuardServerEntry,
+        prof: WgProfile?,
+        onUpdated: () -> Unit
+    ) {
         val conf = prof?.toWgQuickConf(true) ?: entry.rawConfig
         val uri = prof?.toShareUri().orEmpty()
-        val tv = TextView(ctx).apply {
-            text = buildString {
-                append(conf)
-                if (uri.isNotBlank()) append("\n\n--- Share Link ---\n").append(uri)
-            }
-            setTextColor(TEXT_PRIMARY)
-            textSize = 11f
-            setTypeface(Typeface.MONOSPACE)
-            setTextIsSelectable(true)
-            setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 12))
+
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 8))
             setBackgroundColor(BG_CARD)
         }
+
+        val etConf = EditText(ctx).apply {
+            setText(conf)
+            setTextColor(TEXT_PRIMARY)
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.TOP or Gravity.START
+            minLines = 10
+            background = roundBg(BG_INPUT, 8f, BORDER_SUBTLE)
+            setPadding(dp(ctx, 10), dp(ctx, 10), dp(ctx, 10), dp(ctx, 10))
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        root.addView(etConf)
+
+        val copyRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(ctx, 8), 0, dp(ctx, 4))
+        }
+        copyRow.addView(makeActionBtn(ctx, "Salin .conf", ACCENT_CYAN).apply {
+            setOnClickListener { copyText(ctx, entry.name, etConf.text.toString()) }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) })
+
+        if (uri.isNotBlank()) {
+            copyRow.addView(makeActionBtn(ctx, "Salin URI", ACCENT_ORANGE).apply {
+                setOnClickListener { copyText(ctx, entry.name, uri) }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        root.addView(copyRow)
+
         AlertDialog.Builder(ctx)
             .setTitle(entry.name)
-            .setView(ScrollView(ctx).apply { addView(tv) })
-            .setPositiveButton("Salin .conf") { _, _ -> copyText(ctx, entry.name, conf) }
-            .setNeutralButton("Salin URI") { _, _ -> if (uri.isNotBlank()) copyText(ctx, entry.name, uri) }
+            .setView(ScrollView(ctx).apply { addView(root) })
+            .setPositiveButton("Simpan Edit") { _, _ ->
+                val newText = etConf.text.toString()
+                val (updated, err) = WireGuardStore.updateConfig(ctx, entry.id, newText)
+                if (updated != null) {
+                    Toast.makeText(ctx, "Konfigurasi diperbarui", Toast.LENGTH_SHORT).show()
+                    onUpdated()
+                } else {
+                    Toast.makeText(ctx, "Gagal menyimpan: $err", Toast.LENGTH_LONG).show()
+                }
+            }
             .setNegativeButton("Tutup", null)
             .show()
     }
