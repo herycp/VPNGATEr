@@ -237,30 +237,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         return (conn.ip.orEmpty().isNotBlank() && snapshot.serverIp == conn.ip) ||
             (conn.calculateHostName.isNotBlank() && snapshot.serverHost == conn.calculateHostName)
     }
-                    AltTunnelVpnService.STATE_CONNECTED -> {
-                        isConnecting = false
-                        setButtonState(R.drawable.selector_red_button, R.string.disconnect)
-                        binding.txtStatus.text = "Terhubung • $info"
-                        binding.txtCheckIp.visibility = View.VISIBLE
-                    }
-                    AltTunnelVpnService.STATE_ERROR -> {
-                        isConnecting = false
-                        setButtonState(R.drawable.selector_primary_button, R.string.retry_connect)
-                        binding.txtStatus.text = "Gagal: $info"
-                        hideStatsAndCheckIp()
-                    }
-                    AltTunnelVpnService.STATE_DISCONNECTED -> {
-                        if (!isSoftEtherConnected && !isSSTPConnected && !checkStatus()) {
-                            isConnecting = false
-                            setButtonState(R.drawable.selector_primary_button, R.string.connect_to_this_server)
-                            binding.txtStatus.setText(R.string.disconnected)
-                            hideStatsAndCheckIp()
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     private val startActivityIntentAltVpn: ActivityResultLauncher<Intent> =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -987,34 +963,6 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                         operatorText = operatorText,
                         tunnel = VpnEngineRouter.buildL2tpTunnel(cfg, log, protector)
                     )
-                }
-            }
-        }
-    }
-
-    private fun runBuiltInL2tpConnect() {
-        val conn = mVpnGateConnection ?: return
-        val cfg = buildAltConfig(conn, port = 1701, useUdp = true)
-        isConnecting = true
-        setButtonState(R.drawable.selector_apply_button, R.string.cancel)
-        binding.txtStatus.text = "L2TP/IPsec: menghubungkan ke ${cfg.host}..."
-
-        launchAltVpnWithPermission {
-            lifecycleScope.launch {
-                val rules = withContext(Dispatchers.IO) {
-                    TunnelConfigApplicator.resolveRules(
-                        context = applicationContext,
-                        serverIp = conn.ip.orEmpty(),
-                        countryCode = conn.countryShort.orEmpty(),
-                        dataUtil = dataUtil
-                    )
-                }
-                if (isFinishing || isDestroyed) return@launch
-                AltTunnelVpnService.start(
-                    ctx = this@DetailActivity,
-                    options = buildAltOptions("L2TP/IPsec", rules)
-                ) { protector, log ->
-                    VpnEngineRouter.buildL2tpTunnel(cfg, log, protector)
                 }
             }
         }

@@ -1157,7 +1157,7 @@ object AltTunnelStateHub {
     }
 
     internal fun markErrorOrClosed(sessionId: Long, reason: String, isError: Boolean) {
-        val snap: AltTunnelSnapshot?
+        val snap: AltTunnelSnapshot
         synchronized(lock) {
             val cur = currentSnapshot
             if (cur.sessionId != sessionId) return
