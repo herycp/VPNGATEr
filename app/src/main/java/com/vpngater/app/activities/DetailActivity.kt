@@ -783,6 +783,9 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         AltTunnelVpnService.addStateListener(altTunnelStateListener)
         AltTunnelStateHub.addStateListener(altHubStateListener)
         AltTunnelStateHub.addTrafficListener(altHubTrafficListener)
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            val displaySpeed = dataUtil.getBooleanSetting(DataUtil.SETTING_NOTIFY_SPEED, true)
             OpenVPNService.mDisplaySpeed = displaySpeed
             SoftEtherVpnService.mDisplaySpeed = displaySpeed
             SstpVpnService.mDisplaySpeed = displaySpeed
