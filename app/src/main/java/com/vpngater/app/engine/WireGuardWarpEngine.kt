@@ -85,6 +85,15 @@ data class WgProfile(
         return null
     }
 
+    fun primaryIpv6(): Inet6Address? {
+        for (cidr in addresses) {
+            val ipText = cidr.substringBefore('/').trim()
+            val addr = WgUriParser.parseIpLiteral(ipText)
+            if (addr is Inet6Address) return addr
+        }
+        return null
+    }
+
     fun validate(): String? {
         if (!WgUriParser.isValidKey(privateKey)) return "PrivateKey tidak valid (harus 32 byte Base64)."
         if (!WgUriParser.isValidKey(publicKey)) return "PublicKey peer tidak valid (harus 32 byte Base64)."
@@ -1110,6 +1119,7 @@ class PureKotlinWireGuardEngine(
         scheduler.scheduleWithFixedDelay({ timerTick(kaSec) }, 2L, 2L, TimeUnit.SECONDS)
 
         val localV4 = profile.primaryIpv4() ?: (InetAddress.getByName("172.16.0.2") as Inet4Address)
+        val localV6 = profile.primaryIpv6()
         val dnsAddrs = profile.dns.mapNotNull { WgUriParser.parseIpLiteral(it) }.ifEmpty {
             listOf(InetAddress.getByName("1.1.1.1"), InetAddress.getByName("1.0.0.1"))
         }
@@ -1117,10 +1127,15 @@ class PureKotlinWireGuardEngine(
         log.i("WG: TUNNEL UP! IP=${localV4.hostAddress}, MTU=${profile.effectiveMtu}")
         return NegotiatedInfo(
             localIPv4 = localV4,
+            remoteIPv4 = null,
+            localIPv6 = localV6,
             dnsServers = dnsAddrs,
-            auth = if (profile.reserved != null) "WARP/Noise_IKpsk2" else "Noise_IKpsk2",
+            mtu = profile.effectiveMtu,
+            serverAddress = ep.address,
+            sni = null,
             tlsProtocol = "ChaCha20-Poly1305/BLAKE2s",
-            serverAddress = ep.address
+            cipherSuite = "ChaCha20-Poly1305",
+            auth = if (profile.reserved != null) "WARP/Noise_IKpsk2" else "Noise_IKpsk2"
         )
     }
 
