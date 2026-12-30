@@ -44,7 +44,11 @@ import com.vpngater.app.databinding.ActivityDetailBinding
 import com.vpngater.app.dialog.MessageDialog
 import com.vpngater.app.dialog.VpnProtocolSelectionDialog
 import com.vpngater.app.engine.AltEngineConfig
+import com.vpngater.app.engine.AltTrafficSnapshot
 import com.vpngater.app.engine.AltTunnelOptions
+import com.vpngater.app.engine.AltTunnelPhase
+import com.vpngater.app.engine.AltTunnelSnapshot
+import com.vpngater.app.engine.AltTunnelStateHub
 import com.vpngater.app.engine.AltTunnelVpnService
 import com.vpngater.app.engine.EnginePrefs
 import com.vpngater.app.engine.OpenVpnEngineType
@@ -128,13 +132,111 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
 
     private val altTunnelStateListener = object : AltTunnelVpnService.Companion.StateListener {
         override fun onAltTunnelStateChanged(state: String, info: String) {
+            val phase = when (state) {
+                AltTunnelVpnService.STATE_CONNECTING -> AltTunnelPhase.CONNECTING
+                AltTunnelVpnService.STATE_CONNECTED -> AltTunnelPhase.CONNECTED
+                AltTunnelVpnService.STATE_ERROR -> AltTunnelPhase.ERROR
+                AltTunnelVpnService.STATE_DISCONNECTED -> AltTunnelPhase.DISCONNECTED
+                else -> return
+            }
+            AltTunnelStateHub.onServiceState(phase, info, AltTunnelVpnService.isRunning)
             runOnUiThread {
-                when (state) {
-                    AltTunnelVpnService.STATE_CONNECTING -> {
+                when (phase) {
+                    AltTunnelPhase.CONNECTING -> {
                         isConnecting = true
                         setButtonState(R.drawable.selector_apply_button, R.string.cancel)
                         binding.txtStatus.text = info
                     }
+                    AltTunnelPhase.CONNECTED -> {
+                        isConnecting = false
+                        syncWatchdog(true)
+                        val snap = AltTunnelStateHub.currentSnapshot
+                        val label = snap.engineLabel.ifBlank { "VPN" }
+                        setButtonState(R.drawable.selector_red_button, R.string.disconnect)
+                        binding.txtStatus.text = if (snap.assignedIp.isNotBlank()) {
+                            "Terhubung • $label (${snap.assignedIp})"
+                        } else {
+                            "Terhubung • $label ($info)"
+                        }
+                        binding.txtCheckIp.visibility = View.VISIBLE
+                    }
+                    AltTunnelPhase.ERROR -> {
+                        isConnecting = false
+                        syncWatchdog(false)
+                        setButtonState(R.drawable.selector_primary_button, R.string.retry_connect)
+                        binding.txtStatus.text = "Gagal: $info"
+                        hideStatsAndCheckIp()
+                    }
+                    AltTunnelPhase.DISCONNECTED -> {
+                        if (!isSoftEtherConnected && !isSSTPConnected && !checkStatus()) {
+                            isConnecting = false
+                            syncWatchdog(false)
+                            setButtonState(R.drawable.selector_primary_button, R.string.connect_to_this_server)
+                            binding.txtStatus.setText(R.string.disconnected)
+                            hideStatsAndCheckIp()
+                        }
+                    }
+                    AltTunnelPhase.NEGOTIATED -> Unit
+                }
+            }
+        }
+    }
+
+    private val altHubStateListener = object : AltTunnelStateHub.StateListener {
+        override fun onAltHubStateChanged(snapshot: AltTunnelSnapshot) {
+            if (!isAltForCurrentServer(snapshot)) return
+            when (snapshot.phase) {
+                AltTunnelPhase.CONNECTED -> {
+                    isConnecting = false
+                    setButtonState(R.drawable.selector_red_button, R.string.disconnect)
+                    binding.txtStatus.text = if (snapshot.assignedIp.isNotBlank()) {
+                        "Terhubung • ${snapshot.engineLabel} (${snapshot.assignedIp})"
+                    } else {
+                        "Terhubung • ${snapshot.engineLabel}"
+                    }
+                    binding.txtCheckIp.visibility = View.VISIBLE
+                }
+                AltTunnelPhase.CONNECTING, AltTunnelPhase.NEGOTIATED -> {
+                    isConnecting = true
+                    setButtonState(R.drawable.selector_apply_button, R.string.cancel)
+                    binding.txtStatus.text = if (snapshot.phase == AltTunnelPhase.NEGOTIATED) {
+                        "Membentuk interface tunnel ${snapshot.engineLabel}..."
+                    } else {
+                        "Menghubungkan ${snapshot.engineLabel}..."
+                    }
+                }
+                AltTunnelPhase.ERROR -> {
+                    isConnecting = false
+                    setButtonState(R.drawable.selector_primary_button, R.string.retry_connect)
+                    binding.txtStatus.text = "Gagal: ${snapshot.errorMessage.ifBlank { "koneksi terputus" }}"
+                    hideStatsAndCheckIp()
+                }
+                AltTunnelPhase.DISCONNECTED -> {
+                    if (!isSoftEtherConnected && !isSSTPConnected && !checkStatus()) {
+                        isConnecting = false
+                        setButtonState(R.drawable.selector_primary_button, R.string.connect_to_this_server)
+                        binding.txtStatus.setText(R.string.disconnected)
+                        hideStatsAndCheckIp()
+                    }
+                }
+            }
+        }
+    }
+
+    private val altHubTrafficListener = object : AltTunnelStateHub.TrafficListener {
+        override fun onAltHubTrafficUpdated(snapshot: AltTrafficSnapshot) {
+            val cur = AltTunnelStateHub.currentSnapshot
+            if (cur.isConnected && isAltForCurrentServer(cur)) {
+                renderTraffic(snapshot.inBytes, snapshot.inBps, snapshot.outBytes, snapshot.outBps)
+            }
+        }
+    }
+
+    private fun isAltForCurrentServer(snapshot: AltTunnelSnapshot): Boolean {
+        val conn = mVpnGateConnection ?: return false
+        return (conn.ip.orEmpty().isNotBlank() && snapshot.serverIp == conn.ip) ||
+            (conn.calculateHostName.isNotBlank() && snapshot.serverHost == conn.calculateHostName)
+    }
                     AltTunnelVpnService.STATE_CONNECTED -> {
                         isConnecting = false
                         setButtonState(R.drawable.selector_red_button, R.string.disconnect)
@@ -229,6 +331,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
     }
 
     private fun stopAltTunnelIfRunning() {
+        AltTunnelStateHub.markDisconnected()
         runCatching { AltTunnelVpnService.stop(this) }
     }
 
@@ -671,6 +774,17 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                     if (isSoftEtherConnected) renderSoftEtherTraffic(SoftEtherVpnService.currentTrafficSnapshot)
                 }
                 binding.txtCheckIp.visibility = View.VISIBLE
+            } else if (AltTunnelStateHub.currentSnapshot.isConnected && isAltForCurrentServer(AltTunnelStateHub.currentSnapshot)) {
+                val snap = AltTunnelStateHub.currentSnapshot
+                val t = AltTunnelStateHub.currentTraffic
+                setButtonState(R.drawable.selector_red_button, R.string.disconnect)
+                binding.txtStatus.text = if (snap.assignedIp.isNotBlank()) {
+                    "Terhubung • ${snap.engineLabel} (${snap.assignedIp})"
+                } else {
+                    "Terhubung • ${snap.engineLabel}"
+                }
+                renderTraffic(t.inBytes, t.inBps, t.outBytes, t.outBps)
+                binding.txtCheckIp.visibility = View.VISIBLE
             } else {
                 binding.txtNetStats.visibility = View.GONE
             }
@@ -691,8 +805,8 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         SoftEtherVpnService.addTrafficListener(softEtherTrafficListener)
         SstpVpnService.addTrafficListener(sstpTrafficListener)
         AltTunnelVpnService.addStateListener(altTunnelStateListener)
-        Handler(Looper.getMainLooper()).postDelayed({
-            val displaySpeed = dataUtil.getBooleanSetting(DataUtil.SETTING_NOTIFY_SPEED, true)
+        AltTunnelStateHub.addStateListener(altHubStateListener)
+        AltTunnelStateHub.addTrafficListener(altHubTrafficListener)
             OpenVPNService.mDisplaySpeed = displaySpeed
             SoftEtherVpnService.mDisplaySpeed = displaySpeed
             SstpVpnService.mDisplaySpeed = displaySpeed
@@ -710,6 +824,8 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             SoftEtherVpnService.removeTrafficListener(softEtherTrafficListener)
             SstpVpnService.removeTrafficListener(sstpTrafficListener)
             AltTunnelVpnService.removeStateListener(altTunnelStateListener)
+            AltTunnelStateHub.removeStateListener(altHubStateListener)
+            AltTunnelStateHub.removeTrafficListener(altHubTrafficListener)
             TotalTraffic.saveTotal(this)
             unbindService(mConnection)
         } catch (e: Exception) {
@@ -760,27 +876,117 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         } else {
             if (conn.tcpPort > 0) conn.tcpPort else 443
         }
+        val engineLabel = if (useUdp) "OpenVPN-Alt UDP" else "OpenVPN-Alt TCP"
+        val serverHost = conn.calculateHostName
+        val serverIp = conn.ip.orEmpty()
+        val countryLong = conn.countryLong.orEmpty()
+        val countryShort = conn.countryShort.orEmpty()
+        val pingText = conn.pingAsString.orEmpty()
+        val scoreText = conn.scoreAsString.orEmpty()
+        val operatorText = conn.operator.orEmpty()
+
         val cfg = buildAltConfig(conn, port = port, useUdp = useUdp, ovpnRaw = raw)
+        dataUtil.lastVPNConnection = conn
+        dataUtil.setBooleanSetting(DataUtil.LAST_CONNECT_USE_UDP, useUdp)
+        dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "openvpn_alt")
         isConnecting = true
         setButtonState(R.drawable.selector_apply_button, R.string.cancel)
-        binding.txtStatus.text = "OpenVPN-Alt: menghubungkan ke ${cfg.host}:$port..."
+        binding.txtStatus.text = "$engineLabel: menghubungkan ke ${cfg.host}:$port..."
 
         launchAltVpnWithPermission {
+            AltTunnelStateHub.markStarting(
+                engineLabel = engineLabel,
+                serverHost = serverHost,
+                serverIp = serverIp,
+                countryLong = countryLong,
+                countryShort = countryShort,
+                pingText = pingText,
+                scoreText = scoreText,
+                operatorText = operatorText
+            )
             lifecycleScope.launch {
                 val rules = withContext(Dispatchers.IO) {
                     TunnelConfigApplicator.resolveRules(
                         context = applicationContext,
-                        serverIp = conn.ip.orEmpty(),
-                        countryCode = conn.countryShort.orEmpty(),
+                        serverIp = serverIp,
+                        countryCode = countryShort,
                         dataUtil = dataUtil
                     )
                 }
                 if (isFinishing || isDestroyed) return@launch
                 AltTunnelVpnService.start(
                     ctx = this@DetailActivity,
-                    options = buildAltOptions("OpenVPN-Alt", rules)
+                    options = buildAltOptions(engineLabel, rules)
                 ) { protector, log ->
-                    factory(cfg, log, protector)
+                    AltTunnelStateHub.wrap(
+                        engineLabel = engineLabel,
+                        serverHost = serverHost,
+                        serverIp = serverIp,
+                        countryLong = countryLong,
+                        countryShort = countryShort,
+                        pingText = pingText,
+                        scoreText = scoreText,
+                        operatorText = operatorText,
+                        tunnel = factory(cfg, log, protector)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun runBuiltInL2tpConnect() {
+        val conn = mVpnGateConnection ?: return
+        val cfg = buildAltConfig(conn, port = 1701, useUdp = true)
+        val serverHost = conn.calculateHostName
+        val serverIp = conn.ip.orEmpty()
+        val countryLong = conn.countryLong.orEmpty()
+        val countryShort = conn.countryShort.orEmpty()
+        val pingText = conn.pingAsString.orEmpty()
+        val scoreText = conn.scoreAsString.orEmpty()
+        val operatorText = conn.operator.orEmpty()
+
+        dataUtil.lastVPNConnection = conn
+        dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "l2tp")
+        isConnecting = true
+        setButtonState(R.drawable.selector_apply_button, R.string.cancel)
+        binding.txtStatus.text = "L2TP/IPsec: menghubungkan ke ${cfg.host}..."
+
+        launchAltVpnWithPermission {
+            AltTunnelStateHub.markStarting(
+                engineLabel = "L2TP/IPsec",
+                serverHost = serverHost,
+                serverIp = serverIp,
+                countryLong = countryLong,
+                countryShort = countryShort,
+                pingText = pingText,
+                scoreText = scoreText,
+                operatorText = operatorText
+            )
+            lifecycleScope.launch {
+                val rules = withContext(Dispatchers.IO) {
+                    TunnelConfigApplicator.resolveRules(
+                        context = applicationContext,
+                        serverIp = serverIp,
+                        countryCode = countryShort,
+                        dataUtil = dataUtil
+                    )
+                }
+                if (isFinishing || isDestroyed) return@launch
+                AltTunnelVpnService.start(
+                    ctx = this@DetailActivity,
+                    options = buildAltOptions("L2TP/IPsec", rules)
+                ) { protector, log ->
+                    AltTunnelStateHub.wrap(
+                        engineLabel = "L2TP/IPsec",
+                        serverHost = serverHost,
+                        serverIp = serverIp,
+                        countryLong = countryLong,
+                        countryShort = countryShort,
+                        pingText = pingText,
+                        scoreText = scoreText,
+                        operatorText = operatorText,
+                        tunnel = VpnEngineRouter.buildL2tpTunnel(cfg, log, protector)
+                    )
                 }
             }
         }
@@ -840,7 +1046,7 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
             return
         }
 
-        if (AltTunnelVpnService.isRunning) {
+        if (AltTunnelVpnService.isRunning || AltTunnelStateHub.currentSnapshot.isActiveOrPending) {
             stopAltTunnelIfRunning()
             syncWatchdog(false)
             setButtonState(R.drawable.selector_primary_button, R.string.connect_to_this_server)
@@ -924,17 +1130,37 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
         val factory = VpnEngineRouter.altSstpFactory ?: return
         val sstpPort = if (conn.seTcpPort > 0) conn.seTcpPort else 443
         val cfg = buildAltConfig(conn, port = sstpPort)
+        val serverHost = conn.calculateHostName
+        val serverIp = conn.ip.orEmpty()
+        val countryLong = conn.countryLong.orEmpty()
+        val countryShort = conn.countryShort.orEmpty()
+        val pingText = conn.pingAsString.orEmpty()
+        val scoreText = conn.scoreAsString.orEmpty()
+        val operatorText = conn.operator.orEmpty()
+
+        dataUtil.lastVPNConnection = conn
+        dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "sstp_alt")
         isConnecting = true
         setButtonState(R.drawable.selector_apply_button, R.string.cancel)
         binding.txtStatus.text = "SSTP-Alt: menghubungkan ke ${cfg.host}:$sstpPort..."
 
         launchAltVpnWithPermission {
+            AltTunnelStateHub.markStarting(
+                engineLabel = "SSTP-Alt",
+                serverHost = serverHost,
+                serverIp = serverIp,
+                countryLong = countryLong,
+                countryShort = countryShort,
+                pingText = pingText,
+                scoreText = scoreText,
+                operatorText = operatorText
+            )
             lifecycleScope.launch {
                 val rules = withContext(Dispatchers.IO) {
                     TunnelConfigApplicator.resolveRules(
                         context = applicationContext,
-                        serverIp = conn.ip.orEmpty(),
-                        countryCode = conn.countryShort.orEmpty(),
+                        serverIp = serverIp,
+                        countryCode = countryShort,
                         dataUtil = dataUtil
                     )
                 }
@@ -943,7 +1169,17 @@ class DetailActivity : AppCompatActivity(), View.OnClickListener, VpnStatus.Stat
                     ctx = this@DetailActivity,
                     options = buildAltOptions("SSTP-Alt", rules)
                 ) { protector, log ->
-                    factory(cfg, log, protector)
+                    AltTunnelStateHub.wrap(
+                        engineLabel = "SSTP-Alt",
+                        serverHost = serverHost,
+                        serverIp = serverIp,
+                        countryLong = countryLong,
+                        countryShort = countryShort,
+                        pingText = pingText,
+                        scoreText = scoreText,
+                        operatorText = operatorText,
+                        tunnel = factory(cfg, log, protector)
+                    )
                 }
             }
         }

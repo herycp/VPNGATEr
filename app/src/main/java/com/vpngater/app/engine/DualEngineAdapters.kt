@@ -1,6 +1,8 @@
 package com.vpngater.app.engine
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -16,7 +18,11 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 // Fix: tambahkan AtomicInteger dan AtomicReference untuk mengganti @Volatile pada variabel lokal
@@ -812,4 +818,476 @@ object VpnEngineRouter {
     }
 
     fun activeL2tpChoice(ctx: Context): L2tpEngineType = L2tpEngineType.BUILTIN_IPSEC
+}
+
+/** Fase siklus hidup tunnel engine alternatif/built-in (in-memory, selalu DISCONNECTED saat app baru dibuka). */
+enum class AltTunnelPhase {
+    DISCONNECTED,
+    CONNECTING,
+    NEGOTIATED, // Handshake & IP selesai, menunggu interface tun / STATE_CONNECTED
+    CONNECTED,
+    ERROR
+}
+
+/** Snapshot trafik real-time untuk engine yang berjalan di atas AltTunnelVpnService. */
+data class AltTrafficSnapshot(
+    val inBytes: Long = 0L,
+    val outBytes: Long = 0L,
+    val inBps: Long = 0L,
+    val outBps: Long = 0L
+)
+
+/** Snapshot status & metadata koneksi aktif untuk dibagikan ke HomeFragment, DetailActivity, dan StatusFragment. */
+data class AltTunnelSnapshot(
+    val sessionId: Long = 0L,
+    val phase: AltTunnelPhase = AltTunnelPhase.DISCONNECTED,
+    val engineLabel: String = "",
+    val serverHost: String = "",
+    val serverIp: String = "",
+    val countryLong: String = "",
+    val countryShort: String = "",
+    val pingText: String = "",
+    val scoreText: String = "",
+    val operatorText: String = "",
+    val assignedIp: String = "",
+    val dnsServer: String = "",
+    val authInfo: String = "",
+    val tlsInfo: String = "",
+    val serviceInfo: String = "",
+    val errorMessage: String = "",
+    val connectedAtMs: Long = 0L
+) {
+    val isConnected: Boolean get() = phase == AltTunnelPhase.CONNECTED
+    val isNegotiated: Boolean get() = phase == AltTunnelPhase.NEGOTIATED
+    val isConnecting: Boolean
+        get() = phase == AltTunnelPhase.CONNECTING || phase == AltTunnelPhase.NEGOTIATED
+    val isActiveOrPending: Boolean
+        get() = phase == AltTunnelPhase.CONNECTING ||
+            phase == AltTunnelPhase.NEGOTIATED ||
+            phase == AltTunnelPhase.CONNECTED
+}
+
+/**
+ * Pusat sinkronisasi status & trafik lintas layar untuk semua engine di atas AltTunnelVpnService
+ * (OpenVPN-Alt TCP/UDP, SSTP-Alt, L2TP/IPsec, dan WireGuard).
+ *
+ * Seluruh state disimpan di memori proses (tidak di SharedPreferences) sehingga tidak akan pernah
+ * memicu status CONNECTED palsu saat aplikasi baru dibuka ulang.
+ */
+object AltTunnelStateHub {
+
+    interface StateListener {
+        fun onAltHubStateChanged(snapshot: AltTunnelSnapshot)
+    }
+
+    interface TrafficListener {
+        fun onAltHubTrafficUpdated(snapshot: AltTrafficSnapshot)
+    }
+
+    private val IPV4_REGEX = Regex("""\b(?:\d{1,3}\.){3}\d{1,3}\b""")
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val stateListeners = CopyOnWriteArrayList<StateListener>()
+    private val trafficListeners = CopyOnWriteArrayList<TrafficListener>()
+    private val lock = Any()
+
+    private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "alt-hub-stats").apply { isDaemon = true }
+    }
+
+    private var seqGen = 0L
+    private var lastStartReqMs = 0L
+    private var activeTunnel: IpTunnel? = null
+    private var trafficTask: ScheduledFuture<*>? = null
+    private var lastRx = 0L
+    private var lastTx = 0L
+    private var lastSampleMs = 0L
+
+    @Volatile
+    var currentSnapshot: AltTunnelSnapshot = AltTunnelSnapshot()
+        private set
+
+    @Volatile
+    var currentTraffic: AltTrafficSnapshot = AltTrafficSnapshot()
+        private set
+
+    /** Mendaftarkan listener dan langsung memutar ulang (replay) state terkini di main thread. */
+    fun addStateListener(listener: StateListener) {
+        if (!stateListeners.contains(listener)) {
+            stateListeners.add(listener)
+        }
+        val snap = currentSnapshot
+        mainHandler.post { listener.onAltHubStateChanged(snap) }
+    }
+
+    fun removeStateListener(listener: StateListener) {
+        stateListeners.remove(listener)
+    }
+
+    fun addTrafficListener(listener: TrafficListener) {
+        if (!trafficListeners.contains(listener)) {
+            trafficListeners.add(listener)
+        }
+        val snap = currentSnapshot
+        val traffic = currentTraffic
+        if (snap.isActiveOrPending) {
+            mainHandler.post { listener.onAltHubTrafficUpdated(traffic) }
+        }
+    }
+
+    fun removeTrafficListener(listener: TrafficListener) {
+        trafficListeners.remove(listener)
+    }
+
+    /** Dipanggil tepat sebelum AltTunnelVpnService.start(...) agar UI langsung masuk fase CONNECTING. */
+    fun markStarting(
+        engineLabel: String,
+        serverHost: String,
+        serverIp: String,
+        countryLong: String = "",
+        countryShort: String = "",
+        pingText: String = "",
+        scoreText: String = "",
+        operatorText: String = ""
+    ) {
+        val snap: AltTunnelSnapshot
+        synchronized(lock) {
+            stopTrafficLocked()
+            activeTunnel = null
+            lastStartReqMs = System.currentTimeMillis()
+            val sid = ++seqGen
+            snap = AltTunnelSnapshot(
+                sessionId = sid,
+                phase = AltTunnelPhase.CONNECTING,
+                engineLabel = engineLabel,
+                serverHost = serverHost,
+                serverIp = serverIp,
+                countryLong = countryLong,
+                countryShort = countryShort,
+                pingText = pingText,
+                scoreText = scoreText,
+                operatorText = operatorText
+            )
+            currentSnapshot = snap
+            currentTraffic = AltTrafficSnapshot()
+        }
+        dispatchState(snap)
+    }
+
+    /** Membungkus IpTunnel milik factory agar connect/disconnect/onClosed & rxBytes/txBytes dilaporkan otomatis. */
+    fun wrap(
+        engineLabel: String,
+        serverHost: String,
+        serverIp: String,
+        countryLong: String = "",
+        countryShort: String = "",
+        pingText: String = "",
+        scoreText: String = "",
+        operatorText: String = "",
+        tunnel: IpTunnel
+    ): IpTunnel {
+        val sid: Long
+        val snap: AltTunnelSnapshot
+        synchronized(lock) {
+            stopTrafficLocked()
+            lastStartReqMs = System.currentTimeMillis()
+            sid = ++seqGen
+            activeTunnel = tunnel
+            val prev = currentSnapshot
+            snap = AltTunnelSnapshot(
+                sessionId = sid,
+                phase = AltTunnelPhase.CONNECTING,
+                engineLabel = engineLabel.ifBlank { prev.engineLabel },
+                serverHost = serverHost.ifBlank { prev.serverHost },
+                serverIp = serverIp.ifBlank { prev.serverIp },
+                countryLong = countryLong.ifBlank { prev.countryLong },
+                countryShort = countryShort.ifBlank { prev.countryShort },
+                pingText = pingText.ifBlank { prev.pingText },
+                scoreText = scoreText.ifBlank { prev.scoreText },
+                operatorText = operatorText.ifBlank { prev.operatorText }
+            )
+            currentSnapshot = snap
+            currentTraffic = AltTrafficSnapshot()
+        }
+        dispatchState(snap)
+        return TrackedIpTunnel(sid, tunnel)
+    }
+
+    /** Dipanggil dari callback AltTunnelVpnService.StateListener untuk menyelaraskan fase dengan status service. */
+    fun onServiceState(phase: AltTunnelPhase, info: String, isServiceRunning: Boolean) {
+        val snapToEmit: AltTunnelSnapshot?
+        synchronized(lock) {
+            val cur = currentSnapshot
+            when (phase) {
+                AltTunnelPhase.CONNECTING -> {
+                    if (cur.phase == AltTunnelPhase.CONNECTED || cur.phase == AltTunnelPhase.NEGOTIATED) {
+                        snapToEmit = null
+                    } else {
+                        snapToEmit = cur.copy(
+                            phase = AltTunnelPhase.CONNECTING,
+                            serviceInfo = info,
+                            errorMessage = ""
+                        )
+                        currentSnapshot = snapToEmit
+                    }
+                }
+                AltTunnelPhase.CONNECTED -> {
+                    if (!cur.isActiveOrPending) {
+                        snapToEmit = null
+                    } else {
+                        val extractedIp = IPV4_REGEX.find(info)?.value.orEmpty()
+                        snapToEmit = cur.copy(
+                            phase = AltTunnelPhase.CONNECTED,
+                            assignedIp = cur.assignedIp.ifBlank { extractedIp },
+                            serviceInfo = info,
+                            errorMessage = "",
+                            connectedAtMs = if (cur.connectedAtMs > 0L) cur.connectedAtMs else System.currentTimeMillis()
+                        )
+                        currentSnapshot = snapToEmit
+                        startTrafficLocked()
+                    }
+                }
+                AltTunnelPhase.ERROR -> {
+                    stopTrafficLocked()
+                    activeTunnel = null
+                    snapToEmit = cur.copy(
+                        phase = AltTunnelPhase.ERROR,
+                        serviceInfo = info,
+                        errorMessage = info.ifBlank { "Koneksi gagal" },
+                        connectedAtMs = 0L
+                    )
+                    currentSnapshot = snapToEmit
+                }
+                AltTunnelPhase.DISCONNECTED -> {
+                    val ageMs = System.currentTimeMillis() - lastStartReqMs
+                    // Hindari event DISCONNECTED basi dari service lama saat sesi baru baru saja dimulai
+                    val protectNewSession = cur.phase == AltTunnelPhase.CONNECTING && ageMs < 600L
+                    if (isServiceRunning || protectNewSession || cur.phase == AltTunnelPhase.DISCONNECTED) {
+                        snapToEmit = null
+                    } else if (cur.phase == AltTunnelPhase.ERROR) {
+                        stopTrafficLocked()
+                        activeTunnel = null
+                        snapToEmit = null
+                    } else {
+                        stopTrafficLocked()
+                        activeTunnel = null
+                        snapToEmit = AltTunnelSnapshot(
+                            sessionId = ++seqGen,
+                            phase = AltTunnelPhase.DISCONNECTED,
+                            engineLabel = cur.engineLabel
+                        )
+                        currentSnapshot = snapToEmit
+                        currentTraffic = AltTrafficSnapshot()
+                    }
+                }
+                AltTunnelPhase.NEGOTIATED -> snapToEmit = null
+            }
+        }
+        if (snapToEmit != null) {
+            dispatchState(snapToEmit)
+        }
+    }
+
+    /** Mempromosikan fase NEGOTIATED -> CONNECTED segera setelah interface VPN OS aktif (mengatasi miss callback saat pindah tab). */
+    fun promoteConnectedIfNegotiated(sessionId: Long) {
+        val snapToEmit: AltTunnelSnapshot?
+        synchronized(lock) {
+            val cur = currentSnapshot
+            if (cur.sessionId != sessionId || cur.phase != AltTunnelPhase.NEGOTIATED) return
+            snapToEmit = cur.copy(
+                phase = AltTunnelPhase.CONNECTED,
+                connectedAtMs = if (cur.connectedAtMs > 0L) cur.connectedAtMs else System.currentTimeMillis()
+            )
+            currentSnapshot = snapToEmit
+            startTrafficLocked()
+        }
+        dispatchState(snapToEmit)
+    }
+
+    /** Reset eksplisit saat pengguna menekan Cancel / Disconnect atau berpindah ke engine native. */
+    fun markDisconnected() {
+        val snap: AltTunnelSnapshot
+        synchronized(lock) {
+            stopTrafficLocked()
+            activeTunnel = null
+            snap = AltTunnelSnapshot(
+                sessionId = ++seqGen,
+                phase = AltTunnelPhase.DISCONNECTED,
+                engineLabel = currentSnapshot.engineLabel
+            )
+            currentSnapshot = snap
+            currentTraffic = AltTrafficSnapshot()
+        }
+        dispatchState(snap)
+    }
+
+    internal fun markConnecting(sessionId: Long) {
+        val snap: AltTunnelSnapshot?
+        synchronized(lock) {
+            val cur = currentSnapshot
+            if (cur.sessionId != sessionId) return
+            snap = if (cur.phase == AltTunnelPhase.CONNECTING) null else cur.copy(phase = AltTunnelPhase.CONNECTING)
+            if (snap != null) currentSnapshot = snap
+        }
+        if (snap != null) dispatchState(snap)
+    }
+
+    internal fun markNegotiated(sessionId: Long, info: NegotiatedInfo, tunnel: IpTunnel) {
+        val snap: AltTunnelSnapshot
+        synchronized(lock) {
+            val cur = currentSnapshot
+            if (cur.sessionId != sessionId) return
+            activeTunnel = tunnel
+            snap = cur.copy(
+                phase = AltTunnelPhase.NEGOTIATED,
+                assignedIp = info.localIPv4?.hostAddress.orEmpty().ifBlank { cur.assignedIp },
+                serverIp = cur.serverIp.ifBlank { info.serverAddress?.hostAddress.orEmpty() },
+                dnsServer = info.dnsServers.firstOrNull()?.hostAddress.orEmpty(),
+                authInfo = info.auth,
+                tlsInfo = info.tlsProtocol,
+                errorMessage = ""
+            )
+            currentSnapshot = snap
+            startTrafficLocked()
+        }
+        dispatchState(snap)
+    }
+
+    internal fun markErrorOrClosed(sessionId: Long, reason: String, isError: Boolean) {
+        val snap: AltTunnelSnapshot?
+        synchronized(lock) {
+            val cur = currentSnapshot
+            if (cur.sessionId != sessionId) return
+            stopTrafficLocked()
+            activeTunnel = null
+            if (!isError && cur.phase == AltTunnelPhase.ERROR) {
+                return
+            }
+            snap = if (isError) {
+                cur.copy(
+                    phase = AltTunnelPhase.ERROR,
+                    errorMessage = reason.ifBlank { "Koneksi terputus" },
+                    connectedAtMs = 0L
+                )
+            } else {
+                AltTunnelSnapshot(
+                    sessionId = cur.sessionId,
+                    phase = AltTunnelPhase.DISCONNECTED,
+                    engineLabel = cur.engineLabel
+                )
+            }
+            currentSnapshot = snap
+            if (!isError) currentTraffic = AltTrafficSnapshot()
+        }
+        dispatchState(snap)
+    }
+
+    private fun startTrafficLocked() {
+        if (trafficTask != null && !trafficTask!!.isDone) return
+        lastRx = activeTunnel?.rxBytes?.get()?.coerceAtLeast(0L) ?: 0L
+        lastTx = activeTunnel?.txBytes?.get()?.coerceAtLeast(0L) ?: 0L
+        lastSampleMs = System.currentTimeMillis()
+        trafficTask = scheduler.scheduleAtFixedRate(
+            { runCatching { sampleTraffic() } },
+            1000L,
+            1000L,
+            TimeUnit.MILLISECONDS
+        )
+    }
+
+    private fun stopTrafficLocked() {
+        trafficTask?.cancel(false)
+        trafficTask = null
+        lastRx = 0L
+        lastTx = 0L
+        lastSampleMs = 0L
+    }
+
+    private fun sampleTraffic() {
+        val tSnap: AltTrafficSnapshot
+        synchronized(lock) {
+            val t = activeTunnel ?: run {
+                stopTrafficLocked()
+                return
+            }
+            val cur = currentSnapshot
+            if (!cur.isActiveOrPending || t.isClosed) {
+                stopTrafficLocked()
+                return
+            }
+            val rx = t.rxBytes.get().coerceAtLeast(0L)
+            val tx = t.txBytes.get().coerceAtLeast(0L)
+            val now = System.currentTimeMillis()
+            val dt = if (lastSampleMs == 0L) 1000L else (now - lastSampleMs).coerceAtLeast(1L)
+            val inBps = if (lastSampleMs > 0L && rx >= lastRx) (rx - lastRx) * 1000L / dt else 0L
+            val outBps = if (lastSampleMs > 0L && tx >= lastTx) (tx - lastTx) * 1000L / dt else 0L
+            lastRx = rx
+            lastTx = tx
+            lastSampleMs = now
+            tSnap = AltTrafficSnapshot(rx, tx, inBps, outBps)
+            currentTraffic = tSnap
+        }
+        dispatchTraffic(tSnap)
+    }
+
+    private fun dispatchState(snapshot: AltTunnelSnapshot) {
+        if (stateListeners.isEmpty()) return
+        mainHandler.post {
+            for (l in stateListeners) {
+                runCatching { l.onAltHubStateChanged(snapshot) }
+            }
+        }
+    }
+
+    private fun dispatchTraffic(snapshot: AltTrafficSnapshot) {
+        if (trafficListeners.isEmpty()) return
+        mainHandler.post {
+            for (l in trafficListeners) {
+                runCatching { l.onAltHubTrafficUpdated(snapshot) }
+            }
+        }
+    }
+}
+
+/** Pembungkus transparan IpTunnel menggunakan delegasi Kotlin agar semua method engine tetap berjalan normal. */
+private class TrackedIpTunnel(
+    private val sessionId: Long,
+    private val delegate: IpTunnel
+) : IpTunnel by delegate {
+
+    @Volatile
+    private var externalOnClosed: ((String, Boolean) -> Unit)? = null
+
+    init {
+        delegate.onClosed = { reason, isError ->
+            AltTunnelStateHub.markErrorOrClosed(sessionId, reason, isError)
+            externalOnClosed?.invoke(reason, isError)
+        }
+    }
+
+    override var onClosed: ((String, Boolean) -> Unit)?
+        get() = externalOnClosed
+        set(value) {
+            externalOnClosed = value
+            delegate.onClosed = { reason, isError ->
+                AltTunnelStateHub.markErrorOrClosed(sessionId, reason, isError)
+                externalOnClosed?.invoke(reason, isError)
+            }
+        }
+
+    override fun connect(): NegotiatedInfo {
+        AltTunnelStateHub.markConnecting(sessionId)
+        return try {
+            val info = delegate.connect()
+            AltTunnelStateHub.markNegotiated(sessionId, info, delegate)
+            info
+        } catch (e: Exception) {
+            AltTunnelStateHub.markErrorOrClosed(sessionId, e.message ?: "Koneksi gagal", isError = true)
+            throw e
+        }
+    }
+
+    override fun disconnect() {
+        AltTunnelStateHub.markErrorOrClosed(sessionId, "Disconnected by user", isError = false)
+        delegate.disconnect()
+    }
 }
