@@ -63,7 +63,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private var sessionGeneration: Long = 0L
     private var ipLookupJob: Job? = null
     private var vpnCallbackRegistered = false
-
+    private var lastKnownSystemVpnActive = false
     private data class RouteArgs(
         val x1: Float,
         val y1: Float,
@@ -102,24 +102,9 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             if (!isAdded || _binding == null) return
             activity?.runOnUiThread {
                 if (!isAdded || _binding == null) return@runOnUiThread
-                refreshConnectionSummary()
-            }
-        }
-    }
-
-    private val softEtherStateListener = object : SoftEtherVpnService.StateListener {
-        override fun onSoftEtherStateChanged(state: String, assignedIp: String) {
-            if (!isAdded || _binding == null) return
-            when (state) {
-                SoftEtherVpnService.STATE_CONNECTED -> {
-                    isSoftEtherConnected = true
-                    softEtherAssignedIp = assignedIp
-                    updateConnectedUi("CONNECTED • SoftEther", assignedIp)
-                }
-                SoftEtherVpnService.STATE_DISCONNECTED,
-                SoftEtherVpnService.STATE_ERROR -> {
-                    isSoftEtherConnected = false
-                    softEtherAssignedIp = ""
+                val nowActive = isSystemVpnActive()
+                if (nowActive != lastKnownSystemVpnActive) {
+                    lastKnownSystemVpnActive = nowActive
                     refreshConnectionSummary()
                 }
             }
@@ -315,6 +300,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private fun refreshConnectionSummary() {
         val b = _binding ?: return
         val systemVpnActive = isSystemVpnActive()
+        lastKnownSystemVpnActive = systemVpnActive
 
         isOpenVpnConnected = try {
             VpnStatus.isVPNActive() && systemVpnActive
@@ -385,9 +371,9 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val rawCountryCode = if (isWireGuard) "" else lastConn?.countryShort?.trim().orEmpty()
         val hasKnownServerCountry = rawCountryCode.isNotEmpty() && !rawCountryCode.equals("UNKNOWN", true)
 
-        val country = when {
+        val country: String = when {
             isWireGuard -> "Mendeteksi lokasi exit..."
-            lastConn?.countryLong?.isNotBlank() == true -> lastConn.countryLong
+            !lastConn?.countryLong.isNullOrBlank() -> lastConn?.countryLong.orEmpty()
             hasKnownServerCountry -> Locale("", normalizeCountryCode(rawCountryCode)).displayCountry
             else -> "Mendeteksi lokasi..."
         }
@@ -597,10 +583,20 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                     b.txtClientIp?.text = "Local IP: $localIp • Exit IP: $exitIp"
                     b.txtClientIsp?.text = formatLocalAndExitIsp(localIsp, exitIsp)
 
-                    val resolvedCode = primary?.countryCode?.takeIf { it.isNotBlank() }
-                        ?: if (!isWireGuard) dataUtil.lastVPNConnection?.countryShort?.takeIf { it.isNotBlank() } else null
-                    if (resolvedCode != null) {
-                        val exitCode = normalizeCountryCode(resolvedCode)
+                    val apiCode = primary?.countryCode?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotBlank() }
+                    val serverCode = dataUtil.lastVPNConnection?.countryShort?.trim()?.uppercase(Locale.US)
+                        ?.takeIf { it.isNotBlank() && !it.equals("UNKNOWN", true) }
+
+                    // Untuk koneksi non-WireGuard yang sudah punya negara server, jangan timpa kembali ke ID oleh hasil lookup API
+                    if (isWireGuard) {
+                        if (apiCode != null) {
+                            val exitCode = normalizeCountryCode(apiCode)
+                            val exitName = Locale("", exitCode).displayCountry.ifBlank { exitCode }
+                            bindCircularFlag(exitCode, exitName)
+                            updateRouteMap("ID", exitCode, "ID", exitCode, active = true)
+                        }
+                    } else if (serverCode == null && apiCode != null && apiCode != "ID") {
+                        val exitCode = normalizeCountryCode(apiCode)
                         val exitName = Locale("", exitCode).displayCountry.ifBlank { exitCode }
                         bindCircularFlag(exitCode, exitName)
                         updateRouteMap("ID", exitCode, "ID", exitCode, active = true)
