@@ -64,7 +64,7 @@ jobs:
             cd ..
           fi
 
-          # 2. Samakan NOTIFICATION_ID ke 9402 di ketiga submodule agar hanya 1 notifikasi
+          # 2. Samakan NOTIFICATION_ID ke 9402 di ketiga submodule & cegah overwrite notif custom
           python3 - << 'EOF'
           import pathlib, re
 
@@ -83,28 +83,31 @@ jobs:
               else:
                   print(f"[NO-CHANGE] {path}")
 
-          # SoftEtherClient -> samakan ID ke 9402 & matikan overwrite trafik
+          # A. SoftEtherClient (sudah aman -> 1 notif)
           for f in pathlib.Path("SoftEtherClient").rglob("SoftEtherVpnService.kt"):
               patch_file(f, [
                   (r'private\s+const\s+val\s+NOTIFICATION_ID\s*=\s*\d+', 'private const val NOTIFICATION_ID = 9402'),
                   (r'if\s*\(\s*(!isPaused\s*&&\s*)?currentState\s*==\s*STATE_CONNECTED\s*&&\s*mDisplaySpeed\s*\)\s*\{\s*updateNotification\(formatTrafficSnapshot\(snapshot\)\)\s*\}', '// UnifiedVpnNotificationManager handles live traffic notification'),
               ])
 
-          # vpnLib (OpenVPN) -> samakan ID notifikasi foreground ke 9402
+          # B. vpnLib (OpenVPN) -> samakan ID ke 9402 & hentikan overwrite dari notify() bawaan
           for f in pathlib.Path("vpnLib").rglob("OpenVPNService.java"):
               patch_file(f, [
                   (r'private\s+static\s+final\s+int\s+OPENVPN_STATUS\s*=\s*\d+\s*;', 'private static final int OPENVPN_STATUS = 9402;'),
                   (r'startForeground\(\s*notificationId\s*,', 'startForeground(9402,'),
-                  (r'mNotificationManager\.notify\(\s*notificationId\s*,', 'mNotificationManager.notify(9402,'),
+                  (r'mNotificationManager\.notify\(\s*[^,]+,\s*[^)]+\)\s*;', '// UnifiedVpnNotificationManager owns notif 9402'),
               ])
 
-          # sstpClient (MS-SSTP) -> samakan ID notifikasi ke 9402
-          for f in pathlib.Path("sstpClient").rglob("SstpVpnService.kt"):
-              patch_file(f, [
-                  (r'NOTIFICATION_ID_CONNECTED\s*=\s*\d+', 'NOTIFICATION_ID_CONNECTED = 9402'),
-                  (r'NOTIFICATION_ID_CONNECTING\s*=\s*\d+', 'NOTIFICATION_ID_CONNECTING = 9402'),
-                  (r'startForeground\(\s*\d+\s*,', 'startForeground(9402,'),
-              ])
+          # C. sstpClient (MS-SSTP) -> pindai semua .kt untuk menyamakan ID notifikasi ke 9402
+          for f in pathlib.Path("sstpClient").rglob("*.kt"):
+              text = f.read_text(encoding="utf-8", errors="ignore")
+              if "startForeground(" in text or "NOTIFICATION_ID" in text or "notificationManager.notify(" in text or ".notify(" in text:
+                  patch_file(f, [
+                      (r'(const\s+val\s+[A-Z0-9_]*NOTIFICATION_ID[A-Z0-9_]*\s*=\s*)\d+', r'\g<1>9402'),
+                      (r'(val\s+[A-Z0-9_]*NOTIFICATION_ID[A-Z0-9_]*\s*=\s*)\d+', r'\g<1>9402'),
+                      (r'startForeground\(\s*[^,\)]+,', 'startForeground(9402,'),
+                      (r'(notificationManager|nm)\.notify\(\s*[^,\)]+,', r'\1.notify(9402,'),
+                  ])
           EOF
 
       - name: 3. Setup JDK 21

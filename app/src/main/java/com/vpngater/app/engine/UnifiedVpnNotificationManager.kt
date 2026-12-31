@@ -204,6 +204,7 @@ object UnifiedVpnNotificationManager {
 
         val speedLine = "↓ ${formatBytes(rxSpeedBps)}/s   ↑ ${formatBytes(txSpeedBps)}/s"
         val dataLine = "Data: ↓ ${formatBytes(sessionRxBytes)}   ↑ ${formatBytes(sessionTxBytes)}"
+        val displayType = connectionType.ifBlank { "VPN" }
 
         val (titleText, minSubText, dotColor) = when (currentState) {
             UnifiedVpnState.CONNECTED -> Triple(
@@ -212,8 +213,8 @@ object UnifiedVpnNotificationManager {
                 Color.parseColor("#34D399")
             )
             UnifiedVpnState.PAUSED -> Triple(
-                "VPNGATEr • Dijeda (Tanpa VPN)",
-                "Sesi tetap aktif • ketuk Play untuk lanjut",
+                "VPNGATEr • Dijeda",
+                "Tanpa VPN • ketuk Play untuk lanjut",
                 Color.parseColor("#F59E0B")
             )
             UnifiedVpnState.RECONNECTING -> Triple(
@@ -222,8 +223,8 @@ object UnifiedVpnNotificationManager {
                 Color.parseColor("#EF4444")
             )
             UnifiedVpnState.CONNECTING -> Triple(
-                "VPNGATEr • Menghubungkan...",
-                statusNote.ifBlank { "Menyiapkan tunnel $connectionType..." },
+                "VPNGATEr • Menghubungkan",
+                statusNote.ifBlank { "Menyiapkan tunnel $displayType..." },
                 Color.parseColor("#FBBF24")
             )
             UnifiedVpnState.DISCONNECTED -> Triple(
@@ -239,6 +240,7 @@ object UnifiedVpnNotificationManager {
         val minView = RemoteViews(context.packageName, R.layout.layout_notif_vpn_min).apply {
             setImageViewBitmap(R.id.imgNotifMinGraph, minGraph)
             setTextViewText(R.id.txtNotifMinTitle, titleText)
+            setTextViewText(R.id.txtNotifMinType, displayType)
             setTextViewText(R.id.txtNotifMinSub, minSubText)
             setTextColor(R.id.txtNotifMinBadge, dotColor)
         }
@@ -246,7 +248,7 @@ object UnifiedVpnNotificationManager {
         val maxView = RemoteViews(context.packageName, R.layout.layout_notif_vpn_max).apply {
             setImageViewBitmap(R.id.imgNotifMaxGraph, maxGraph)
             setTextViewText(R.id.txtNotifMaxTitle, titleText)
-            setTextViewText(R.id.txtNotifMaxType, connectionType.ifBlank { "VPN" })
+            setTextViewText(R.id.txtNotifMaxType, displayType)
             setTextViewText(
                 R.id.txtNotifMaxSpeed,
                 if (currentState == UnifiedVpnState.RECONNECTING) {
