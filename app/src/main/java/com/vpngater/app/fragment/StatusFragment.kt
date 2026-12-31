@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.telephony.TelephonyManager
+import android.text.TextUtils
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -51,6 +52,7 @@ import vn.unlimit.softether.SoftEtherVpnService
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.URL
+import java.text.NumberFormat
 import java.util.Locale
 
 class StatusFragment : Fragment(),
@@ -68,6 +70,10 @@ class StatusFragment : Fragment(),
     private var isMapLoaded = false
     private var pendingRouteArgs: RouteArgs? = null
     private var currentCheckIpUrl = "https://ipwho.is/"
+
+    // Toggle expand/collapse untuk nama ISP panjang
+    private var isServerIspExpanded = false
+    private var isClientIspExpanded = false
 
     // State per-engine milik VPNGATEr sendiri
     private var isOpenVpnConnected = false
@@ -275,6 +281,18 @@ class StatusFragment : Fragment(),
             loadUrl("file:///android_asset/world_route_map.html")
         }
 
+        // Toggle nama ISP server: default 1 baris + elipsis, ketuk untuk tampil penuh
+        binding.txtServerIsp.setOnClickListener {
+            isServerIspExpanded = !isServerIspExpanded
+            applyServerIspExpansion()
+        }
+
+        // Toggle nama ISP client: default 2 baris, ketuk untuk tampil penuh
+        binding.txtClientIsp.setOnClickListener {
+            isClientIspExpanded = !isClientIspExpanded
+            applyClientIspExpansion()
+        }
+
         binding.btnCheckIp.setOnClickListener {
             runCatching {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentCheckIpUrl)))
@@ -298,8 +316,32 @@ class StatusFragment : Fragment(),
             copyTunnelInfoToClipboard()
         }
 
+        applyServerIspExpansion()
+        applyClientIspExpansion()
         syncSstpStateFromPrefs()
         refreshConnectionSummary(forceIpRefresh = true)
+    }
+
+    private fun applyServerIspExpansion() {
+        val tv = _binding?.txtServerIsp ?: return
+        if (isServerIspExpanded) {
+            tv.maxLines = 6
+            tv.ellipsize = null
+        } else {
+            tv.maxLines = 1
+            tv.ellipsize = TextUtils.TruncateAt.END
+        }
+    }
+
+    private fun applyClientIspExpansion() {
+        val tv = _binding?.txtClientIsp ?: return
+        if (isClientIspExpanded) {
+            tv.maxLines = 6
+            tv.ellipsize = null
+        } else {
+            tv.maxLines = 2
+            tv.ellipsize = TextUtils.TruncateAt.END
+        }
     }
 
     override fun onResume() {
@@ -645,6 +687,7 @@ class StatusFragment : Fragment(),
                 b.txtClientIsp.text = formatLocalAndExitIsp(localIsp, "Memeriksa...")
 
                 updateTunnelInfoCard(meta, localIp, exitIp = "-")
+                updateServerDetailsCards(meta)
                 currentCheckIpUrl = if (meta.isWireGuard) "https://ipinfo.io/" else "https://ipleak.net/"
 
                 val pinLabel = buildRoutePinLabel(meta, flagCode)
@@ -678,6 +721,7 @@ class StatusFragment : Fragment(),
                 b.txtServerIsp.text = "ISP: Menghubungkan..."
                 b.txtPingScore.text = "Ping: ${meta.pingText} • Score: ${meta.scoreText}"
                 updateTunnelInfoCard(meta, localIp, exitIp = "Menghubungkan...")
+                updateServerDetailsCards(meta)
                 updateRouteMap(localCode, flagCode, localCode, "Menghubungkan", active = false)
             }
 
@@ -701,6 +745,7 @@ class StatusFragment : Fragment(),
                 b.txtClientIp.text = "Local IP: $localIp"
                 b.txtClientIsp.text = "Local ISP: $localIsp"
                 resetTunnelInfoCard(localIp, upstreamNote = "Interface TRANSPORT_VPN eksternal")
+                resetServerDetailsCards()
                 updateRouteMap(localCode, localCode, localCode, "VPN Lain", active = false)
                 fetchPublicIpInfo(expectOwnVpn = false, isWireGuard = false, meta = null)
             }
@@ -725,10 +770,139 @@ class StatusFragment : Fragment(),
                 b.txtClientIp.text = "Local IP: $localIp"
                 b.txtClientIsp.text = "Local ISP: $localIsp"
                 resetTunnelInfoCard(localIp, upstreamNote = "Tidak digunakan")
+                resetServerDetailsCards()
                 updateRouteMap(localCode, localCode, localCode, "Local", active = false)
                 fetchPublicIpInfo(expectOwnVpn = false, isWireGuard = false, meta = null)
             }
         }
+    }
+
+    // --- Helper Refleksi Aman untuk Detail Server ---
+
+    private fun readConnRaw(target: Any?, vararg names: String): Any? {
+        if (target == null) return null
+        val cls = target.javaClass
+        for (name in names) {
+            val getterSuffix = name.replaceFirstChar { it.uppercase(Locale.US) }
+            runCatching {
+                val m = cls.getMethod("get$getterSuffix")
+                val v = m.invoke(target)
+                if (v != null && v.toString().isNotBlank()) return v
+            }
+            runCatching {
+                val m = cls.getMethod(name)
+                val v = m.invoke(target)
+                if (v != null && v.toString().isNotBlank()) return v
+            }
+            runCatching {
+                val f = cls.getDeclaredField(name)
+                f.isAccessible = true
+                val v = f.get(target)
+                if (v != null && v.toString().isNotBlank()) return v
+            }
+        }
+        return null
+    }
+
+    private fun readConnString(target: Any?, vararg names: String): String {
+        val raw = readConnRaw(target, *names)?.toString()?.trim().orEmpty()
+        return if (raw.equals("null", true)) "" else raw
+    }
+
+    private fun formatServerSpeed(conn: Any?): String {
+        val str = readConnString(conn, "speedAsString", "calculateSpeed", "speedText")
+        if (str.isNotBlank()) return str
+        val raw = readConnRaw(conn, "speed", "speedBps")
+        val num = when (raw) {
+            is Number -> raw.toDouble()
+            is String -> raw.toDoubleOrNull()
+            else -> null
+        } ?: return "-"
+        val mbps = if (num > 1_000_000.0) num / 1_000_000.0 else num
+        return String.format(Locale.US, "%,.3f Mb/s", mbps)
+    }
+
+    private fun formatServerUptime(conn: Any?): String {
+        val str = readConnString(conn, "uptimeAsString", "calculateUpTime", "uptimeText")
+        if (str.isNotBlank()) return str
+        val raw = readConnRaw(conn, "uptime", "upTime")
+        val num = when (raw) {
+            is Number -> raw.toLong()
+            is String -> raw.toLongOrNull()
+            else -> null
+        } ?: return "-"
+        val hours = if (num > 100_000L) num / 3_600_000L else num
+        return "${NumberFormat.getNumberInstance(Locale.US).format(hours)} hours"
+    }
+
+    private fun formatPortLabel(raw: String, fallback: String): String {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.isBlank() || trimmed == "0" || trimmed == "-1" -> fallback
+            trimmed.startsWith("Port", true) -> trimmed
+            else -> "Port $trimmed"
+        }
+    }
+
+    private fun updateServerDetailsCards(meta: SessionMeta) {
+        val b = _binding ?: return
+        val conn = if (meta.isWireGuard) null else dataUtil.lastVPNConnection
+
+        // 1. Strip Metrik: Speed | Ping | Uptime
+        b.txtMetricSpeed?.text = formatServerSpeed(conn)
+        val pingRaw = meta.pingText.trim()
+        b.txtMetricPing?.text = when {
+            pingRaw.isBlank() || pingRaw == "-" -> "-"
+            pingRaw.endsWith("ms", true) -> pingRaw
+            else -> "$pingRaw ms"
+        }
+        b.txtMetricUptime?.text = formatServerUptime(conn)
+
+        // 2. Protokol & Port Jaringan
+        val tcpPort = readConnString(conn, "tcpPort", "sslPort")
+        val udpPort = readConnString(conn, "udpPort")
+        val ovpnTcpPort = readConnString(conn, "openVpnTcpPort", "ovpnTcpPort", "tcpPort")
+        val sstpPort = readConnString(conn, "sstpPort", "tcpPort")
+        val l2tpText = readConnString(conn, "l2tpSupport", "l2tpText").ifBlank {
+            if (conn != null) "Built-in L2TP/IPsec (Pure Kotlin)" else "-"
+        }
+        val defaultPort = if (conn != null) "Port 443" else "-"
+        b.txtProtoSeTcp?.text = formatPortLabel(tcpPort, defaultPort)
+        b.txtProtoSeUdp?.text = formatPortLabel(udpPort, defaultPort)
+        b.txtProtoOvpnTcp?.text = formatPortLabel(ovpnTcpPort, defaultPort)
+        b.txtProtoSstp?.text = formatPortLabel(sstpPort, defaultPort)
+        b.txtProtoL2tp?.text = l2tpText
+
+        // 3. Informasi & Beban Server
+        val sessionStr = readConnString(conn, "numVpnSessions", "numSession", "sessions", "sessionAsString").ifBlank { "-" }
+        val totalUserStr = readConnString(conn, "totalUsers", "totalUser", "numTotalUsers").ifBlank { "-" }
+        val totalTrafficStr = readConnString(conn, "totalTrafficAsString", "calculateTotalTraffic", "totalTraffic").ifBlank { "-" }
+        val logTypeStr = readConnString(conn, "logType", "message").ifBlank { "-" }
+
+        b.txtLoadSession?.text = sessionStr
+        b.txtLoadTotalUser?.text = totalUserStr
+        b.txtLoadTotalTraffic?.text = totalTrafficStr
+        b.txtLoadScore?.text = meta.scoreText.ifBlank { "-" }
+        b.txtLoadLogType?.text = logTypeStr
+        b.txtLoadOwner?.text = meta.serverIsp.ifBlank { "-" }
+    }
+
+    private fun resetServerDetailsCards() {
+        val b = _binding ?: return
+        b.txtMetricSpeed?.text = "-"
+        b.txtMetricPing?.text = "-"
+        b.txtMetricUptime?.text = "-"
+        b.txtProtoSeTcp?.text = "-"
+        b.txtProtoSeUdp?.text = "-"
+        b.txtProtoOvpnTcp?.text = "-"
+        b.txtProtoSstp?.text = "-"
+        b.txtProtoL2tp?.text = "-"
+        b.txtLoadSession?.text = "-"
+        b.txtLoadTotalUser?.text = "-"
+        b.txtLoadTotalTraffic?.text = "-"
+        b.txtLoadScore?.text = "-"
+        b.txtLoadLogType?.text = "-"
+        b.txtLoadOwner?.text = "-"
     }
 
     private fun buildRoutePinLabel(meta: SessionMeta, exitCode: String): String {
@@ -1218,8 +1392,6 @@ class StatusFragment : Fragment(),
                             ?.let { normalizeCountryCode(it) }
                             ?.takeIf { it != "ZZ" }
 
-                        // Jangan timpa bendera & peta server ke negara lokal (ID)
-                        // jika server non-WireGuard sudah punya kode negara valid.
                         val exitCode = when {
                             !isWireGuard && meta.countryCode != "ZZ" && (apiCode == null || apiCode == localCode) -> {
                                 meta.countryCode
