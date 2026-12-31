@@ -47,15 +47,65 @@ jobs:
           git config --file=.gitmodules submodule.SoftEtherClient.url https://github.com/hoang-rio/SoftEther-Android-Module.git
           git submodule sync --recursive
           git submodule update --init --recursive --depth 1
-    
-      - name: 2.1 Apply Submodule Patches
 
+      - name: 2.1 Apply Submodule Patches & Unify Notification IDs (9402)
         run: |
+          set -e
+
+          # 1. Terapkan patch Pause/Resume SoftEther (jika file patch ada di repo)
           if [ -f "patches/softether-pause.patch" ] && [ -d "SoftEtherClient" ]; then
             cd SoftEtherClient
-            git apply --check ../patches/softether-pause.patch && git apply ../patches/softether-pause.patch || echo "Patch sudah terpasang / dilewati"
+            if git apply --check ../patches/softether-pause.patch 2>/dev/null; then
+              git apply ../patches/softether-pause.patch
+              echo "[PATCHED] patches/softether-pause.patch berhasil diterapkan"
+            else
+              echo "[SKIP] patches/softether-pause.patch sudah terpasang atau tidak cocok"
+            fi
             cd ..
           fi
+
+          # 2. Samakan NOTIFICATION_ID ke 9402 di ketiga submodule agar hanya 1 notifikasi
+          python3 - << 'EOF'
+          import pathlib, re
+
+          def patch_file(path, replacements):
+              p = pathlib.Path(path)
+              if not p.exists():
+                  print(f"[SKIP] {path} tidak ditemukan")
+                  return
+              text = p.read_text(encoding="utf-8", errors="ignore")
+              orig = text
+              for pattern, repl in replacements:
+                  text = re.sub(pattern, repl, text)
+              if text != orig:
+                  p.write_text(text, encoding="utf-8")
+                  print(f"[PATCHED] {path}")
+              else:
+                  print(f"[NO-CHANGE] {path}")
+
+          # SoftEtherClient -> samakan ID ke 9402 & matikan overwrite trafik
+          for f in pathlib.Path("SoftEtherClient").rglob("SoftEtherVpnService.kt"):
+              patch_file(f, [
+                  (r'private\s+const\s+val\s+NOTIFICATION_ID\s*=\s*\d+', 'private const val NOTIFICATION_ID = 9402'),
+                  (r'if\s*\(\s*(!isPaused\s*&&\s*)?currentState\s*==\s*STATE_CONNECTED\s*&&\s*mDisplaySpeed\s*\)\s*\{\s*updateNotification\(formatTrafficSnapshot\(snapshot\)\)\s*\}', '// UnifiedVpnNotificationManager handles live traffic notification'),
+              ])
+
+          # vpnLib (OpenVPN) -> samakan ID notifikasi foreground ke 9402
+          for f in pathlib.Path("vpnLib").rglob("OpenVPNService.java"):
+              patch_file(f, [
+                  (r'private\s+static\s+final\s+int\s+OPENVPN_STATUS\s*=\s*\d+\s*;', 'private static final int OPENVPN_STATUS = 9402;'),
+                  (r'startForeground\(\s*notificationId\s*,', 'startForeground(9402,'),
+                  (r'mNotificationManager\.notify\(\s*notificationId\s*,', 'mNotificationManager.notify(9402,'),
+              ])
+
+          # sstpClient (MS-SSTP) -> samakan ID notifikasi ke 9402
+          for f in pathlib.Path("sstpClient").rglob("SstpVpnService.kt"):
+              patch_file(f, [
+                  (r'NOTIFICATION_ID_CONNECTED\s*=\s*\d+', 'NOTIFICATION_ID_CONNECTED = 9402'),
+                  (r'NOTIFICATION_ID_CONNECTING\s*=\s*\d+', 'NOTIFICATION_ID_CONNECTING = 9402'),
+                  (r'startForeground\(\s*\d+\s*,', 'startForeground(9402,'),
+              ])
+          EOF
 
       - name: 3. Setup JDK 21
         uses: actions/setup-java@v4

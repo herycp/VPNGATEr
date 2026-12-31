@@ -24,12 +24,15 @@ class TunnelWatchdogService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var monitorJob: Job? = null
     private var retryAttempt = 0
-    @Volatile private var userStopped = false
     @Volatile private var isPaused = false
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            if (!userStopped && !isPaused && !isAnyVpnNetworkPresent()) {
+            if (!UnifiedVpnNotificationManager.userStopped &&
+                UnifiedVpnNotificationManager.hasEverConnected &&
+                !isPaused &&
+                !isAnyVpnNetworkPresent()
+            ) {
                 triggerReconnect("Jaringan berubah")
             }
         }
@@ -50,24 +53,27 @@ class TunnelWatchdogService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                userStopped = true
-                isPaused = false
+                UnifiedVpnNotificationManager.userStopped = true
+                UnifiedVpnNotificationManager.hasEverConnected = false
                 UnifiedVpnNotificationManager.isPaused = false
+                UnifiedVpnNotificationManager.reconnectAttempt = 0
                 UnifiedVpnNotificationManager.currentState = UnifiedVpnState.DISCONNECTED
+                isPaused = false
+                retryAttempt = 0
                 monitorJob?.cancel()
+                unregisterNetworkWatcher()
                 stopForeground(STOP_FOREGROUND_REMOVE)
+                UnifiedVpnNotificationManager.cancel(this)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_RESET_RETRY -> {
-                userStopped = false
+                UnifiedVpnNotificationManager.resetSessionFlags()
+                isPaused = false
                 retryAttempt = 0
-                UnifiedVpnNotificationManager.reconnectAttempt = 0
-                UnifiedVpnNotificationManager.isPaused = isPaused
-                UnifiedVpnNotificationManager.currentState =
-                    if (isPaused) UnifiedVpnState.PAUSED else UnifiedVpnState.CONNECTED
                 UnifiedVpnNotificationManager.resetTrafficBaseline()
                 UnifiedVpnNotificationManager.notify(this)
+                if (monitorJob?.isActive != true) startWatchdogLoop()
             }
             ACTION_PAUSE -> {
                 isPaused = true
@@ -89,10 +95,15 @@ class TunnelWatchdogService : Service() {
                 }
             }
             else -> {
-                userStopped = false
+                if (UnifiedVpnNotificationManager.userStopped) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (monitorJob?.isActive != true) startWatchdogLoop()
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -107,13 +118,17 @@ class TunnelWatchdogService : Service() {
     private fun startWatchdogLoop() {
         monitorJob?.cancel()
         monitorJob = scope.launch {
-            while (isActive && !userStopped) {
+            while (isActive && !UnifiedVpnNotificationManager.userStopped) {
                 if (isPaused) {
-                    delay(500L)
+                    delay(800L)
                     continue
                 }
 
                 if (isAnyVpnNetworkPresent()) {
+                    if (!UnifiedVpnNotificationManager.hasEverConnected) {
+                        UnifiedVpnNotificationManager.hasEverConnected = true
+                        UnifiedVpnNotificationManager.resetTrafficBaseline()
+                    }
                     if (retryAttempt > 0) {
                         retryAttempt = 0
                         UnifiedVpnNotificationManager.reconnectAttempt = 0
@@ -125,22 +140,39 @@ class TunnelWatchdogService : Service() {
                     continue
                 }
 
-                // Auto-reconnect TANPA BATAS dan TANPA JEDA BACKOFF
-                // (hanya berhenti ketika user menekan Disconnect / Exit di notifikasi Maximize)
+                // Belum pernah terkoneksi (percobaan connect pertama kali) -> JANGAN auto-reconnect
+                if (!UnifiedVpnNotificationManager.hasEverConnected) {
+                    if (UnifiedVpnNotificationManager.currentState != UnifiedVpnState.CONNECTING) {
+                        UnifiedVpnNotificationManager.currentState = UnifiedVpnState.CONNECTING
+                        UnifiedVpnNotificationManager.notify(this@TunnelWatchdogService)
+                    }
+                    delay(1000L)
+                    continue
+                }
+
+                // Cek ulang sekali lagi sebelum memicu reconnect agar tidak terlalu agresif
+                delay(2000L)
+                if (!isActive || UnifiedVpnNotificationManager.userStopped || isPaused || isAnyVpnNetworkPresent()) {
+                    continue
+                }
+
                 retryAttempt++
                 UnifiedVpnNotificationManager.reconnectAttempt = retryAttempt
                 UnifiedVpnNotificationManager.currentState = UnifiedVpnState.RECONNECTING
                 UnifiedVpnNotificationManager.notify(this@TunnelWatchdogService)
-                AppLogger.warn("Watchdog", "VPN terputus — mencoba koneksi ulang #$retryAttempt (tanpa batas)")
+                AppLogger.warn("Watchdog", "VPN terputus — mencoba koneksi ulang #$retryAttempt")
                 triggerReconnect("Auto-retry #$retryAttempt")
 
-                // Jeda mikro 250ms hanya agar CPU tidak terkunci dan tombol notifikasi tetap responsif
-                delay(250L)
+                // Jeda aman 3.5 detik supaya server & CPU tidak dibanjiri request reconnect
+                delay(3500L)
             }
         }
     }
 
     private fun triggerReconnect(reason: String) {
+        if (UnifiedVpnNotificationManager.userStopped || !UnifiedVpnNotificationManager.hasEverConnected || isPaused) {
+            return
+        }
         sendBroadcast(Intent(ACTION_REQUEST_RECONNECT).setPackage(packageName).apply {
             putExtra(EXTRA_REASON, reason)
         })
@@ -189,6 +221,7 @@ class TunnelWatchdogService : Service() {
         const val EXTRA_CONN_TYPE = "conn_type"
 
         fun start(ctx: Context, connectionType: String = "") {
+            UnifiedVpnNotificationManager.userStopped = false
             if (connectionType.isNotBlank()) {
                 UnifiedVpnNotificationManager.connectionType = connectionType
             }
@@ -198,8 +231,13 @@ class TunnelWatchdogService : Service() {
         }
 
         fun stop(ctx: Context) {
+            UnifiedVpnNotificationManager.userStopped = true
+            UnifiedVpnNotificationManager.hasEverConnected = false
             runCatching {
                 ctx.startService(Intent(ctx, TunnelWatchdogService::class.java).apply { action = ACTION_STOP })
+            }
+            runCatching {
+                ctx.stopService(Intent(ctx, TunnelWatchdogService::class.java))
             }
         }
     }

@@ -6,7 +6,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Shader
 import android.net.TrafficStats
 import android.os.Build
 import android.widget.RemoteViews
@@ -15,6 +21,7 @@ import com.vpngater.app.R
 import com.vpngater.app.activities.MainActivity
 import java.util.Locale
 import kotlin.math.ln
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
@@ -35,9 +42,15 @@ object UnifiedVpnNotificationManager {
     const val ACTION_PAUSE_RESUME = "com.vpngater.app.notif.ACTION_PAUSE_RESUME"
     const val ACTION_EXIT = "com.vpngater.app.notif.ACTION_EXIT"
 
+    private const val MAX_GRAPH_POINTS = 30
+    private val rxHistory = ArrayDeque<Float>(MAX_GRAPH_POINTS)
+    private val txHistory = ArrayDeque<Float>(MAX_GRAPH_POINTS)
+
     @Volatile var currentState: UnifiedVpnState = UnifiedVpnState.DISCONNECTED
     @Volatile var connectionType: String = "VPN"
     @Volatile var isPaused: Boolean = false
+    @Volatile var userStopped: Boolean = false
+    @Volatile var hasEverConnected: Boolean = false
     @Volatile var reconnectAttempt: Int = 0
     @Volatile var statusNote: String = ""
 
@@ -52,6 +65,28 @@ object UnifiedVpnNotificationManager {
     private var lastTxBytes: Long = -1L
     private var lastSampleAtMs: Long = 0L
 
+    init {
+        resetHistory()
+    }
+
+    private fun resetHistory() {
+        rxHistory.clear()
+        txHistory.clear()
+        repeat(MAX_GRAPH_POINTS) {
+            rxHistory.addLast(0f)
+            txHistory.addLast(0f)
+        }
+    }
+
+    private fun pushGraphSample(rxBps: Long, txBps: Long) {
+        synchronized(rxHistory) {
+            if (rxHistory.size >= MAX_GRAPH_POINTS) rxHistory.removeFirst()
+            if (txHistory.size >= MAX_GRAPH_POINTS) txHistory.removeFirst()
+            rxHistory.addLast(max(0f, rxBps.toFloat()))
+            txHistory.addLast(max(0f, txBps.toFloat()))
+        }
+    }
+
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
@@ -60,11 +95,20 @@ object UnifiedVpnNotificationManager {
                 "VPNGATEr Connection & Monitor",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Status koneksi VPN, kecepatan, dan layanan latar belakang"
+                description = "Status koneksi VPN, kecepatan, grafik trafik, dan layanan latar belakang"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
         }
+    }
+
+    fun resetSessionFlags() {
+        userStopped = false
+        hasEverConnected = false
+        isPaused = false
+        reconnectAttempt = 0
+        statusNote = ""
+        currentState = UnifiedVpnState.CONNECTING
     }
 
     fun resetTrafficBaseline() {
@@ -79,6 +123,7 @@ object UnifiedVpnNotificationManager {
         sessionTxBytes = 0L
         rxSpeedBps = 0L
         txSpeedBps = 0L
+        synchronized(rxHistory) { resetHistory() }
     }
 
     fun sampleTrafficNow() {
@@ -98,6 +143,8 @@ object UnifiedVpnNotificationManager {
         sessionRxBytes = (rx - baseRxBytes).coerceAtLeast(0L)
         sessionTxBytes = (tx - baseTxBytes).coerceAtLeast(0L)
 
+        pushGraphSample(rxSpeedBps, txSpeedBps)
+
         lastRxBytes = rx
         lastTxBytes = tx
         lastSampleAtMs = now
@@ -108,6 +155,7 @@ object UnifiedVpnNotificationManager {
         txSpeedBps = txBps.coerceAtLeast(0L)
         sessionRxBytes = totalRx.coerceAtLeast(0L)
         sessionTxBytes = totalTx.coerceAtLeast(0L)
+        pushGraphSample(rxSpeedBps, txSpeedBps)
     }
 
     fun notify(context: Context) {
@@ -185,13 +233,18 @@ object UnifiedVpnNotificationManager {
             )
         }
 
+        val minGraph = renderTrafficBitmap(width = 480, height = 84)
+        val maxGraph = renderTrafficBitmap(width = 480, height = 160)
+
         val minView = RemoteViews(context.packageName, R.layout.layout_notif_vpn_min).apply {
+            setImageViewBitmap(R.id.imgNotifMinGraph, minGraph)
             setTextViewText(R.id.txtNotifMinTitle, titleText)
             setTextViewText(R.id.txtNotifMinSub, minSubText)
             setTextColor(R.id.txtNotifMinBadge, dotColor)
         }
 
         val maxView = RemoteViews(context.packageName, R.layout.layout_notif_vpn_max).apply {
+            setImageViewBitmap(R.id.imgNotifMaxGraph, maxGraph)
             setTextViewText(R.id.txtNotifMaxTitle, titleText)
             setTextViewText(R.id.txtNotifMaxType, connectionType.ifBlank { "VPN" })
             setTextViewText(
@@ -223,6 +276,105 @@ object UnifiedVpnNotificationManager {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
+    }
+
+    private fun renderTrafficBitmap(width: Int, height: Int): Bitmap {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val rxSnap: FloatArray
+        val txSnap: FloatArray
+        synchronized(rxHistory) {
+            rxSnap = rxHistory.toFloatArray()
+            txSnap = txHistory.toFloatArray()
+        }
+        if (rxSnap.size < 2) return bitmap
+
+        val maxVal = max(
+            1024f,
+            max(rxSnap.maxOrNull() ?: 0f, txSnap.maxOrNull() ?: 0f) * 1.25f
+        )
+
+        val padTop = height * 0.14f
+        val usableH = height - padTop
+
+        drawCurve(
+            canvas = canvas,
+            data = txSnap,
+            maxVal = maxVal,
+            w = width.toFloat(),
+            baseY = height.toFloat(),
+            usableH = usableH,
+            lineColor = Color.parseColor("#8834D399"),
+            fillTopColor = Color.parseColor("#4434D399")
+        )
+
+        drawCurve(
+            canvas = canvas,
+            data = rxSnap,
+            maxVal = maxVal,
+            w = width.toFloat(),
+            baseY = height.toFloat(),
+            usableH = usableH,
+            lineColor = Color.parseColor("#AA22D3EE"),
+            fillTopColor = Color.parseColor("#5522D3EE")
+        )
+
+        return bitmap
+    }
+
+    private fun drawCurve(
+        canvas: Canvas,
+        data: FloatArray,
+        maxVal: Float,
+        w: Float,
+        baseY: Float,
+        usableH: Float,
+        lineColor: Int,
+        fillTopColor: Int
+    ) {
+        val linePath = Path()
+        val fillPath = Path()
+        val stepX = w / (data.size - 1)
+
+        for (i in data.indices) {
+            val x = i * stepX
+            val y = baseY - (data[i] / maxVal) * usableH
+            if (i == 0) {
+                linePath.moveTo(x, y)
+                fillPath.moveTo(x, baseY)
+                fillPath.lineTo(x, y)
+            } else {
+                val prevX = (i - 1) * stepX
+                val prevY = baseY - (data[i - 1] / maxVal) * usableH
+                val midX = (prevX + x) / 2f
+                linePath.cubicTo(midX, prevY, midX, y, x, y)
+                fillPath.cubicTo(midX, prevY, midX, y, x, y)
+            }
+            if (i == data.lastIndex) {
+                fillPath.lineTo(x, baseY)
+                fillPath.close()
+            }
+        }
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                0f, baseY - usableH, 0f, baseY,
+                fillTopColor, Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        }
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.6f
+            color = lineColor
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        canvas.drawPath(fillPath, fillPaint)
+        canvas.drawPath(linePath, linePaint)
     }
 
     private fun formatBytes(bytes: Long): String {
