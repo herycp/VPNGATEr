@@ -645,7 +645,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                         WgChainPrefs.setEnabled(ctx, false)
                         updateModeBadge()
                         renderSelectedServerCard()
-                        Toast.makeText(ctx, "Mode: Murni VPN", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, "Mode: VPN ONLY", Toast.LENGTH_SHORT).show()
                         true
                     }
                     2 -> {
