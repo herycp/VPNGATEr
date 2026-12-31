@@ -71,6 +71,8 @@ object OpenVpnCredentialRetryPolicy {
 }
 
 object SstpTransportHelper {
+    private val HTTP_200_REGEX = Regex("""^HTTP/\d(\.\d)?\s+200\b""")
+
     fun openProtectedTcp(
         host: String,
         port: Int,
@@ -92,22 +94,38 @@ object SstpTransportHelper {
         if (!ok) log.w("protect() gagal; pastikan AltTunnelVpnService aktif atau gunakan Proxy Mode")
 
         if (proxyEnabled && proxyHost.isNotBlank()) {
-            val pAddr = HostResolver.resolve(proxyHost, "sstp").first()
-            raw.connect(InetSocketAddress(pAddr, proxyPort), timeoutMs)
-            val target = if (host.contains(':')) "[$host]:$port" else "$host:$port"
-            val sb = StringBuilder("CONNECT $target HTTP/1.1\r\nHost: $target\r\nUser-Agent: VPNGATEr/2.0\r\nProxy-Connection: Keep-Alive\r\n")
-            if (proxyUser.isNotEmpty()) {
-                val b64 = Base64.encodeToString("$proxyUser:$proxyPass".toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-                sb.append("Proxy-Authorization: Basic ").append(b64).append("\r\n")
+            val cleanProxyHost = proxyHost.trim()
+            log.i("Proxy: membuka TCP ke $cleanProxyHost:$proxyPort untuk CONNECT $host:$port")
+            val pAddr = HostResolver.resolve(cleanProxyHost, "proxy").first()
+            try {
+                raw.connect(InetSocketAddress(pAddr, proxyPort), timeoutMs)
+                val target = if (host.contains(':')) "[$host]:$port" else "$host:$port"
+                val sb = StringBuilder(
+                    "CONNECT $target HTTP/1.1\r\n" +
+                        "Host: $target\r\n" +
+                        "User-Agent: VPNGATEr/2.0\r\n" +
+                        "Proxy-Connection: Keep-Alive\r\n"
+                )
+                if (proxyUser.isNotEmpty()) {
+                    val b64 = Base64.encodeToString("$proxyUser:$proxyPass".toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                    sb.append("Proxy-Authorization: Basic ").append(b64).append("\r\n")
+                }
+                sb.append("\r\n")
+                val out = raw.getOutputStream()
+                out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+                out.flush()
+
+                val status = readHttpStatusLine(raw.getInputStream())
+                if (!HTTP_200_REGEX.containsMatchIn(status)) {
+                    throw IOException("HTTP proxy menolak CONNECT: ${status.ifBlank { "(EOF / empty)" }}")
+                }
+                log.i("Proxy: CONNECT OK ($status)")
+                raw.soTimeout = timeoutMs
+                return raw to (pAddr.hostAddress ?: cleanProxyHost)
+            } catch (e: IOException) {
+                runCatching { raw.close() }
+                throw e
             }
-            sb.append("\r\n")
-            raw.getOutputStream().write(sb.toString().toByteArray(Charsets.ISO_8859_1))
-            val status = readHttpStatusLine(raw.getInputStream())
-            if (!Regex("""^HTTP/\d(\.\d)? 200""").containsMatchIn(status)) {
-                raw.close()
-                throw IOException("HTTP proxy menolak CONNECT: $status")
-            }
-            return raw to (pAddr.hostAddress ?: proxyHost)
         }
 
         val resolved = HostResolver.resolve(host, "sstp", fallbackIp).first()
@@ -146,7 +164,7 @@ object SstpTransportHelper {
             }
             if (state == 4) break
         }
-        return buf.toString("ISO-8859-1").lineSequence().firstOrNull().orEmpty()
+        return buf.toString("ISO-8859-1").lineSequence().firstOrNull().orEmpty().trim()
     }
 }
 
@@ -290,7 +308,6 @@ private class FragmentedEngineTlsChannel(
                             if (appInBuf.position() > 0) {
                                 unwrapped = true
                             } else if (r.bytesConsumed() == 0) {
-                                // Hanya baca socket jika tidak ada record TLS utuh lagi yang bisa di-unwrap
                                 val space = netInBuf.remaining()
                                 if (space <= 0) throw IOException("Buffer TLS penuh")
                                 val n = rawIn.read(tmp, 0, minOf(tmp.size, space))
@@ -471,7 +488,7 @@ class AltSstpEngine(
                 }
 
                 val statusLine = readHttpStatusLine(tls.input)
-                if (!Regex("""^HTTP/\d(\.\d)? 200\b""").containsMatchIn(statusLine)) {
+                if (!Regex("""^HTTP/\d(\.\d)?\s+200\b""").containsMatchIn(statusLine)) {
                     throw IOException("Server menolak SSTP_DUPLEX_POST: ${statusLine.ifBlank { "(empty)" }}")
                 }
                 log.i("SSTP-Alt: HTTP Duplex OK ($statusLine), mengirim CALL_CONNECT_REQUEST...")
@@ -533,7 +550,6 @@ class AltSstpEngine(
             }
         )
         ppp = enginePpp
-        // Matikan timeout baca sebelum thread RX berjalan agar tidak terjadi race
         tls.setReadTimeout(0)
 
         Thread({
@@ -840,6 +856,7 @@ object VpnEngineRouter {
         if (chainWgProfile == null) return factory(cfg, log, protector)
         return WgChainedIpTunnel(chainWgProfile, log, protector) { chain ->
             val proxyPort = chain.openHttpConnectProxy(log)
+            waitForLocalTcpReady(proxyPort, "SSTP-WG-Proxy", log)
             factory(
                 cfg.copy(
                     proxyEnabled = true,
@@ -873,7 +890,9 @@ object VpnEngineRouter {
             val localPort = if (cfg.useUdp) {
                 chain.openUdpForwarder(targetIp, rPort)
             } else {
-                chain.openTcpForwarder(targetIp, rPort, log)
+                chain.openTcpForwarder(targetIp, rPort, log).also {
+                    waitForLocalTcpReady(it, "OpenVPN-WG-Relay", log)
+                }
             }
             val rewritten = cfg.ovpnRawConfig?.let {
                 WireGuardChainManager.rewriteOvpnConfig(it, localPort, cfg.useUdp, null)

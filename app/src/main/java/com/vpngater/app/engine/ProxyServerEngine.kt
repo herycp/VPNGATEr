@@ -31,16 +31,31 @@ class SocketConn(val socket: Socket) : ProxyConn {
     private val ins = socket.getInputStream()
     private val out = socket.getOutputStream()
 
-    override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        out.write(b, off, len)
+        out.flush()
+    }
+
     override fun read(b: ByteArray, off: Int, len: Int): Int = ins.read(b, off, len)
-    override fun shutdownOutput() { try { socket.shutdownOutput() } catch (_: Exception) {} }
+
+    override fun shutdownOutput() {
+        try {
+            socket.shutdownOutput()
+        } catch (_: Exception) {}
+    }
+
     override fun abort() {
         try {
             socket.setSoLinger(true, 0)
             socket.close()
         } catch (_: Exception) {}
     }
-    override fun close() { try { socket.close() } catch (_: Exception) {} }
+
+    override fun close() {
+        try {
+            socket.close()
+        } catch (_: Exception) {}
+    }
 }
 
 class SocketDialer(
@@ -154,6 +169,7 @@ class ProxyServerEngine(
         } catch (e: Exception) {
             log.d("proxy: ${e.message}")
         } finally {
+            needAuth.remove()
             try { s.close() } catch (_: Exception) {}
             clients -= s
             active.decrementAndGet()
@@ -161,6 +177,9 @@ class ProxyServerEngine(
     }
 
     private fun openTarget(host: String, targetPort: Int): ProxyConn {
+        if (targetPort !in 1..65535) {
+            throw IOException("Port tujuan tidak valid: $targetPort")
+        }
         if (directDialer != null && bypassHostMatcher(host)) {
             log.d("direct bypass: $host:$targetPort")
             return directDialer.open(host, targetPort)
@@ -181,23 +200,32 @@ class ProxyServerEngine(
 
     private fun handleSocks5(s: Socket, ins: InputStream, out: OutputStream) {
         val hdr = readN(ins, 2)
+        if (hdr[0].toInt() != 5) return
         val methods = readN(ins, hdr[1].toInt() and 0xFF)
         if (needAuth.get() == true) {
             if (methods.none { it.toInt() == 2 }) {
-                out.write(byteArrayOf(5, 0xFF.toByte())); out.flush(); return
+                out.write(byteArrayOf(5, 0xFF.toByte()))
+                out.flush()
+                return
             }
-            out.write(byteArrayOf(5, 2)); out.flush()
-            readN(ins, 1)
+            out.write(byteArrayOf(5, 2))
+            out.flush()
+            val ver = readN(ins, 1)[0].toInt() and 0xFF
+            if (ver != 1) return
             val u = String(readN(ins, readN(ins, 1)[0].toInt() and 0xFF), Charsets.UTF_8)
             val pw = String(readN(ins, readN(ins, 1)[0].toInt() and 0xFF), Charsets.UTF_8)
             val ok = auth?.check(u, pw) == true
-            out.write(byteArrayOf(1, if (ok) 0 else 1)); out.flush()
+            out.write(byteArrayOf(1, if (ok) 0 else 1))
+            out.flush()
             if (!ok) return
         } else {
             if (methods.none { it.toInt() == 0 }) {
-                out.write(byteArrayOf(5, 0xFF.toByte())); out.flush(); return
+                out.write(byteArrayOf(5, 0xFF.toByte()))
+                out.flush()
+                return
             }
-            out.write(byteArrayOf(5, 0)); out.flush()
+            out.write(byteArrayOf(5, 0))
+            out.flush()
         }
 
         val req = readN(ins, 4)
@@ -207,14 +235,22 @@ class ProxyServerEngine(
             1 -> InetAddress.getByAddress(readN(ins, 4)).hostAddress ?: return
             3 -> String(readN(ins, readN(ins, 1)[0].toInt() and 0xFF), Charsets.US_ASCII)
             4 -> {
-                readN(ins, 16); readN(ins, 2)
-                socksReply(out, 8); return
+                readN(ins, 16)
+                readN(ins, 2)
+                socksReply(out, 8)
+                return
             }
-            else -> { socksReply(out, 8); return }
+            else -> {
+                socksReply(out, 8)
+                return
+            }
         }
         val pb = readN(ins, 2)
         val targetPort = ((pb[0].toInt() and 0xFF) shl 8) or (pb[1].toInt() and 0xFF)
-        if (cmd != 1) { socksReply(out, 7); return }
+        if (cmd != 1) {
+            socksReply(out, 7)
+            return
+        }
 
         val conn = try {
             openTarget(host, targetPort)
@@ -246,8 +282,16 @@ class ProxyServerEngine(
             out.write(byteArrayOf(0, if (ok) 0x5A else 0x5B, 0, 0, 0, 0, 0, 0))
             out.flush()
         }
-        if (cmd != 1 || needAuth.get() == true) { reply(false); return }
-        val conn = try { openTarget(host, targetPort) } catch (_: IOException) { reply(false); return }
+        if (cmd != 1 || needAuth.get() == true) {
+            reply(false)
+            return
+        }
+        val conn = try {
+            openTarget(host, targetPort)
+        } catch (_: IOException) {
+            reply(false)
+            return
+        }
         reply(true)
         relay(s, ins, out, conn)
     }
@@ -265,8 +309,11 @@ class ProxyServerEngine(
     private fun handleHttp(s: Socket, ins: InputStream, out: OutputStream) {
         val head = readHttpHead(ins) ?: return
         val lines = head.split("\r\n")
-        val parts = lines.first().split(' ')
-        if (parts.size < 3) { httpError(out, 400, "Bad Request"); return }
+        val parts = lines.first().trim().split(Regex("\\s+"))
+        if (parts.size < 3) {
+            httpError(out, 400, "Bad Request")
+            return
+        }
         val (method, target, version) = Triple(parts[0], parts[1], parts[2])
 
         if (needAuth.get() == true) {
@@ -281,7 +328,7 @@ class ProxyServerEngine(
                 out.write(
                     ("HTTP/1.1 407 Proxy Authentication Required\r\n" +
                         "Proxy-Authenticate: Basic realm=\"$appName\"\r\n" +
-                        "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray()
+                        "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray(Charsets.ISO_8859_1)
                 )
                 out.flush()
                 return
@@ -289,11 +336,17 @@ class ProxyServerEngine(
         }
 
         if (method.equals("CONNECT", true)) {
-            val hp = parseHostPort(target, 443) ?: run { httpError(out, 400, "Bad Request"); return }
-            val conn = try { openTarget(hp.first, hp.second) } catch (e: IOException) {
-                httpError(out, 502, "Bad Gateway", e.message); return
+            val hp = parseHostPort(target, 443) ?: run {
+                httpError(out, 400, "Bad Request")
+                return
             }
-            out.write("HTTP/1.1 200 Connection established\r\nProxy-Agent: $appName\r\n\r\n".toByteArray())
+            val conn = try {
+                openTarget(hp.first, hp.second)
+            } catch (e: IOException) {
+                httpError(out, 502, "Bad Gateway", e.message)
+                return
+            }
+            out.write("HTTP/1.1 200 Connection established\r\nProxy-Agent: $appName\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
             out.flush()
             relay(s, ins, out, conn)
             return
@@ -305,7 +358,7 @@ class ProxyServerEngine(
             val bytes = body.toByteArray(Charsets.UTF_8)
             out.write(
                 ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n" +
-                    "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray()
+                    "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.ISO_8859_1)
             )
             out.write(bytes)
             out.flush()
@@ -315,7 +368,10 @@ class ProxyServerEngine(
         val rest = target.substring(7)
         val authority = rest.substringBefore('/').substringBefore('?')
         val path = rest.substring(authority.length).ifEmpty { "/" }.let { if (it.startsWith("?")) "/$it" else it }
-        val hp = parseHostPort(authority, 80) ?: run { httpError(out, 400, "Bad Request"); return }
+        val hp = parseHostPort(authority, 80) ?: run {
+            httpError(out, 400, "Bad Request")
+            return
+        }
 
         val sb = StringBuilder("$method $path $version\r\n")
         var hasHost = false
@@ -329,8 +385,11 @@ class ProxyServerEngine(
         if (!hasHost) sb.append("Host: ").append(authority).append("\r\n")
         sb.append("Connection: close\r\n\r\n")
 
-        val conn = try { openTarget(hp.first, hp.second) } catch (e: IOException) {
-            httpError(out, 502, "Bad Gateway", e.message); return
+        val conn = try {
+            openTarget(hp.first, hp.second)
+        } catch (e: IOException) {
+            httpError(out, 502, "Bad Gateway", e.message)
+            return
         }
         val reqBytes = sb.toString().toByteArray(Charsets.ISO_8859_1)
         try {
@@ -345,17 +404,18 @@ class ProxyServerEngine(
 
     private fun parseHostPort(value: String, defaultPort: Int): Pair<String, Int>? {
         val s = value.trim()
+        if (s.isEmpty()) return null
         if (s.startsWith("[")) {
             val end = s.indexOf(']')
             if (end < 0) return null
             val host = s.substring(1, end)
             val p = s.substring(end + 1).removePrefix(":").toIntOrNull() ?: defaultPort
-            return host to p
+            return if (p in 1..65535) host to p else null
         }
         val idx = s.lastIndexOf(':')
         return if (idx > 0 && s.indexOf(':') == idx) {
             val p = s.substring(idx + 1).toIntOrNull() ?: defaultPort
-            s.substring(0, idx) to p
+            if (p in 1..65535) s.substring(0, idx) to p else null
         } else {
             s to defaultPort
         }
@@ -390,7 +450,7 @@ class ProxyServerEngine(
         val body = "$code $text${detail?.let { ": $it" } ?: ""}\n"
         out.write(
             ("HTTP/1.1 $code $text\r\nContent-Type: text/plain\r\n" +
-                "Content-Length: ${body.length}\r\nConnection: close\r\n\r\n$body").toByteArray()
+                "Content-Length: ${body.length}\r\nConnection: close\r\n\r\n$body").toByteArray(Charsets.ISO_8859_1)
         )
         out.flush()
     }
@@ -416,17 +476,19 @@ class ProxyServerEngine(
             while (true) {
                 val n = conn.read(buf, 0, buf.size)
                 if (n < 0) break
-                out.write(buf, 0, n)
+                if (n > 0) {
+                    out.write(buf, 0, n)
+                    out.flush()
+                }
             }
-            out.flush()
             try { s.shutdownOutput() } catch (_: Exception) {}
-            up.join(30000)
+            up.join(5000)
         } catch (e: Exception) {
             log.d("proxy relay: ${e.message}")
         } finally {
             conn.close()
             try { s.close() } catch (_: Exception) {}
-            up.join(2000)
+            up.join(1000)
         }
     }
 }

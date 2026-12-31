@@ -310,6 +310,22 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         return EnginePrefs.isProxyModeEnabled(ctx)
     }
 
+    private fun isLoopbackHost(host: String): Boolean {
+        val h = host.trim().lowercase()
+        return h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "[::1]"
+    }
+
+    private fun isLocalPortListening(host: String, port: Int, timeoutMs: Int = 600): Boolean {
+        return try {
+            Socket().use { s ->
+                s.connect(InetSocketAddress(host.trim(), port), timeoutMs)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun isProxySupportedForProtocol(protocol: DashboardProtocol): Boolean {
         val ctx = context ?: return false
         return when (protocol) {
@@ -914,7 +930,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         val proxyTag = buildString {
             if (isUpstreamProxyConfigured() && isProxySupportedForProtocol(selectedProtocol)) append(" • UpProxy")
-            if (isLocalProxyModeEnabled()) append(" • LocalProxy")
+            if (isLocalProxyModeEnabled()) append(" • VPN+ProxyPending")
         }
 
         return when (selectedProtocol) {
@@ -1445,6 +1461,13 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         syncWatchdog(true)
         refreshHeroState()
 
+        if (isLocalProxyModeEnabled()) {
+            AppLogger.warn(
+                "ProxyMode",
+                "Local Proxy Mode aktif di Pengaturan, tetapi server ProxyServerEngine non-TUN belum terpasang — koneksi berjalan sebagai VPN TUN biasa."
+            )
+        }
+
         connectTimeoutJob?.cancel()
         connectTimeoutJob = viewLifecycleOwner.lifecycleScope.launch {
             delay(35_000L)
@@ -1465,6 +1488,23 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         viewLifecycleOwner.lifecycleScope.launch {
             val ctx = context?.applicationContext ?: return@launch
+
+            // Pre-flight check untuk Upstream Proxy loopback agar tidak menunggu timeout ECONNREFUSED
+            if (isUpstreamProxyConfigured() && isProxySupportedForProtocol(protocol)) {
+                val pHost = EnginePrefs.getUpstreamProxyHost(ctx).trim()
+                val pPort = EnginePrefs.getUpstreamProxyPort(ctx)
+                if (isLoopbackHost(pHost)) {
+                    val reachable = withContext(Dispatchers.IO) { isLocalPortListening(pHost, pPort) }
+                    if (!reachable) {
+                        userWantsConnected = false
+                        val msg = "Upstream Proxy $pHost:$pPort tidak aktif. Nyalakan proxy tersebut atau matikan Upstream Proxy di Pengaturan."
+                        AppLogger.error("UpProxy", msg)
+                        if (isAdded && _binding != null) resetConnectingState(msg)
+                        return@launch
+                    }
+                }
+            }
+
             val rules = withContext(Dispatchers.IO) {
                 TunnelConfigApplicator.resolveRules(context = ctx, serverIp = conn.ip.orEmpty(), countryCode = conn.countryShort.orEmpty(), dataUtil = dataUtil)
             }
@@ -1554,7 +1594,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             return
         }
 
-        // Terapkan pengaturan CloudflareMode & WARP Endpoint Override dari EnginePrefs
         val cfMode = EnginePrefs.getCloudflareMode(ctx)
         val overrideStr = EnginePrefs.getWarpEndpointOverride(ctx).trim()
         val endpointOverride: InetSocketAddress? = if (overrideStr.isNotBlank() && overrideStr.contains(':')) {
@@ -1813,10 +1852,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         val chainWg = activeChainProfileOrNull()
         val proxyOn = isUpstreamProxyConfigured()
         val chosenSstp = if (chainWg != null) {
-            // WG Chain memerlukan engine SSTP-Alt pure Kotlin agar terbungkus proxy loopback WireGuard
             SstpEngineType.ALT_PURE_KOTLIN
         } else {
-            // Hormati pilihan user di Pengaturan (Default kittoku.osc vs Alternative Pure Kotlin)
             VpnEngineRouter.activeSstpChoice(requireContext())
         }
 
@@ -1933,7 +1970,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 ConnectionStatus.LEVEL_NOTCONNECTED,
                 ConnectionStatus.LEVEL_AUTH_FAILED -> {
                     val wasConnectingNow = isConnecting
-                    // Jangan matikan WG relay saat OpenVPN Native masih dalam tahap transisi awal koneksi
                     if (isNativeOvpnChained && wasConnectingNow && level == ConnectionStatus.LEVEL_NOTCONNECTED && !wasSessionConnected) {
                         statusDetailMessage = readableMsg ?: "Membentuk sesi OpenVPN Native + WG..."
                         refreshHeroState()
