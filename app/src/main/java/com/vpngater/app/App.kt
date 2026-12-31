@@ -14,11 +14,8 @@ import com.vpngater.app.activities.MainActivity
 import com.vpngater.app.db.AppDatabase
 import com.vpngater.app.db.ExcludedAppDao
 import com.vpngater.app.db.VPNGateItemDao
-import com.vpngater.app.engine.DualEnginePresetManager
-import com.vpngater.app.engine.EnginePrefs
-import com.vpngater.app.engine.VpnEngineRouter
+import com.vpngater.app.engine.UnifiedVpnNotificationManager
 import com.vpngater.app.models.ExcludedApp
-import com.vpngater.app.utils.AppLogger
 import com.vpngater.app.utils.DataUtil
 import de.blinkt.openvpn.core.OpenVPNService
 
@@ -43,18 +40,15 @@ class App : Application() {
             if (startUpDetail) DetailActivity::class.java else MainActivity::class.java
         )
 
-        installSecurityProvider()
-
-        // Inisialisasi log status Dual Engine saat aplikasi mulai
-        AppLogger.info("Engine", "Dual Engine siap: ${DualEnginePresetManager.summary(this)}")
-        AppLogger.info(
-            "Engine",
-            "Active -> OVPN=${VpnEngineRouter.activeOpenVpnChoice(this)}, " +
-                "SSTP=${VpnEngineRouter.activeSstpChoice(this)}, " +
-                "L2TP=${VpnEngineRouter.activeL2tpChoice(this)}, " +
-                "BG=${EnginePrefs.isRunOnBackground(this)}, " +
-                "AutoRetry=${EnginePrefs.isAutoRetryEnabled(this)}"
+        // Hook global: semua startForeground / notify dari OpenVPNService
+        // selalu menampilkan notifikasi custom UnifiedVpnNotificationManager (ID 9402)
+        OpenVPNService.setCustomNotificationProvider(
+            OpenVPNService.CustomNotificationProvider { ctx ->
+                UnifiedVpnNotificationManager.buildNotification(ctx)
+            }
         )
+
+        installSecurityProvider()
     }
 
     private fun initDummyFirebaseIfNeeded() {
