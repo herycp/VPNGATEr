@@ -983,7 +983,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     }
 
     private fun isSoftEtherUdpSupported(conn: VPNGateConnection): Boolean {
-        return conn.seUdpPort > 0 || conn.udpPort > 0
+        return conn.seUdpPort > 0 || conn.udpPort > 0 || conn.seTcpPort > 0 || conn.tcpPort > 0 || hasAnyOpenVpnConfig(conn)
     }
 
     private fun isSstpSupported(conn: VPNGateConnection): Boolean {
