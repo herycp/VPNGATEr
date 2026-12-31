@@ -44,7 +44,7 @@ import java.net.URL
 
 /**
  * Halaman Pengaturan modern lengkap:
- * - Panel Dual Engine Preset & Watchdog (terintegrasi dinamis tanpa wajib edit XML)
+ * - Panel Dual Engine Preset, Upstream/Local Proxy, WARP Endpoint & Watchdog
  * - CRUD Profil App Filtering (Blacklist / Whitelist Mode)
  * - CRUD Profil IP / Host Filtering (Blacklist / Whitelist Mode)
  * - Pilihan Server DoH & Nilai Custom MTU
@@ -105,7 +105,7 @@ class SettingFragment : Fragment() {
         }
 
         val status = TextView(ctx).apply {
-            text = DualEnginePresetManager.summary(ctx)
+            text = buildEngineSummaryText()
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 11f
             setPadding(0, 8, 0, 16)
@@ -146,6 +146,22 @@ class SettingFragment : Fragment() {
         host.addView(card, 0)
     }
 
+    private fun buildEngineSummaryText(): String {
+        val ctx = requireContext()
+        val upProxyOn = EnginePrefs.isUpstreamProxyEnabled(ctx)
+        val upProxyLabel = if (upProxyOn) {
+            val h = EnginePrefs.getUpstreamProxyHost(ctx).ifBlank { "belum diatur" }
+            val p = EnginePrefs.getUpstreamProxyPort(ctx)
+            "ON ($h:$p)"
+        } else "OFF"
+        return buildString {
+            append(DualEnginePresetManager.summary(ctx))
+            append("\nUpstream Proxy: ").append(upProxyLabel)
+            val ep = EnginePrefs.getWarpEndpointOverride(ctx)
+            if (ep.isNotBlank()) append(" • WARP EP: ").append(ep)
+        }
+    }
+
     private fun showDualEnginePresetDialog() {
         val ctx = requireContext()
         val presets = EnginePreset.entries
@@ -162,7 +178,7 @@ class SettingFragment : Fragment() {
                     TunnelWatchdogService.stop(ctx)
                 }
                 AppLogger.info("Engine", "Preset diterapkan: ${picked.title}")
-                engineStatusView?.text = DualEnginePresetManager.summary(ctx)
+                engineStatusView?.text = buildEngineSummaryText()
                 Toast.makeText(ctx, "Preset aktif: ${picked.title}", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Tutup", null)
@@ -171,14 +187,22 @@ class SettingFragment : Fragment() {
 
     private fun showDualEngineManualDialog() {
         val ctx = requireContext()
+        val upOn = EnginePrefs.isUpstreamProxyEnabled(ctx)
+        val upHost = EnginePrefs.getUpstreamProxyHost(ctx)
+        val upPort = EnginePrefs.getUpstreamProxyPort(ctx)
+        val warpEp = EnginePrefs.getWarpEndpointOverride(ctx)
+
         val items = arrayOf(
             "OpenVPN: ${EnginePrefs.getOpenVpnEngine(ctx).label}",
             "MS-SSTP: ${EnginePrefs.getSstpEngine(ctx).label}",
             "L2TP/IPsec: ${EnginePrefs.getL2tpEngine(ctx).label}",
             "Cloudflare Mode: ${EnginePrefs.getCloudflareMode(ctx).label}",
+            "WARP Endpoint Override: ${warpEp.ifBlank { "Otomatis (dari config)" }}",
+            "Upstream Proxy (HTTP): ${if (upOn) "ON ($upHost:$upPort)" else "OFF"}",
+            "Atur Host/Port Upstream Proxy...",
             "Proxy Lokal: ${if (EnginePrefs.isProxyModeEnabled(ctx)) "ON (:${EnginePrefs.getProxyPort(ctx)})" else "OFF"}",
             "Run on Background: ${if (EnginePrefs.isRunOnBackground(ctx)) "ON" else "OFF"}",
-            "Auto-Retry Watchdog: ${if (EnginePrefs.isAutoRetryEnabled(ctx)) "ON" else "OFF"}"
+            "Auto-Retry (Saat Putus): ${if (EnginePrefs.isAutoRetryEnabled(ctx)) "ON" else "OFF"}"
         )
 
         AlertDialog.Builder(ctx)
@@ -202,26 +226,115 @@ class SettingFragment : Fragment() {
                     3 -> {
                         val modes = CloudflareMode.entries
                         val cur = modes.indexOf(EnginePrefs.getCloudflareMode(ctx))
-                        EnginePrefs.setCloudflareMode(ctx, modes[(cur + 1) % modes.size])
+                        val nextMode = modes[(cur + 1) % modes.size]
+                        EnginePrefs.setCloudflareMode(ctx, nextMode)
+                        Toast.makeText(ctx, "Mode WG: ${nextMode.label}", Toast.LENGTH_SHORT).show()
                     }
-                    4 -> EnginePrefs.setProxyModeEnabled(ctx, !EnginePrefs.isProxyModeEnabled(ctx))
+                    4 -> {
+                        showWarpEndpointDialog()
+                        return@setItems
+                    }
                     5 -> {
+                        val next = !EnginePrefs.isUpstreamProxyEnabled(ctx)
+                        if (next && EnginePrefs.getUpstreamProxyHost(ctx).isBlank()) {
+                            showUpstreamProxyDialog(enableAfterSave = true)
+                            return@setItems
+                        }
+                        EnginePrefs.setUpstreamProxyEnabled(ctx, next)
+                    }
+                    6 -> {
+                        showUpstreamProxyDialog(enableAfterSave = false)
+                        return@setItems
+                    }
+                    7 -> EnginePrefs.setProxyModeEnabled(ctx, !EnginePrefs.isProxyModeEnabled(ctx))
+                    8 -> {
                         val next = !EnginePrefs.isRunOnBackground(ctx)
                         EnginePrefs.setRunOnBackground(ctx, next)
                         if (next) TunnelWatchdogService.start(ctx) else TunnelWatchdogService.stop(ctx)
                     }
-                    6 -> EnginePrefs.setAutoRetryEnabled(ctx, !EnginePrefs.isAutoRetryEnabled(ctx))
+                    9 -> EnginePrefs.setAutoRetryEnabled(ctx, !EnginePrefs.isAutoRetryEnabled(ctx))
                 }
-                engineStatusView?.text = DualEnginePresetManager.summary(ctx)
+                engineStatusView?.text = buildEngineSummaryText()
                 showDualEngineManualDialog()
             }
             .setPositiveButton("Selesai", null)
             .show()
     }
 
+    private fun showUpstreamProxyDialog(enableAfterSave: Boolean) {
+        val ctx = requireContext()
+        val container = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 12)
+        }
+        val edtHost = EditText(ctx).apply {
+            hint = "Host / IP Proxy (mis. 127.0.0.1 atau proxy.contoh.com)"
+            setText(EnginePrefs.getUpstreamProxyHost(ctx))
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+        val edtPort = EditText(ctx).apply {
+            hint = "Port (mis. 8080)"
+            setText(EnginePrefs.getUpstreamProxyPort(ctx).takeIf { it > 0 }?.toString() ?: "8080")
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val edtUser = EditText(ctx).apply {
+            hint = "Username (opsional)"
+            setText(EnginePrefs.getUpstreamProxyUser(ctx))
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+        val edtPass = EditText(ctx).apply {
+            hint = "Password (opsional)"
+            setText(EnginePrefs.getUpstreamProxyPass(ctx))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        container.addView(edtHost)
+        container.addView(edtPort)
+        container.addView(edtUser)
+        container.addView(edtPass)
+
+        AlertDialog.Builder(ctx)
+            .setTitle("Konfigurasi Upstream Proxy (HTTP)")
+            .setView(container)
+            .setPositiveButton("Simpan") { _, _ ->
+                val host = edtHost.text.toString().trim()
+                val port = edtPort.text.toString().trim().toIntOrNull() ?: 8080
+                EnginePrefs.setUpstreamProxyHost(ctx, host)
+                EnginePrefs.setUpstreamProxyPort(ctx, port.coerceIn(1, 65535))
+                EnginePrefs.setUpstreamProxyUser(ctx, edtUser.text.toString().trim())
+                EnginePrefs.setUpstreamProxyPass(ctx, edtPass.text.toString())
+                if (enableAfterSave && host.isNotBlank()) {
+                    EnginePrefs.setUpstreamProxyEnabled(ctx, true)
+                }
+                engineStatusView?.text = buildEngineSummaryText()
+                showDualEngineManualDialog()
+            }
+            .setNegativeButton("Batal") { _, _ -> showDualEngineManualDialog() }
+            .show()
+    }
+
+    private fun showWarpEndpointDialog() {
+        val ctx = requireContext()
+        val input = EditText(ctx).apply {
+            hint = "Contoh: 162.159.192.1:2408 (kosongkan = otomatis)"
+            setText(EnginePrefs.getWarpEndpointOverride(ctx))
+            inputType = InputType.TYPE_CLASS_TEXT
+            setPadding(48, 32, 48, 32)
+        }
+        AlertDialog.Builder(ctx)
+            .setTitle("WARP / WireGuard Endpoint Override")
+            .setView(input)
+            .setPositiveButton("Simpan") { _, _ ->
+                EnginePrefs.setWarpEndpointOverride(ctx, input.text.toString().trim())
+                engineStatusView?.text = buildEngineSummaryText()
+                showDualEngineManualDialog()
+            }
+            .setNegativeButton("Batal") { _, _ -> showDualEngineManualDialog() }
+            .show()
+    }
+
     private fun refreshUiValues() {
         val ctx = requireContext()
-        engineStatusView?.text = DualEnginePresetManager.summary(ctx)
+        engineStatusView?.text = buildEngineSummaryText()
         val usingCustom = dataUtil.useCustomMirror && dataUtil.customMirrorUrl.isNotBlank()
         binding.btnSelectMirror.text = if (usingCustom) "API Kustom" else dataUtil.selectedMirrorName
         binding.txtActiveSourceUrl.text = dataUtil.effectiveApiUrl
