@@ -1,6 +1,8 @@
 package com.vpngater.app.fragment
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Color
@@ -11,11 +13,14 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.telephony.TelephonyManager
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.core.content.edit
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -24,6 +29,10 @@ import com.bumptech.glide.Glide
 import com.vpngater.app.App
 import com.vpngater.app.R
 import com.vpngater.app.databinding.FragmentStatusBinding
+import com.vpngater.app.engine.AltTrafficSnapshot
+import com.vpngater.app.engine.AltTunnelPhase
+import com.vpngater.app.engine.AltTunnelSnapshot
+import com.vpngater.app.engine.AltTunnelStateHub
 import com.vpngater.app.utils.AppLogger
 import com.vpngater.app.utils.DataUtil
 import de.blinkt.openvpn.core.ConnectionStatus
@@ -44,7 +53,11 @@ import java.net.Inet4Address
 import java.net.URL
 import java.util.Locale
 
-class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountListener {
+class StatusFragment : Fragment(),
+    VpnStatus.StateListener,
+    VpnStatus.ByteCountListener,
+    AltTunnelStateHub.StateListener,
+    AltTunnelStateHub.TrafficListener {
 
     private var _binding: FragmentStatusBinding? = null
     private val binding get() = _binding!!
@@ -56,15 +69,47 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private var pendingRouteArgs: RouteArgs? = null
     private var currentCheckIpUrl = "https://ipwho.is/"
 
+    // State per-engine milik VPNGATEr sendiri
     private var isOpenVpnConnected = false
+    private var isOpenVpnConnecting = false
     private var isSoftEtherConnected = false
+    private var isSoftEtherConnecting = false
     private var isSstpConnected = false
     private var softEtherAssignedIp: String = ""
+    private var altSnapshot: AltTunnelSnapshot = AltTunnelStateHub.currentSnapshot
+
+    // Tracking sesi & statistik
     private var sessionGeneration: Long = 0L
+    private var connectedStartMs: Long = 0L
     private var ipLookupJob: Job? = null
+    private var isIpLookupRunning = false
     private var vpnCallbackRegistered = false
     private var lastKnownSystemVpnActive = false
     private var detectedLocalCountryCode: String = ""
+    private var currentTotalRxBytes = 0L
+    private var currentTotalTxBytes = 0L
+    private var currentSessionSummaryText = ""
+
+    private val durationHandler = Handler(Looper.getMainLooper())
+    private val durationRunnable = object : Runnable {
+        override fun run() {
+            if (!isAdded || _binding == null) return
+            if (connectedStartMs > 0L) {
+                val elapsed = (System.currentTimeMillis() - connectedStartMs).coerceAtLeast(0L)
+                val formatted = formatDuration(elapsed)
+                _binding?.txtDurationBadge?.text = formatted
+                _binding?.txtSessionDuration?.text = "Durasi: $formatted"
+                durationHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
+
+    private enum class OverallStatus {
+        CONNECTED,
+        CONNECTING,
+        OTHER_VPN,
+        DISCONNECTED
+    }
 
     private data class RouteArgs(
         val x1: Float,
@@ -81,6 +126,27 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val isp: String,
         val countryCode: String,
         val source: String
+    )
+
+    private data class SessionMeta(
+        val badge: String,
+        val protocolName: String,
+        val engineName: String,
+        val modeLabel: String,
+        val serverHost: String,
+        val remoteIp: String,
+        val assignedIp: String,
+        val portText: String,
+        val mtuText: String,
+        val dnsText: String,
+        val upstreamText: String,
+        val serverIsp: String,
+        val pingText: String,
+        val scoreText: String,
+        val countryCode: String,
+        val isWireGuard: Boolean,
+        val isProxyMode: Boolean,
+        val isChainedWg: Boolean
     )
 
     private val vpnNetworkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -121,12 +187,18 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
                 when (state) {
                     SoftEtherVpnService.STATE_CONNECTED -> {
                         isSoftEtherConnected = true
+                        isSoftEtherConnecting = false
                         softEtherAssignedIp = assignedIp
-                        updateConnectedUi("CONNECTED • SoftEther", assignedIp)
+                        refreshConnectionSummary()
+                    }
+                    "CONNECTING" -> {
+                        isSoftEtherConnecting = true
+                        refreshConnectionSummary()
                     }
                     SoftEtherVpnService.STATE_DISCONNECTED,
                     SoftEtherVpnService.STATE_ERROR -> {
                         isSoftEtherConnected = false
+                        isSoftEtherConnecting = false
                         softEtherAssignedIp = ""
                         refreshConnectionSummary()
                     }
@@ -138,14 +210,28 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
     private val softEtherTrafficListener = object : SoftEtherVpnService.TrafficListener {
         override fun onSoftEtherTrafficUpdated(snapshot: SoftEtherTrafficSnapshot) {
             if (!isAdded || _binding == null || !isSoftEtherConnected) return
-            updateTrafficGraph(snapshot.inBytesPerSecond(), snapshot.outBytesPerSecond())
+            activity?.runOnUiThread {
+                if (!isAdded || _binding == null || !isSoftEtherConnected) return@runOnUiThread
+                val rxRate = snapshot.inBytesPerSecond()
+                val txRate = snapshot.outBytesPerSecond()
+                currentTotalRxBytes += rxRate.coerceAtLeast(0L)
+                currentTotalTxBytes += txRate.coerceAtLeast(0L)
+                updateTrafficUi(rxRate, txRate, currentTotalRxBytes, currentTotalTxBytes)
+            }
         }
     }
 
     private val sstpTrafficListener = object : SstpVpnService.TrafficListener {
         override fun onSstpTrafficUpdated(snapshot: SstpTrafficSnapshot) {
             if (!isAdded || _binding == null || !isSstpConnected) return
-            updateTrafficGraph(snapshot.inBytesPerSecond(), snapshot.outBytesPerSecond())
+            activity?.runOnUiThread {
+                if (!isAdded || _binding == null || !isSstpConnected) return@runOnUiThread
+                val rxRate = snapshot.inBytesPerSecond()
+                val txRate = snapshot.outBytesPerSecond()
+                currentTotalRxBytes += rxRate.coerceAtLeast(0L)
+                currentTotalTxBytes += txRate.coerceAtLeast(0L)
+                updateTrafficUi(rxRate, txRate, currentTotalRxBytes, currentTotalTxBytes)
+            }
         }
     }
 
@@ -175,7 +261,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         detectedLocalCountryCode = prefs.getString(KEY_LAST_LOCAL_COUNTRY, "").orEmpty()
 
         isMapLoaded = false
-        binding.webviewRouteMap?.apply {
+        binding.webviewRouteMap.apply {
             settings.javaScriptEnabled = true
             @Suppress("DEPRECATION")
             settings.allowFileAccess = true
@@ -189,12 +275,31 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             loadUrl("file:///android_asset/world_route_map.html")
         }
 
-        binding.btnCheckIp?.setOnClickListener {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentCheckIpUrl)))
+        binding.btnCheckIp.setOnClickListener {
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentCheckIpUrl)))
+            }
+        }
+
+        binding.btnRefreshStatus.setOnClickListener {
+            if (isIpLookupRunning) {
+                Toast.makeText(requireContext(), "Pengecekan IP sedang berjalan...", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            syncSstpStateFromPrefs()
+            refreshConnectionSummary(forceIpRefresh = true)
+        }
+
+        binding.btnDisconnect.setOnClickListener {
+            disconnectOwnEngines()
+        }
+
+        binding.btnCopyTunnelInfo.setOnClickListener {
+            copyTunnelInfoToClipboard()
         }
 
         syncSstpStateFromPrefs()
-        refreshConnectionSummary()
+        refreshConnectionSummary(forceIpRefresh = true)
     }
 
     override fun onResume() {
@@ -204,9 +309,12 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         SoftEtherVpnService.addStateListener(softEtherStateListener)
         SoftEtherVpnService.addTrafficListener(softEtherTrafficListener)
         SstpVpnService.addTrafficListener(sstpTrafficListener)
+        AltTunnelStateHub.addStateListener(this)
+        AltTunnelStateHub.addTrafficListener(this)
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         registerVpnNetworkCallback()
         syncSstpStateFromPrefs()
+        altSnapshot = AltTunnelStateHub.currentSnapshot
         refreshConnectionSummary()
     }
 
@@ -217,16 +325,606 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         SoftEtherVpnService.removeStateListener(softEtherStateListener)
         SoftEtherVpnService.removeTrafficListener(softEtherTrafficListener)
         SstpVpnService.removeTrafficListener(sstpTrafficListener)
+        AltTunnelStateHub.removeStateListener(this)
+        AltTunnelStateHub.removeTrafficListener(this)
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
         unregisterVpnNetworkCallback()
+        stopDurationTimer()
     }
 
     override fun onDestroyView() {
+        stopDurationTimer()
         ipLookupJob?.cancel()
         ipLookupJob = null
+        isIpLookupRunning = false
         isMapLoaded = false
         super.onDestroyView()
         _binding = null
+    }
+
+    // --- AltTunnelStateHub callbacks ---
+
+    override fun onAltHubStateChanged(snapshot: AltTunnelSnapshot) {
+        if (!isAdded || _binding == null) return
+        altSnapshot = snapshot
+        if (snapshot.phase == AltTunnelPhase.DISCONNECTED || snapshot.phase == AltTunnelPhase.ERROR) {
+            currentTotalRxBytes = 0L
+            currentTotalTxBytes = 0L
+        }
+        refreshConnectionSummary()
+    }
+
+    override fun onAltHubTrafficUpdated(snapshot: AltTrafficSnapshot) {
+        if (!isAdded || _binding == null) return
+        if (!altSnapshot.isActiveOrPending) return
+        currentTotalRxBytes = snapshot.inBytes
+        currentTotalTxBytes = snapshot.outBytes
+        updateTrafficUi(snapshot.inBps, snapshot.outBps, snapshot.inBytes, snapshot.outBytes)
+    }
+
+    // --- OpenVPN callbacks ---
+
+    override fun updateState(
+        state: String?,
+        logmessage: String?,
+        localizedResId: Int,
+        level: ConnectionStatus?,
+        intent: Intent?
+    ) {
+        if (!isAdded || _binding == null) return
+        requireActivity().runOnUiThread {
+            if (!isAdded || _binding == null) return@runOnUiThread
+            isOpenVpnConnected = level == ConnectionStatus.LEVEL_CONNECTED
+            isOpenVpnConnecting = level == ConnectionStatus.LEVEL_CONNECTING_NO_SERVER_REPLY_YET ||
+                level == ConnectionStatus.LEVEL_CONNECTING_SERVER_REPLIED ||
+                level == ConnectionStatus.LEVEL_START ||
+                level == ConnectionStatus.LEVEL_AUTH_PENDING ||
+                level == ConnectionStatus.LEVEL_GET_CONFIG
+            refreshConnectionSummary()
+        }
+    }
+
+    override fun setConnectedVPN(uuid: String?) = Unit
+
+    override fun updateByteCount(`in`: Long, out: Long, diffIn: Long, diffOut: Long) {
+        if (!isAdded || _binding == null || !isOpenVpnConnected) return
+        val interval = OpenVPNManagement.mBytecountInterval.coerceAtLeast(1)
+        requireActivity().runOnUiThread {
+            if (!isAdded || _binding == null || !isOpenVpnConnected) return@runOnUiThread
+            currentTotalRxBytes = `in`.coerceAtLeast(0L)
+            currentTotalTxBytes = out.coerceAtLeast(0L)
+            updateTrafficUi(diffIn / interval, diffOut / interval, currentTotalRxBytes, currentTotalTxBytes)
+        }
+    }
+
+    // --- Deteksi Anti False Positive ---
+
+    private fun isSystemVpnActive(): Boolean {
+        return try {
+            val cm = requireContext().getSystemService(ConnectivityManager::class.java) ?: return false
+            val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+                return true
+            }
+            @Suppress("DEPRECATION")
+            cm.allNetworks.any { network ->
+                cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun syncSstpStateFromPrefs() {
+        val rootActive = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
+        if (!rootActive) {
+            isSstpConnected = false
+            // Hapus stale HOME_CONNECTED_IP setelah sesi MS-SSTP terputus
+            if (!prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").isNullOrEmpty()) {
+                prefs.edit { remove(OscPrefKey.HOME_CONNECTED_IP.toString()) }
+            }
+        } else {
+            val ip = prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
+            isSstpConnected = ip.isNotEmpty() && isSystemVpnActive()
+        }
+    }
+
+    private fun isOwnEngineConnected(): Boolean {
+        return altSnapshot.isConnected ||
+            isSstpConnected ||
+            isSoftEtherConnected ||
+            isOpenVpnConnected
+    }
+
+    private fun isOwnEngineConnecting(): Boolean {
+        return altSnapshot.isConnecting ||
+            isSoftEtherConnecting ||
+            isOpenVpnConnecting
+    }
+
+    private fun resolveOverallStatus(systemVpnActive: Boolean): OverallStatus {
+        return when {
+            isOwnEngineConnected() -> OverallStatus.CONNECTED
+            isOwnEngineConnecting() -> OverallStatus.CONNECTING
+            systemVpnActive -> OverallStatus.OTHER_VPN
+            else -> OverallStatus.DISCONNECTED
+        }
+    }
+
+    private fun buildSessionMeta(): SessionMeta {
+        val lastConn = dataUtil.lastVPNConnection
+        val lastMethod = dataUtil.getStringSetting(DataUtil.LAST_CONNECT_METHOD, "").orEmpty()
+        val rawEngine = altSnapshot.engineLabel
+
+        val isProxyMode = rawEngine.contains("proxy", true) || lastMethod.contains("proxy", true)
+        val isChainedWg = rawEngine.contains("+ WG", true) ||
+            rawEngine.contains("WG+", true) ||
+            lastMethod.contains("chain", true) ||
+            lastMethod.contains("+wg", true)
+        val isWireGuard = !isChainedWg && (
+            rawEngine.contains("wireguard", true) ||
+                rawEngine.contains("warp", true) ||
+                rawEngine.contains("amnezia", true) ||
+                lastMethod.contains("wireguard", true) ||
+                lastMethod.contains("warp", true) ||
+                lastMethod.contains("wg", true)
+            )
+
+        val protoName: String
+        val engineName: String
+        when {
+            altSnapshot.isActiveOrPending -> {
+                engineName = when {
+                    rawEngine.contains("alt", true) -> "Alt Pure Kotlin"
+                    rawEngine.contains("warp", true) || rawEngine.contains("wireguard", true) -> "Built-in WG"
+                    rawEngine.contains("l2tp", true) -> "Built-in IPsec"
+                    rawEngine.contains("proxy", true) -> "Proxy Engine"
+                    else -> rawEngine.ifBlank { "Alt" }
+                }
+                protoName = when {
+                    rawEngine.contains("sstp", true) -> "MS-SSTP"
+                    rawEngine.contains("l2tp", true) -> "L2TP/IPsec"
+                    rawEngine.contains("openvpn", true) -> "OpenVPN"
+                    rawEngine.contains("warp", true) -> "WARP / WG"
+                    rawEngine.contains("wireguard", true) -> "WireGuard"
+                    rawEngine.contains("proxy", true) -> "Local Proxy"
+                    else -> rawEngine.ifBlank { "VPN" }
+                }
+            }
+            isSstpConnected -> {
+                protoName = "MS-SSTP"
+                engineName = "kittoku"
+            }
+            isSoftEtherConnected || isSoftEtherConnecting -> {
+                protoName = "SoftEther"
+                engineName = "Native"
+            }
+            isOpenVpnConnected || isOpenVpnConnecting -> {
+                protoName = "OpenVPN"
+                engineName = "Native (ICS)"
+            }
+            else -> {
+                protoName = "-"
+                engineName = "-"
+            }
+        }
+
+        val modeLabel = when {
+            isProxyMode -> "Proxy Mode"
+            isChainedWg -> "VPN + WG"
+            else -> "VPN"
+        }
+
+        val host = altSnapshot.serverHost.ifBlank {
+            if (isWireGuard) "WireGuard / WARP" else lastConn?.calculateHostName.orEmpty().ifBlank { "-" }
+        }
+        val remoteIp = altSnapshot.serverIp.ifBlank {
+            if (isWireGuard) "Memeriksa..." else lastConn?.ip.orEmpty().ifBlank { "-" }
+        }
+        val assignedIp = when {
+            altSnapshot.assignedIp.isNotBlank() -> altSnapshot.assignedIp
+            isSstpConnected -> prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
+            isSoftEtherConnected -> softEtherAssignedIp
+            else -> ""
+        }
+        val countryCode = normalizeCountryCode(
+            altSnapshot.countryShort.ifBlank {
+                if (isWireGuard) "" else lastConn?.countryShort.orEmpty()
+            }
+        )
+        val serverIsp = altSnapshot.operatorText.ifBlank {
+            if (isWireGuard) "Memeriksa..." else lastConn?.operator.orEmpty().ifBlank { "-" }
+        }
+        val pingText = altSnapshot.pingText.ifBlank {
+            if (isWireGuard) "-" else lastConn?.pingAsString.orEmpty().ifBlank { "-" }
+        }
+        val scoreText = altSnapshot.scoreText.ifBlank {
+            if (isWireGuard) "-" else lastConn?.scoreAsString.orEmpty().ifBlank { "-" }
+        }
+
+        val portText = when {
+            isProxyMode -> "127.0.0.1:${prefs.getInt("proxy_local_port", 1080)}"
+            lastConn != null && lastConn.port > 0 -> lastConn.port.toString()
+            protoName == "MS-SSTP" -> "443"
+            protoName == "L2TP/IPsec" -> "500 / 4500"
+            isWireGuard -> "51820 / 2408"
+            else -> "-"
+        }
+        val mtuText = when {
+            isChainedWg -> "1220"
+            protoName == "MS-SSTP" || protoName == "L2TP/IPsec" -> "1400"
+            isWireGuard -> "1280"
+            isProxyMode -> "-"
+            else -> "1500 (auto)"
+        }
+        val dnsText = altSnapshot.dnsServer.ifBlank {
+            prefs.getString("custom_dns", "").orEmpty().ifBlank { "Auto / System DNS" }
+        }
+        val upstreamText = when {
+            isChainedWg -> "Chaining aktif (VPN + WireGuard)"
+            isProxyMode -> "Local Proxy (${portText})"
+            prefs.getBoolean("upstream_proxy_enabled", false) -> {
+                val ph = prefs.getString("upstream_proxy_host", "").orEmpty()
+                val pp = prefs.getInt("upstream_proxy_port", 8080)
+                if (ph.isNotBlank()) "$ph:$pp" else "Aktif"
+            }
+            else -> "Tidak digunakan"
+        }
+
+        val badgeText = when {
+            protoName == "-" -> "CONNECTED"
+            isChainedWg -> "CONNECTED • $protoName + WG"
+            isProxyMode -> "CONNECTED • Proxy Mode"
+            else -> "CONNECTED • $protoName"
+        }
+
+        return SessionMeta(
+            badge = badgeText,
+            protocolName = protoName,
+            engineName = engineName,
+            modeLabel = modeLabel,
+            serverHost = host,
+            remoteIp = remoteIp,
+            assignedIp = assignedIp,
+            portText = portText,
+            mtuText = mtuText,
+            dnsText = dnsText,
+            upstreamText = upstreamText,
+            serverIsp = serverIsp,
+            pingText = pingText,
+            scoreText = scoreText,
+            countryCode = countryCode,
+            isWireGuard = isWireGuard,
+            isProxyMode = isProxyMode,
+            isChainedWg = isChainedWg
+        )
+    }
+
+    private fun refreshConnectionSummary(forceIpRefresh: Boolean = false) {
+        val b = _binding ?: return
+        val systemVpnActive = isSystemVpnActive()
+        lastKnownSystemVpnActive = systemVpnActive
+
+        isOpenVpnConnected = try {
+            VpnStatus.isVPNActive() && systemVpnActive
+        } catch (_: Exception) {
+            false
+        }
+
+        if (!systemVpnActive && !isSoftEtherConnected && !altSnapshot.isActiveOrPending) {
+            isSstpConnected = false
+        }
+
+        val status = resolveOverallStatus(systemVpnActive)
+        val localCode = resolveLocalCountryCode()
+        val localIsp = detectLocalIspFallback()
+        val localIp = detectLocalIpv4()
+
+        when (status) {
+            OverallStatus.CONNECTED -> {
+                val meta = buildSessionMeta()
+                val startedAt = when {
+                    altSnapshot.connectedAtMs > 0L -> altSnapshot.connectedAtMs
+                    connectedStartMs > 0L -> connectedStartMs
+                    else -> System.currentTimeMillis()
+                }
+                startDurationTimer(startedAt)
+                applySwitchState(connected = true)
+                b.txtStatusBadge.text = meta.badge
+                b.txtStatusBadge.setTextColor(Color.parseColor("#34D399"))
+                b.txtEngineModeMeta.text = "Engine: ${meta.engineName} • Mode: ${meta.modeLabel}"
+                b.btnDisconnect.isEnabled = true
+                b.btnDisconnect.alpha = 1f
+
+                val flagCode = if (meta.countryCode != "ZZ") meta.countryCode else localCode
+                bindCircularFlag(flagCode)
+
+                b.txtServerHost.text = "Server: ${meta.serverHost}"
+                b.txtRemoteIp.text = "Remote IP: ${meta.assignedIp.ifBlank { meta.remoteIp }}"
+                b.txtServerIsp.text = "ISP: ${meta.serverIsp}"
+                b.txtPingScore.text = "Ping: ${meta.pingText} • Score: ${meta.scoreText}"
+                b.txtClientIp.text = "Local IP: $localIp • Exit IP: Memeriksa..."
+                b.txtClientIsp.text = formatLocalAndExitIsp(localIsp, "Memeriksa...")
+
+                updateTunnelInfoCard(meta, localIp, exitIp = "-")
+                currentCheckIpUrl = if (meta.isWireGuard) "https://ipinfo.io/" else "https://ipleak.net/"
+
+                val pinLabel = buildRoutePinLabel(meta, flagCode)
+                if (!meta.isWireGuard || flagCode != localCode) {
+                    updateRouteMap(localCode, flagCode, localCode, pinLabel, active = true)
+                }
+                if (forceIpRefresh || sessionGeneration == 0L) {
+                    sessionGeneration++
+                    fetchPublicIpInfo(expectOwnVpn = true, isWireGuard = meta.isWireGuard, meta = meta)
+                } else {
+                    fetchPublicIpInfo(expectOwnVpn = true, isWireGuard = meta.isWireGuard, meta = meta)
+                }
+            }
+
+            OverallStatus.CONNECTING -> {
+                val meta = buildSessionMeta()
+                stopDurationTimer(resetText = false)
+                applySwitchState(connected = false)
+                b.txtStatusBadge.text = if (meta.protocolName != "-") {
+                    "CONNECTING • ${meta.protocolName}"
+                } else {
+                    "CONNECTING..."
+                }
+                b.txtStatusBadge.setTextColor(Color.parseColor("#FBBF24"))
+                b.txtEngineModeMeta.text = "Engine: ${meta.engineName} • Mode: ${meta.modeLabel}"
+                b.btnDisconnect.isEnabled = true
+                b.btnDisconnect.alpha = 1f
+
+                val flagCode = if (meta.countryCode != "ZZ") meta.countryCode else localCode
+                bindCircularFlag(flagCode)
+                b.txtServerHost.text = "Server: ${meta.serverHost}"
+                b.txtRemoteIp.text = "Remote IP: ${meta.remoteIp}"
+                b.txtServerIsp.text = "ISP: Menghubungkan..."
+                b.txtPingScore.text = "Ping: ${meta.pingText} • Score: ${meta.scoreText}"
+                updateTunnelInfoCard(meta, localIp, exitIp = "Menghubungkan...")
+                updateRouteMap(localCode, flagCode, localCode, "Menghubungkan", active = false)
+            }
+
+            OverallStatus.OTHER_VPN -> {
+                // VPN aplikasi lain terdeteksi — JANGAN tampilkan CONNECTED atau nyalakan rute aktif!
+                stopDurationTimer(resetText = true)
+                resetTrafficAndGraph()
+                sessionGeneration++
+                currentCheckIpUrl = "https://ipwho.is/"
+                applySwitchState(connected = false)
+                b.txtStatusBadge.text = "VPN LAIN AKTIF"
+                b.txtStatusBadge.setTextColor(Color.parseColor("#FB923C"))
+                b.txtEngineModeMeta.text = "Engine VPNGATEr tidak aktif (VPN eksternal terdeteksi)"
+                b.btnDisconnect.isEnabled = false
+                b.btnDisconnect.alpha = 0.5f
+
+                bindCircularFlag(localCode)
+                b.txtServerHost.text = "Server: VPN Aplikasi Lain"
+                b.txtRemoteIp.text = "Remote IP: -"
+                b.txtServerIsp.text = "ISP: -"
+                b.txtPingScore.text = "Ping: - • Score: -"
+                b.txtClientIp.text = "Local IP: $localIp"
+                b.txtClientIsp.text = "Local ISP: $localIsp"
+                resetTunnelInfoCard(localIp, upstreamNote = "Interface TRANSPORT_VPN eksternal")
+                updateRouteMap(localCode, localCode, localCode, "VPN Lain", active = false)
+                fetchPublicIpInfo(expectOwnVpn = false, isWireGuard = false, meta = null)
+            }
+
+            OverallStatus.DISCONNECTED -> {
+                stopDurationTimer(resetText = true)
+                resetTrafficAndGraph()
+                sessionGeneration++
+                currentCheckIpUrl = "https://ipwho.is/"
+                applySwitchState(connected = false)
+                b.txtStatusBadge.text = "DISCONNECTED"
+                b.txtStatusBadge.setTextColor(Color.parseColor("#94A3B8"))
+                b.txtEngineModeMeta.text = "Engine: - • Mode: VPN"
+                b.btnDisconnect.isEnabled = false
+                b.btnDisconnect.alpha = 0.5f
+
+                bindCircularFlag(localCode)
+                b.txtServerHost.text = "Server: -"
+                b.txtRemoteIp.text = "Remote IP: -"
+                b.txtServerIsp.text = "ISP: -"
+                b.txtPingScore.text = "Ping: - • Score: -"
+                b.txtClientIp.text = "Local IP: $localIp"
+                b.txtClientIsp.text = "Local ISP: $localIsp"
+                resetTunnelInfoCard(localIp, upstreamNote = "Tidak digunakan")
+                updateRouteMap(localCode, localCode, localCode, "Local", active = false)
+                fetchPublicIpInfo(expectOwnVpn = false, isWireGuard = false, meta = null)
+            }
+        }
+    }
+
+    private fun buildRoutePinLabel(meta: SessionMeta, exitCode: String): String {
+        val code = if (exitCode == "ZZ") "EXIT" else exitCode
+        return when {
+            meta.isProxyMode -> "$code • Proxy"
+            meta.isChainedWg -> "$code • VPN+WG"
+            meta.isWireGuard -> "$code • WG/WARP"
+            meta.protocolName == "L2TP/IPsec" -> "$code • L2TP"
+            meta.protocolName == "MS-SSTP" -> "$code • SSTP"
+            meta.protocolName == "SoftEther" -> "$code • SE"
+            meta.protocolName == "OpenVPN" -> "$code • OVPN"
+            else -> code
+        }
+    }
+
+    private fun updateTunnelInfoCard(meta: SessionMeta, localIp: String, exitIp: String) {
+        val b = _binding ?: return
+        val ipSummary = if (meta.assignedIp.isNotBlank()) {
+            "Publik: $exitIp • Tunnel: ${meta.assignedIp} • Lokal: $localIp"
+        } else {
+            "Publik: $exitIp • Lokal: $localIp"
+        }
+        b.txtInfoEndpoint.text = "Hostname / Endpoint: ${meta.serverHost}"
+        b.txtInfoIps.text = "IP Publik / Lokal: $ipSummary"
+        b.txtInfoProtoPort.text = "Protokol & Port: ${meta.protocolName} (${meta.engineName}) • Port ${meta.portText}"
+        b.txtInfoMtu.text = "MTU: ${meta.mtuText}"
+        b.txtInfoDns.text = "DNS / DoH Aktif: ${meta.dnsText}"
+        b.txtInfoUpstream.text = "Upstream Proxy / Chaining: ${meta.upstreamText}"
+
+        currentSessionSummaryText = buildString {
+            appendLine("Status: ${meta.badge}")
+            appendLine("Mode: ${meta.modeLabel}")
+            appendLine("Hostname/Endpoint: ${meta.serverHost}")
+            appendLine("IP: $ipSummary")
+            appendLine("Protokol & Port: ${meta.protocolName} (${meta.engineName}) • ${meta.portText}")
+            appendLine("MTU: ${meta.mtuText}")
+            appendLine("DNS/DoH: ${meta.dnsText}")
+            appendLine("Upstream/Chaining: ${meta.upstreamText}")
+        }
+    }
+
+    private fun resetTunnelInfoCard(localIp: String, upstreamNote: String) {
+        val b = _binding ?: return
+        b.txtInfoEndpoint.text = "Hostname / Endpoint: -"
+        b.txtInfoIps.text = "IP Publik / Lokal: $localIp"
+        b.txtInfoProtoPort.text = "Protokol & Port: -"
+        b.txtInfoMtu.text = "MTU: -"
+        b.txtInfoDns.text = "DNS / DoH Aktif: -"
+        b.txtInfoUpstream.text = "Upstream Proxy / Chaining: $upstreamNote"
+        currentSessionSummaryText = "Status: ${b.txtStatusBadge.text}\nLocal IP: $localIp"
+    }
+
+    private fun copyTunnelInfoToClipboard() {
+        val text = currentSessionSummaryText.ifBlank { return }
+        val cm = requireContext().getSystemService(ClipboardManager::class.java) ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("VPNGATEr Session Info", text))
+        Toast.makeText(requireContext(), "Info tunnel disalin", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun disconnectOwnEngines() {
+        val ctx = requireContext()
+        // 1. AltTunnelStateHub + AltTunnelVpnService (jika ada)
+        AltTunnelStateHub.markDisconnected()
+        runCatching {
+            val svcClass = Class.forName("com.vpngater.app.engine.AltTunnelVpnService")
+            ctx.startService(Intent(ctx, svcClass).setAction("ACTION_DISCONNECT"))
+            ctx.stopService(Intent(ctx, svcClass))
+        }
+        // 2. ProxyServerEngine (jika ada)
+        runCatching {
+            val proxyClass = Class.forName("com.vpngater.app.engine.ProxyServerEngine")
+            val stopMethod = proxyClass.getMethod("stop")
+            val instance = proxyClass.getField("INSTANCE").get(null)
+            stopMethod.invoke(instance)
+        }
+        // 3. SoftEtherVpnService
+        runCatching {
+            ctx.startService(Intent(ctx, SoftEtherVpnService::class.java).setAction("DISCONNECT"))
+            ctx.stopService(Intent(ctx, SoftEtherVpnService::class.java))
+        }
+        // 4. SstpVpnService (kittoku)
+        prefs.edit {
+            putBoolean(OscPrefKey.ROOT_STATE.toString(), false)
+            remove(OscPrefKey.HOME_CONNECTED_IP.toString())
+        }
+        runCatching {
+            ctx.stopService(Intent(ctx, SstpVpnService::class.java))
+        }
+        // 5. OpenVPNService (ICS)
+        runCatching {
+            val ovpnSvc = Class.forName("de.blinkt.openvpn.core.OpenVPNService")
+            ctx.stopService(Intent(ctx, ovpnSvc))
+        }
+
+        isOpenVpnConnected = false
+        isOpenVpnConnecting = false
+        isSoftEtherConnected = false
+        isSoftEtherConnecting = false
+        isSstpConnected = false
+        softEtherAssignedIp = ""
+        altSnapshot = AltTunnelStateHub.currentSnapshot
+        refreshConnectionSummary(forceIpRefresh = true)
+        Toast.makeText(ctx, "Koneksi VPNGATEr diputus", Toast.LENGTH_SHORT).show()
+    }
+
+    // --- Trafik & Durasi ---
+
+    private fun updateTrafficUi(inBps: Long, outBps: Long, totalInBytes: Long, totalOutBytes: Long) {
+        val b = _binding ?: return
+        val downKbps = inBps.coerceAtLeast(0L) / 1024f
+        val upKbps = outBps.coerceAtLeast(0L) / 1024f
+        b.trafficGraphView.addSample(downKbps, upKbps)
+        b.txtDownloadSpeed.text = String.format(Locale.US, "↓ %.1f KB/s", downKbps)
+        b.txtUploadSpeed.text = String.format(Locale.US, "↑ %.1f KB/s", upKbps)
+        b.txtDownloadTotal.text = "Total: ${formatBytes(totalInBytes)}"
+        b.txtUploadTotal.text = "Total: ${formatBytes(totalOutBytes)}"
+    }
+
+    private fun resetTrafficAndGraph() {
+        currentTotalRxBytes = 0L
+        currentTotalTxBytes = 0L
+        val b = _binding ?: return
+        b.trafficGraphView.reset()
+        b.txtDownloadSpeed.text = "↓ 0.0 KB/s"
+        b.txtUploadSpeed.text = "↑ 0.0 KB/s"
+        b.txtDownloadTotal.text = "Total: 0 B"
+        b.txtUploadTotal.text = "Total: 0 B"
+    }
+
+    private fun startDurationTimer(startTimeMs: Long) {
+        if (connectedStartMs != startTimeMs) {
+            connectedStartMs = startTimeMs
+        }
+        durationHandler.removeCallbacks(durationRunnable)
+        durationHandler.post(durationRunnable)
+    }
+
+    private fun stopDurationTimer(resetText: Boolean = false) {
+        durationHandler.removeCallbacks(durationRunnable)
+        if (resetText) {
+            connectedStartMs = 0L
+            _binding?.txtDurationBadge?.text = "00:00:00"
+            _binding?.txtSessionDuration?.text = "Durasi: 00:00:00"
+        }
+    }
+
+    private fun formatDuration(ms: Long): String {
+        val totalSec = ms / 1000L
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        val b = bytes.coerceAtLeast(0L)
+        return when {
+            b >= 1_073_741_824L -> String.format(Locale.US, "%.2f GB", b / 1_073_741_824.0)
+            b >= 1_048_576L -> String.format(Locale.US, "%.2f MB", b / 1_048_576.0)
+            b >= 1024L -> String.format(Locale.US, "%.1f KB", b / 1024.0)
+            else -> "$b B"
+        }
+    }
+
+    // --- Jaringan & Callback ---
+
+    private fun registerVpnNetworkCallback() {
+        if (vpnCallbackRegistered) return
+        try {
+            val cm = requireContext().getSystemService(ConnectivityManager::class.java) ?: return
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            cm.registerNetworkCallback(request, vpnNetworkCallback)
+            vpnCallbackRegistered = true
+        } catch (_: Exception) {
+            vpnCallbackRegistered = false
+        }
+    }
+
+    private fun unregisterVpnNetworkCallback() {
+        if (!vpnCallbackRegistered) return
+        try {
+            val cm = requireContext().getSystemService(ConnectivityManager::class.java)
+            cm?.unregisterNetworkCallback(vpnNetworkCallback)
+        } catch (_: Exception) {
+        } finally {
+            vpnCallbackRegistered = false
+        }
     }
 
     private fun resolveLocalCountryCode(): String {
@@ -255,220 +953,13 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         return "ZZ"
     }
 
-    private fun registerVpnNetworkCallback() {
-        if (vpnCallbackRegistered) return
-        try {
-            val cm = requireContext().getSystemService(ConnectivityManager::class.java) ?: return
-            val request = NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
-                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                .build()
-            cm.registerNetworkCallback(request, vpnNetworkCallback)
-            vpnCallbackRegistered = true
-        } catch (_: Exception) {
-            vpnCallbackRegistered = false
-        }
-    }
-
-    private fun unregisterVpnNetworkCallback() {
-        if (!vpnCallbackRegistered) return
-        try {
-            val cm = requireContext().getSystemService(ConnectivityManager::class.java)
-            cm?.unregisterNetworkCallback(vpnNetworkCallback)
-        } catch (_: Exception) {
-        } finally {
-            vpnCallbackRegistered = false
-        }
-    }
-
-    override fun updateState(
-        state: String?,
-        logmessage: String?,
-        localizedResId: Int,
-        level: ConnectionStatus?,
-        intent: Intent?
-    ) {
-        if (!isAdded || _binding == null) return
-        requireActivity().runOnUiThread {
-            isOpenVpnConnected = level == ConnectionStatus.LEVEL_CONNECTED
-            refreshConnectionSummary()
-        }
-    }
-
-    override fun setConnectedVPN(uuid: String?) = Unit
-
-    override fun updateByteCount(`in`: Long, out: Long, diffIn: Long, diffOut: Long) {
-        if (!isAdded || _binding == null || !isOpenVpnConnected) return
-        val interval = OpenVPNManagement.mBytecountInterval.coerceAtLeast(1)
-        requireActivity().runOnUiThread {
-            updateTrafficGraph(`in` = diffIn / interval, out = diffOut / interval)
-        }
-    }
-
-    private fun updateTrafficGraph(`in`: Long, out: Long) {
+    private fun bindCircularFlag(countryCode: String) {
         val b = _binding ?: return
-        val downKbps = `in` / 1024f
-        val upKbps = out / 1024f
-        b.trafficGraphView?.addSample(downKbps, upKbps)
-        b.txtDownloadSpeed?.text = String.format(Locale.US, "↓ %.1f KB/s", downKbps)
-        b.txtUploadSpeed?.text = String.format(Locale.US, "↑ %.1f KB/s", upKbps)
-    }
-
-    private fun syncSstpStateFromPrefs() {
-        val rootActive = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
-        if (!rootActive) {
-            isSstpConnected = false
-            if (!prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").isNullOrEmpty()) {
-                prefs.edit { remove(OscPrefKey.HOME_CONNECTED_IP.toString()) }
-            }
-        } else {
-            val ip = prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
-            isSstpConnected = ip.isNotEmpty() && isSystemVpnActive()
-        }
-    }
-
-    private fun isSystemVpnActive(): Boolean {
-        return try {
-            val cm = requireContext().getSystemService(ConnectivityManager::class.java) ?: return false
-            val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
-            if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
-                return true
-            }
-            @Suppress("DEPRECATION")
-            cm.allNetworks.any { network ->
-                cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun isAnyVpnActive(): Boolean =
-        isSystemVpnActive() || isSoftEtherConnected || isOpenVpnConnected || isSstpConnected
-
-    private fun refreshConnectionSummary() {
-        val b = _binding ?: return
-        val systemVpnActive = isSystemVpnActive()
-        lastKnownSystemVpnActive = systemVpnActive
-
-        isOpenVpnConnected = try {
-            VpnStatus.isVPNActive() && systemVpnActive
-        } catch (_: Exception) {
-            false
-        }
-
-        if (!systemVpnActive && !isSoftEtherConnected) {
-            isSstpConnected = false
-        }
-
-        val sstpIp = if (isSstpConnected) {
-            prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
-        } else {
-            ""
-        }
-
-        val lastMethod = dataUtil.getStringSetting(DataUtil.LAST_CONNECT_METHOD, "").orEmpty()
-        val lastConn = dataUtil.lastVPNConnection
-
-        when {
-            isSstpConnected -> updateConnectedUi("CONNECTED • MS-SSTP", sstpIp)
-            isSoftEtherConnected -> updateConnectedUi("CONNECTED • SoftEther", softEtherAssignedIp.ifEmpty { lastConn?.ip.orEmpty() })
-            isOpenVpnConnected -> updateConnectedUi("CONNECTED • OpenVPN", lastConn?.ip.orEmpty())
-            systemVpnActive -> {
-                val badge = when {
-                    lastMethod.contains("wireguard", true) || lastMethod.contains("wg", true) || lastMethod.contains("warp", true) ->
-                        "CONNECTED • WireGuard"
-                    lastMethod.equals("l2tp", true) -> "CONNECTED • L2TP/IPsec"
-                    lastMethod.equals("sstp", true) -> "CONNECTED • MS-SSTP"
-                    lastMethod.equals("softether", true) -> "CONNECTED • SoftEther"
-                    lastMethod.equals("openvpn", true) -> "CONNECTED • OpenVPN"
-                    else -> "CONNECTED • VPN"
-                }
-                val isWgMode = badge.contains("WireGuard", true)
-                updateConnectedUi(badge, if (isWgMode) "" else lastConn?.ip.orEmpty(), isWireGuard = isWgMode)
-            }
-            else -> {
-                sessionGeneration++
-                val localIsp = detectLocalIspFallback()
-                val localCode = resolveLocalCountryCode()
-                val localName = if (localCode == "ZZ") "Mendeteksi lokasi..." else Locale("", localCode).displayCountry.ifBlank { localCode }
-                currentCheckIpUrl = "https://ipwho.is/"
-                applySwitchState(connected = false)
-                b.txtStatusBadge?.apply {
-                    text = "DISCONNECTED"
-                    setTextColor(Color.parseColor("#94A3B8"))
-                }
-                bindCircularFlag(localCode, localName)
-                b.txtServerHost?.text = "Server: -"
-                b.txtRemoteIp?.text = "Remote IP: -"
-                b.txtServerIsp?.text = "Server ISP: -"
-                b.txtPingScore?.text = "Ping: - • Score: -"
-                b.txtClientIp?.text = "Local IP: ${detectLocalIpv4()}"
-                b.txtClientIsp?.text = "Local ISP: $localIsp"
-                b.trafficGraphView?.reset()
-                b.txtDownloadSpeed?.text = "↓ 0.0 KB/s"
-                b.txtUploadSpeed?.text = "↑ 0.0 KB/s"
-                updateRouteMap(localCode, localCode, localCode, "Local", active = false)
-                fetchPublicIpInfo(vpnActive = false, isWireGuard = false)
-            }
-        }
-    }
-
-    private fun updateConnectedUi(badge: String, assignedIp: String, isWireGuard: Boolean = false) {
-        val b = _binding ?: return
-        sessionGeneration++
-
-        val localCode = resolveLocalCountryCode()
-        val lastConn = dataUtil.lastVPNConnection
-        val rawCountryCode = if (isWireGuard) "" else lastConn?.countryShort?.trim().orEmpty()
-        val hasKnownServerCountry = rawCountryCode.isNotEmpty() && !rawCountryCode.equals("UNKNOWN", true)
-
-        val country: String = when {
-            isWireGuard -> "Mendeteksi lokasi exit..."
-            !lastConn?.countryLong.isNullOrBlank() -> lastConn?.countryLong.orEmpty()
-            hasKnownServerCountry -> Locale("", normalizeCountryCode(rawCountryCode)).displayCountry
-            else -> "Mendeteksi lokasi..."
-        }
-        val countryCode = if (hasKnownServerCountry) normalizeCountryCode(rawCountryCode) else localCode
-        val serverHost = if (isWireGuard) "WireGuard / WARP" else lastConn?.calculateHostName?.takeIf { it.isNotBlank() } ?: "-"
-        val remoteIp = if (isWireGuard) "Memeriksa..." else lastConn?.ip?.takeIf { it.isNotBlank() } ?: "-"
-        val displayIp = assignedIp.ifEmpty { remoteIp }
-        val pingText = if (isWireGuard) "-" else lastConn?.pingAsString?.takeIf { it.isNotBlank() } ?: "-"
-        val scoreText = if (isWireGuard) "-" else lastConn?.scoreAsString?.takeIf { it.isNotBlank() } ?: "-"
-        val serverIsp = if (isWireGuard) "Memeriksa..." else lastConn?.operator?.takeIf { it.isNotBlank() } ?: "-"
-        val localIsp = detectLocalIspFallback()
-
-        currentCheckIpUrl = if (isWireGuard) "https://ipinfo.io/" else "https://ipleak.net/"
-        applySwitchState(connected = true)
-        b.txtStatusBadge?.apply {
-            text = badge
-            setTextColor(Color.parseColor("#34D399"))
-        }
-        bindCircularFlag(countryCode, country)
-
-        b.txtServerHost?.text = "Server: $serverHost"
-        b.txtRemoteIp?.text = "Remote IP: $displayIp"
-        b.txtServerIsp?.text = "Server ISP: $serverIsp"
-        b.txtPingScore?.text = "Ping: $pingText • Score: $scoreText"
-        b.txtClientIp?.text = "Local IP: ${detectLocalIpv4()} • Exit IP: Memeriksa..."
-        b.txtClientIsp?.text = formatLocalAndExitIsp(localIsp, "Memeriksa...")
-
-        if (!isWireGuard) {
-            updateRouteMap(localCode, countryCode, localCode, countryCode, active = true)
-        }
-        fetchPublicIpInfo(vpnActive = true, isWireGuard = isWireGuard)
-    }
-
-    private fun bindCircularFlag(countryCode: String, countryName: String) {
-        val b = _binding ?: return
-        val flagView = b.imgFlagCircle ?: return
         val normalized = normalizeCountryCode(countryCode)
         val lower = normalized.lowercase(Locale.US)
 
-        b.txtConnectedCountry?.text = countryName
-
         if (normalized == "ZZ") {
-            flagView.setImageResource(R.drawable.bg_node_circle)
+            b.imgFlagCircle.setImageResource(R.drawable.bg_node_circle)
             return
         }
 
@@ -477,14 +968,14 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
             Glide.with(this)
                 .load(resId)
                 .circleCrop()
-                .into(flagView)
+                .into(b.imgFlagCircle)
         } else {
             Glide.with(this)
                 .load("https://flagcdn.com/w160/$lower.png")
                 .circleCrop()
                 .placeholder(R.drawable.bg_node_circle)
                 .error(R.drawable.bg_node_circle)
-                .into(flagView)
+                .into(b.imgFlagCircle)
         }
     }
 
@@ -662,7 +1153,11 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         }
     }
 
-    private fun fetchPublicIpInfo(vpnActive: Boolean, isWireGuard: Boolean) {
+    private fun fetchPublicIpInfo(
+        expectOwnVpn: Boolean,
+        isWireGuard: Boolean,
+        meta: SessionMeta?
+    ) {
         if (!isAdded) return
         val gen = sessionGeneration
         val localIp = detectLocalIpv4()
@@ -671,81 +1166,78 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
         val serverIspFallback = if (isWireGuard) "" else normalizeIspLabel(dataUtil.lastVPNConnection?.operator)
 
         ipLookupJob?.cancel()
+        isIpLookupRunning = true
         ipLookupJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            val candidates = if (isWireGuard) {
-                listOfNotNull(queryCloudflareTrace(), queryIpInfoIo(), queryIpWhoIs(), queryIfConfigCo())
-            } else {
-                listOfNotNull(queryIpWhoIs(), queryIpInfoIo(), queryIpApiCo(), queryIfConfigCo())
-            }
-
-            val bestCountryCandidate = if (isWireGuard && localCode != "ZZ") {
-                candidates.firstOrNull { it.countryCode.isNotBlank() && it.countryCode != localCode }
-                    ?: candidates.firstOrNull { it.countryCode.isNotBlank() }
-            } else {
-                candidates.firstOrNull { it.countryCode.isNotBlank() }
-            }
-
-            val primary = if (isWireGuard) {
-                bestCountryCandidate?.takeIf { it.isp.isNotBlank() }
-                    ?: candidates.firstOrNull { it.isp.isNotBlank() && (localCode == "ZZ" || it.countryCode != localCode) }
-                    ?: candidates.firstOrNull { it.isp.isNotBlank() }
-                    ?: bestCountryCandidate
-                    ?: candidates.firstOrNull()
-            } else {
-                candidates.firstOrNull { it.isp.isNotBlank() } ?: candidates.firstOrNull()
-            }
-
-            withContext(Dispatchers.Main) {
-                val b = _binding ?: return@withContext
-                if (gen != sessionGeneration || vpnActive != isAnyVpnActive()) return@withContext
-
-                if (vpnActive) {
-                    val exitIp = primary?.ip?.ifBlank { bestCountryCandidate?.ip.orEmpty() }
-                        ?.ifBlank { "-" } ?: "-"
-                    val exitIsp = when {
-                        primary != null && !isLocalPlaceholderIsp(primary.isp, localIsp) -> primary.isp
-                        serverIspFallback.isNotBlank() -> serverIspFallback
-                        primary != null && primary.isp.isNotBlank() -> primary.isp
-                        else -> "Tidak terdeteksi"
-                    }
-                    if (isWireGuard) {
-                        b.txtRemoteIp?.text = "Remote IP: $exitIp"
-                        b.txtServerIsp?.text = "Server ISP: $exitIsp"
-                    }
-                    b.txtClientIp?.text = "Local IP: $localIp • Exit IP: $exitIp"
-                    b.txtClientIsp?.text = formatLocalAndExitIsp(localIsp, exitIsp)
-
-                    val apiCode = (bestCountryCandidate?.countryCode ?: primary?.countryCode)
-                        ?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotBlank() }
-                    val serverCode = dataUtil.lastVPNConnection?.countryShort?.trim()?.uppercase(Locale.US)
-                        ?.takeIf { it.isNotBlank() && !it.equals("UNKNOWN", true) }
-
-                    if (isWireGuard) {
-                        if (apiCode != null) {
-                            val exitCode = normalizeCountryCode(apiCode)
-                            val exitName = Locale("", exitCode).displayCountry.ifBlank { exitCode }
-                            bindCircularFlag(exitCode, exitName)
-                            updateRouteMap(localCode, exitCode, localCode, exitCode, active = true)
-                        }
-                    } else if (serverCode == null && apiCode != null && apiCode != localCode) {
-                        val exitCode = normalizeCountryCode(apiCode)
-                        val exitName = Locale("", exitCode).displayCountry.ifBlank { exitCode }
-                        bindCircularFlag(exitCode, exitName)
-                        updateRouteMap(localCode, exitCode, localCode, exitCode, active = true)
-                    }
+            try {
+                val candidates = if (isWireGuard) {
+                    listOfNotNull(queryCloudflareTrace(), queryIpInfoIo(), queryIpWhoIs(), queryIfConfigCo())
                 } else {
-                    val finalIp = primary?.ip?.ifBlank { localIp } ?: localIp
-                    val finalIsp = primary?.isp?.ifBlank { localIsp } ?: localIsp
-                    val detectedCode = normalizeCountryCode(primary?.countryCode ?: localCode)
-                    if (detectedCode != "ZZ") {
-                        detectedLocalCountryCode = detectedCode
-                        prefs.edit { putString(KEY_LAST_LOCAL_COUNTRY, detectedCode) }
+                    listOfNotNull(queryIpWhoIs(), queryIpInfoIo(), queryIpApiCo(), queryIfConfigCo())
+                }
+
+                val bestCountryCandidate = if (isWireGuard && localCode != "ZZ") {
+                    candidates.firstOrNull { it.countryCode.isNotBlank() && it.countryCode != localCode }
+                        ?: candidates.firstOrNull { it.countryCode.isNotBlank() }
+                } else {
+                    candidates.firstOrNull { it.countryCode.isNotBlank() }
+                }
+
+                val primary = if (isWireGuard) {
+                    bestCountryCandidate?.takeIf { it.isp.isNotBlank() }
+                        ?: candidates.firstOrNull { it.isp.isNotBlank() && (localCode == "ZZ" || it.countryCode != localCode) }
+                        ?: candidates.firstOrNull { it.isp.isNotBlank() }
+                        ?: bestCountryCandidate
+                        ?: candidates.firstOrNull()
+                } else {
+                    candidates.firstOrNull { it.isp.isNotBlank() } ?: candidates.firstOrNull()
+                }
+
+                withContext(Dispatchers.Main) {
+                    val b = _binding ?: return@withContext
+                    if (gen != sessionGeneration || expectOwnVpn != isOwnEngineConnected()) return@withContext
+
+                    if (expectOwnVpn && meta != null) {
+                        val exitIp = primary?.ip?.ifBlank { bestCountryCandidate?.ip.orEmpty() }
+                            ?.ifBlank { "-" } ?: "-"
+                        val exitIsp = when {
+                            primary != null && !isLocalPlaceholderIsp(primary.isp, localIsp) -> primary.isp
+                            serverIspFallback.isNotBlank() -> serverIspFallback
+                            primary != null && primary.isp.isNotBlank() -> primary.isp
+                            else -> "Tidak terdeteksi"
+                        }
+                        if (isWireGuard) {
+                            b.txtRemoteIp.text = "Remote IP: $exitIp"
+                            b.txtServerIsp.text = "ISP: $exitIsp"
+                        }
+                        b.txtClientIp.text = "Local IP: $localIp • Exit IP: $exitIp"
+                        b.txtClientIsp.text = formatLocalAndExitIsp(localIsp, exitIsp)
+                        updateTunnelInfoCard(meta, localIp, exitIp)
+
+                        val apiCode = (bestCountryCandidate?.countryCode ?: primary?.countryCode)
+                            ?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotBlank() }
+                        val exitCode = normalizeCountryCode(apiCode ?: meta.countryCode)
+                        if (exitCode != "ZZ") {
+                            bindCircularFlag(exitCode)
+                            updateRouteMap(localCode, exitCode, localCode, buildRoutePinLabel(meta, exitCode), active = true)
+                        }
+                    } else {
+                        val finalIp = primary?.ip?.ifBlank { localIp } ?: localIp
+                        val finalIsp = primary?.isp?.ifBlank { localIsp } ?: localIsp
+                        val detectedCode = normalizeCountryCode(primary?.countryCode ?: localCode)
+                        if (detectedCode != "ZZ" && !isSystemVpnActive()) {
+                            detectedLocalCountryCode = detectedCode
+                            prefs.edit { putString(KEY_LAST_LOCAL_COUNTRY, detectedCode) }
+                        }
+                        b.txtClientIp.text = "Local IP: $finalIp"
+                        b.txtClientIsp.text = "Local ISP: $finalIsp"
+                        bindCircularFlag(detectedCode)
+                        val pinLabel = if (isSystemVpnActive()) "VPN Lain" else "Local"
+                        updateRouteMap(detectedCode, detectedCode, detectedCode, pinLabel, active = false)
                     }
-                    val displayName = if (detectedCode == "ZZ") "Unknown" else Locale("", detectedCode).displayCountry.ifBlank { detectedCode }
-                    b.txtClientIp?.text = "Local IP: $finalIp"
-                    b.txtClientIsp?.text = "Local ISP: $finalIsp"
-                    bindCircularFlag(detectedCode, displayName)
-                    updateRouteMap(detectedCode, detectedCode, detectedCode, "Local", active = false)
+                }
+            } finally {
+                withContext(Dispatchers.Main) {
+                    isIpLookupRunning = false
                 }
             }
         }
@@ -753,7 +1245,7 @@ class StatusFragment : Fragment(), VpnStatus.StateListener, VpnStatus.ByteCountL
 
     private fun applySwitchState(connected: Boolean) {
         val b = _binding ?: return
-        b.switchConnectionIndicator?.apply {
+        b.switchConnectionIndicator.apply {
             isChecked = connected
             isClickable = false
         }
