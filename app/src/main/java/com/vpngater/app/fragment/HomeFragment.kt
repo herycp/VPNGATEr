@@ -197,11 +197,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         return sp.getBoolean(PREF_KEEP_IN_BACKGROUND, false) || EnginePrefs.isRunOnBackground(ctx)
     }
 
-    private fun isKeepInBackgroundEnabled(ctx: Context): Boolean {
-        val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
-        return sp.getBoolean(PREF_KEEP_IN_BACKGROUND, false)
-    }
-
     // =========================================================================
     // Helper Byte, Checksum & Sequence TCP/UDP/IPv4 untuk UserSpaceNetStack
     // =========================================================================
@@ -2978,7 +2973,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         } else {
             val conn = selectedServer ?: return
             if (protocol == DashboardProtocol.L2TP &&
-                EnginePrefs.getL2tpEngine(requireContext()) == L2tpEngineType.SYSTEM_GUIDE
+                EnginePrefs.getL2tpEngine(requireContext()) != L2tpEngineType.BUILTIN_IPSEC
             ) {
                 startActivity(Intent(requireContext(), L2TPConnectActivity::class.java).apply {
                     putExtra(BaseProvider.PASS_DETAIL_VPN_CONNECTION, conn)
@@ -3265,30 +3260,30 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             val startMethod = svcClass.methods.firstOrNull { m ->
                 m.name == "start" && m.parameterTypes.size >= 2
             }
-            if (startMethod != null) {
-                val args = arrayOfNulls<Any>(startMethod.parameterTypes.size)
-                args[0] = requireContext()
-                args[1] = tracked
-                if (args.size > 2) args[2] = engineLabel
-                startMethod.invoke(null, *args)
-            } else {
-                AppLogger.error("AltEngine", "AltTunnelVpnService.start() tidak ditemukan — jalankan via Proxy Mode atau perbarui AltTunnelVpnService.kt")
-                resetConnectingState("AltTunnelVpnService belum siap")
-            }
-        }.onFailure { e ->
-            AppLogger.error("AltEngine", "Gagal memulai AltTunnelVpnService: ${e.message}")
-            resetConnectingState("Gagal $engineLabel: ${e.message}")
-        }
-    }
-
-    private fun resetConnectingState(toastMessage: String? = null) {
+    private fun disconnectAllVpns() {
+        userWantsConnected = false
+        reconnectAttempt = 0
+        reconnectJob?.cancel()
         connectTimeoutJob?.cancel()
         isConnecting = false
-        statusDetailMessage = toastMessage ?: "Siap terhubung"
+        isOpenVpnConnected = false
+        isSoftEtherConnected = false
+        isSstpConnected = false
+        isProxyRunning = false
+        proxyEndpointLabel = ""
+        statusDetailMessage = "Memutuskan koneksi..."
+        cancelMonitorNotification()
         refreshHeroState()
-        if (!toastMessage.isNullOrBlank() && isAdded) {
-            Toast.makeText(requireContext(), toastMessage, Toast.LENGTH_SHORT).show()
-        }
+
+        ProxyTunnelRuntime.stop(notifyListener = false)
+        disconnectSystemVpnsOnly()
+
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (isAdded && _binding != null) {
+                statusDetailMessage = "Siap terhubung"
+                refreshHeroState()
+            }
+        }, 600)
     }
 
     private fun disconnectSystemVpnsOnly() {
