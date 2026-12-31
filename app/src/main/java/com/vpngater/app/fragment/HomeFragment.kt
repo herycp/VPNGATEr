@@ -58,6 +58,7 @@ import com.vpngater.app.engine.IpTunnel
 import com.vpngater.app.engine.OpenVpnEngineType
 import com.vpngater.app.engine.ProxyServerEngine
 import com.vpngater.app.engine.SocketDialer
+import com.vpngater.app.engine.SocketProtector
 import com.vpngater.app.engine.SstpEngineType
 import com.vpngater.app.engine.TunnelDialer
 import com.vpngater.app.engine.TunnelDns
