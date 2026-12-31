@@ -3260,6 +3260,36 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             val startMethod = svcClass.methods.firstOrNull { m ->
                 m.name == "start" && m.parameterTypes.size >= 2
             }
+            if (startMethod != null) {
+                when (startMethod.parameterTypes.size) {
+                    2 -> startMethod.invoke(null, requireContext().applicationContext, tracked)
+                    3 -> startMethod.invoke(null, requireContext().applicationContext, engineLabel, tracked)
+                    else -> startMethod.invoke(null, requireContext().applicationContext, tracked)
+                }
+            } else {
+                AppLogger.error("AltTunnel", "Method start() pada AltTunnelVpnService tidak ditemukan")
+                resetConnectingState("Service $engineLabel tidak tersedia")
+            }
+        }.onFailure { e ->
+            AppLogger.error("AltTunnel", "Gagal menjalankan $engineLabel: ${e.message}")
+            resetConnectingState("Gagal memulai $engineLabel: ${e.message}")
+        }
+    }
+
+    private fun resetConnectingState(toastMessage: String? = null) {
+        connectTimeoutJob?.cancel()
+        if (isTunnelFullyConnected()) {
+            refreshHeroState()
+            return
+        }
+        isConnecting = false
+        statusDetailMessage = toastMessage ?: "Siap terhubung"
+        refreshHeroState()
+        if (!toastMessage.isNullOrBlank() && isAdded) {
+            Toast.makeText(requireContext(), toastMessage, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun disconnectAllVpns() {
         userWantsConnected = false
         reconnectAttempt = 0
@@ -3315,6 +3345,57 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     }
 
     override fun setConnectedVPN(uuid: String?) = Unit
+
+    override fun updateState(
+        state: String?,
+        logmessage: String?,
+        localizedResId: Int,
+        level: ConnectionStatus?,
+        intent: Intent?
+    ) {
+        if (!isAdded || _binding == null) return
+        if (EnginePrefs.isProxyModeEnabled(requireContext())) return
+        activity?.runOnUiThread {
+            val readableMsg = logmessage?.takeIf { it.isNotBlank() }
+                ?: state?.takeIf { it.isNotBlank() }
+            when (level) {
+                ConnectionStatus.LEVEL_CONNECTED -> {
+                    val tunnelUp = isSystemVpnActive()
+                    if (tunnelUp) {
+                        connectTimeoutJob?.cancel()
+                        isConnecting = false
+                        isOpenVpnConnected = true
+                        val useUdp = dataUtil.getBooleanSetting(DataUtil.LAST_CONNECT_USE_UDP, false)
+                        statusDetailMessage = "Terhubung melalui ${if (useUdp) "OpenVPN UDP" else "OpenVPN TCP"}"
+                    } else {
+                        isConnecting = true
+                        isOpenVpnConnected = false
+                        statusDetailMessage = "Menunggu tunnel OpenVPN terbentuk..."
+                    }
+                }
+                ConnectionStatus.LEVEL_CONNECTING_SERVER_REPLIED,
+                ConnectionStatus.LEVEL_CONNECTING_NO_SERVER_REPLY_YET,
+                ConnectionStatus.LEVEL_START -> {
+                    isConnecting = true
+                    isOpenVpnConnected = false
+                    statusDetailMessage = readableMsg ?: "Menghubungkan ke server OpenVPN..."
+                }
+                ConnectionStatus.LEVEL_NOTCONNECTED,
+                ConnectionStatus.LEVEL_AUTH_FAILED -> {
+                    connectTimeoutJob?.cancel()
+                    isConnecting = false
+                    isOpenVpnConnected = false
+                    if (!isSoftEtherConnected && !isSstpConnected) {
+                        statusDetailMessage = readableMsg ?: "Siap terhubung"
+                    }
+                }
+                else -> if (!readableMsg.isNullOrBlank() && isConnecting) {
+                    statusDetailMessage = readableMsg
+                }
+            }
+            refreshHeroState()
+        }
+    }
 
     private fun isSystemVpnActive(): Boolean {
         val ctx = context ?: return false
