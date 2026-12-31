@@ -281,7 +281,7 @@ class StatusFragment : Fragment(),
             }
         }
 
-        binding.btnRefreshStatus.setOnClickListener {
+        binding.btnRefreshStatus?.setOnClickListener {
             if (isIpLookupRunning) {
                 Toast.makeText(requireContext(), "Pengecekan IP sedang berjalan...", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
@@ -290,11 +290,11 @@ class StatusFragment : Fragment(),
             refreshConnectionSummary(forceIpRefresh = true)
         }
 
-        binding.btnDisconnect.setOnClickListener {
+        binding.btnDisconnect?.setOnClickListener {
             disconnectOwnEngines()
         }
 
-        binding.btnCopyTunnelInfo.setOnClickListener {
+        binding.btnCopyTunnelInfo?.setOnClickListener {
             copyTunnelInfoToClipboard()
         }
 
@@ -377,9 +377,7 @@ class StatusFragment : Fragment(),
             isOpenVpnConnected = level == ConnectionStatus.LEVEL_CONNECTED
             isOpenVpnConnecting = level == ConnectionStatus.LEVEL_CONNECTING_NO_SERVER_REPLY_YET ||
                 level == ConnectionStatus.LEVEL_CONNECTING_SERVER_REPLIED ||
-                level == ConnectionStatus.LEVEL_START ||
-                level == ConnectionStatus.LEVEL_AUTH_PENDING ||
-                level == ConnectionStatus.LEVEL_GET_CONFIG
+                level == ConnectionStatus.LEVEL_START
             refreshConnectionSummary()
         }
     }
@@ -419,7 +417,6 @@ class StatusFragment : Fragment(),
         val rootActive = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
         if (!rootActive) {
             isSstpConnected = false
-            // Hapus stale HOME_CONNECTED_IP setelah sesi MS-SSTP terputus
             if (!prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").isNullOrEmpty()) {
                 prefs.edit { remove(OscPrefKey.HOME_CONNECTED_IP.toString()) }
             }
@@ -544,9 +541,10 @@ class StatusFragment : Fragment(),
 
         val portText = when {
             isProxyMode -> "127.0.0.1:${prefs.getInt("proxy_local_port", 1080)}"
-            lastConn != null && lastConn.port > 0 -> lastConn.port.toString()
             protoName == "MS-SSTP" -> "443"
             protoName == "L2TP/IPsec" -> "500 / 4500"
+            protoName == "SoftEther" -> "443 (auto)"
+            protoName == "OpenVPN" -> "1194 / 443"
             isWireGuard -> "51820 / 2408"
             else -> "-"
         }
@@ -562,7 +560,7 @@ class StatusFragment : Fragment(),
         }
         val upstreamText = when {
             isChainedWg -> "Chaining aktif (VPN + WireGuard)"
-            isProxyMode -> "Local Proxy (${portText})"
+            isProxyMode -> "Local Proxy ($portText)"
             prefs.getBoolean("upstream_proxy_enabled", false) -> {
                 val ph = prefs.getString("upstream_proxy_host", "").orEmpty()
                 val pp = prefs.getInt("upstream_proxy_port", 8080)
@@ -632,9 +630,9 @@ class StatusFragment : Fragment(),
                 applySwitchState(connected = true)
                 b.txtStatusBadge.text = meta.badge
                 b.txtStatusBadge.setTextColor(Color.parseColor("#34D399"))
-                b.txtEngineModeMeta.text = "Engine: ${meta.engineName} • Mode: ${meta.modeLabel}"
-                b.btnDisconnect.isEnabled = true
-                b.btnDisconnect.alpha = 1f
+                b.txtEngineModeMeta?.text = "Engine: ${meta.engineName} • Mode: ${meta.modeLabel}"
+                b.btnDisconnect?.isEnabled = true
+                b.btnDisconnect?.alpha = 1f
 
                 val flagCode = if (meta.countryCode != "ZZ") meta.countryCode else localCode
                 bindCircularFlag(flagCode)
@@ -655,10 +653,8 @@ class StatusFragment : Fragment(),
                 }
                 if (forceIpRefresh || sessionGeneration == 0L) {
                     sessionGeneration++
-                    fetchPublicIpInfo(expectOwnVpn = true, isWireGuard = meta.isWireGuard, meta = meta)
-                } else {
-                    fetchPublicIpInfo(expectOwnVpn = true, isWireGuard = meta.isWireGuard, meta = meta)
                 }
+                fetchPublicIpInfo(expectOwnVpn = true, isWireGuard = meta.isWireGuard, meta = meta)
             }
 
             OverallStatus.CONNECTING -> {
@@ -671,9 +667,9 @@ class StatusFragment : Fragment(),
                     "CONNECTING..."
                 }
                 b.txtStatusBadge.setTextColor(Color.parseColor("#FBBF24"))
-                b.txtEngineModeMeta.text = "Engine: ${meta.engineName} • Mode: ${meta.modeLabel}"
-                b.btnDisconnect.isEnabled = true
-                b.btnDisconnect.alpha = 1f
+                b.txtEngineModeMeta?.text = "Engine: ${meta.engineName} • Mode: ${meta.modeLabel}"
+                b.btnDisconnect?.isEnabled = true
+                b.btnDisconnect?.alpha = 1f
 
                 val flagCode = if (meta.countryCode != "ZZ") meta.countryCode else localCode
                 bindCircularFlag(flagCode)
@@ -686,7 +682,6 @@ class StatusFragment : Fragment(),
             }
 
             OverallStatus.OTHER_VPN -> {
-                // VPN aplikasi lain terdeteksi — JANGAN tampilkan CONNECTED atau nyalakan rute aktif!
                 stopDurationTimer(resetText = true)
                 resetTrafficAndGraph()
                 sessionGeneration++
@@ -694,9 +689,9 @@ class StatusFragment : Fragment(),
                 applySwitchState(connected = false)
                 b.txtStatusBadge.text = "VPN LAIN AKTIF"
                 b.txtStatusBadge.setTextColor(Color.parseColor("#FB923C"))
-                b.txtEngineModeMeta.text = "Engine VPNGATEr tidak aktif (VPN eksternal terdeteksi)"
-                b.btnDisconnect.isEnabled = false
-                b.btnDisconnect.alpha = 0.5f
+                b.txtEngineModeMeta?.text = "Engine VPNGATEr tidak aktif (VPN eksternal terdeteksi)"
+                b.btnDisconnect?.isEnabled = false
+                b.btnDisconnect?.alpha = 0.5f
 
                 bindCircularFlag(localCode)
                 b.txtServerHost.text = "Server: VPN Aplikasi Lain"
@@ -718,9 +713,9 @@ class StatusFragment : Fragment(),
                 applySwitchState(connected = false)
                 b.txtStatusBadge.text = "DISCONNECTED"
                 b.txtStatusBadge.setTextColor(Color.parseColor("#94A3B8"))
-                b.txtEngineModeMeta.text = "Engine: - • Mode: VPN"
-                b.btnDisconnect.isEnabled = false
-                b.btnDisconnect.alpha = 0.5f
+                b.txtEngineModeMeta?.text = "Engine: - • Mode: VPN"
+                b.btnDisconnect?.isEnabled = false
+                b.btnDisconnect?.alpha = 0.5f
 
                 bindCircularFlag(localCode)
                 b.txtServerHost.text = "Server: -"
@@ -757,12 +752,12 @@ class StatusFragment : Fragment(),
         } else {
             "Publik: $exitIp • Lokal: $localIp"
         }
-        b.txtInfoEndpoint.text = "Hostname / Endpoint: ${meta.serverHost}"
-        b.txtInfoIps.text = "IP Publik / Lokal: $ipSummary"
-        b.txtInfoProtoPort.text = "Protokol & Port: ${meta.protocolName} (${meta.engineName}) • Port ${meta.portText}"
-        b.txtInfoMtu.text = "MTU: ${meta.mtuText}"
-        b.txtInfoDns.text = "DNS / DoH Aktif: ${meta.dnsText}"
-        b.txtInfoUpstream.text = "Upstream Proxy / Chaining: ${meta.upstreamText}"
+        b.txtInfoEndpoint?.text = "Hostname / Endpoint: ${meta.serverHost}"
+        b.txtInfoIps?.text = "IP Publik / Lokal: $ipSummary"
+        b.txtInfoProtoPort?.text = "Protokol & Port: ${meta.protocolName} (${meta.engineName}) • Port ${meta.portText}"
+        b.txtInfoMtu?.text = "MTU: ${meta.mtuText}"
+        b.txtInfoDns?.text = "DNS / DoH Aktif: ${meta.dnsText}"
+        b.txtInfoUpstream?.text = "Upstream Proxy / Chaining: ${meta.upstreamText}"
 
         currentSessionSummaryText = buildString {
             appendLine("Status: ${meta.badge}")
@@ -778,12 +773,12 @@ class StatusFragment : Fragment(),
 
     private fun resetTunnelInfoCard(localIp: String, upstreamNote: String) {
         val b = _binding ?: return
-        b.txtInfoEndpoint.text = "Hostname / Endpoint: -"
-        b.txtInfoIps.text = "IP Publik / Lokal: $localIp"
-        b.txtInfoProtoPort.text = "Protokol & Port: -"
-        b.txtInfoMtu.text = "MTU: -"
-        b.txtInfoDns.text = "DNS / DoH Aktif: -"
-        b.txtInfoUpstream.text = "Upstream Proxy / Chaining: $upstreamNote"
+        b.txtInfoEndpoint?.text = "Hostname / Endpoint: -"
+        b.txtInfoIps?.text = "IP Publik / Lokal: $localIp"
+        b.txtInfoProtoPort?.text = "Protokol & Port: -"
+        b.txtInfoMtu?.text = "MTU: -"
+        b.txtInfoDns?.text = "DNS / DoH Aktif: -"
+        b.txtInfoUpstream?.text = "Upstream Proxy / Chaining: $upstreamNote"
         currentSessionSummaryText = "Status: ${b.txtStatusBadge.text}\nLocal IP: $localIp"
     }
 
@@ -796,26 +791,22 @@ class StatusFragment : Fragment(),
 
     private fun disconnectOwnEngines() {
         val ctx = requireContext()
-        // 1. AltTunnelStateHub + AltTunnelVpnService (jika ada)
         AltTunnelStateHub.markDisconnected()
         runCatching {
             val svcClass = Class.forName("com.vpngater.app.engine.AltTunnelVpnService")
             ctx.startService(Intent(ctx, svcClass).setAction("ACTION_DISCONNECT"))
             ctx.stopService(Intent(ctx, svcClass))
         }
-        // 2. ProxyServerEngine (jika ada)
         runCatching {
             val proxyClass = Class.forName("com.vpngater.app.engine.ProxyServerEngine")
             val stopMethod = proxyClass.getMethod("stop")
             val instance = proxyClass.getField("INSTANCE").get(null)
             stopMethod.invoke(instance)
         }
-        // 3. SoftEtherVpnService
         runCatching {
             ctx.startService(Intent(ctx, SoftEtherVpnService::class.java).setAction("DISCONNECT"))
             ctx.stopService(Intent(ctx, SoftEtherVpnService::class.java))
         }
-        // 4. SstpVpnService (kittoku)
         prefs.edit {
             putBoolean(OscPrefKey.ROOT_STATE.toString(), false)
             remove(OscPrefKey.HOME_CONNECTED_IP.toString())
@@ -823,7 +814,6 @@ class StatusFragment : Fragment(),
         runCatching {
             ctx.stopService(Intent(ctx, SstpVpnService::class.java))
         }
-        // 5. OpenVPNService (ICS)
         runCatching {
             val ovpnSvc = Class.forName("de.blinkt.openvpn.core.OpenVPNService")
             ctx.stopService(Intent(ctx, ovpnSvc))
@@ -849,8 +839,8 @@ class StatusFragment : Fragment(),
         b.trafficGraphView.addSample(downKbps, upKbps)
         b.txtDownloadSpeed.text = String.format(Locale.US, "↓ %.1f KB/s", downKbps)
         b.txtUploadSpeed.text = String.format(Locale.US, "↑ %.1f KB/s", upKbps)
-        b.txtDownloadTotal.text = "Total: ${formatBytes(totalInBytes)}"
-        b.txtUploadTotal.text = "Total: ${formatBytes(totalOutBytes)}"
+        b.txtDownloadTotal?.text = "Total: ${formatBytes(totalInBytes)}"
+        b.txtUploadTotal?.text = "Total: ${formatBytes(totalOutBytes)}"
     }
 
     private fun resetTrafficAndGraph() {
@@ -860,8 +850,8 @@ class StatusFragment : Fragment(),
         b.trafficGraphView.reset()
         b.txtDownloadSpeed.text = "↓ 0.0 KB/s"
         b.txtUploadSpeed.text = "↑ 0.0 KB/s"
-        b.txtDownloadTotal.text = "Total: 0 B"
-        b.txtUploadTotal.text = "Total: 0 B"
+        b.txtDownloadTotal?.text = "Total: 0 B"
+        b.txtUploadTotal?.text = "Total: 0 B"
     }
 
     private fun startDurationTimer(startTimeMs: Long) {
@@ -954,12 +944,12 @@ class StatusFragment : Fragment(),
     }
 
     private fun bindCircularFlag(countryCode: String) {
-        val b = _binding ?: return
+        val flagView = _binding?.imgFlagCircle ?: return
         val normalized = normalizeCountryCode(countryCode)
         val lower = normalized.lowercase(Locale.US)
 
         if (normalized == "ZZ") {
-            b.imgFlagCircle.setImageResource(R.drawable.bg_node_circle)
+            flagView.setImageResource(R.drawable.bg_node_circle)
             return
         }
 
@@ -968,14 +958,14 @@ class StatusFragment : Fragment(),
             Glide.with(this)
                 .load(resId)
                 .circleCrop()
-                .into(b.imgFlagCircle)
+                .into(flagView)
         } else {
             Glide.with(this)
                 .load("https://flagcdn.com/w160/$lower.png")
                 .circleCrop()
                 .placeholder(R.drawable.bg_node_circle)
                 .error(R.drawable.bg_node_circle)
-                .into(b.imgFlagCircle)
+                .into(flagView)
         }
     }
 
