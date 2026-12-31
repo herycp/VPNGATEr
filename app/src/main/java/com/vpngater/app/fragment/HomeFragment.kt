@@ -462,7 +462,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     }
                     SoftEtherVpnService.STATE_DISCONNECTED -> {
                         isSoftEtherConnected = false
-                        if (!isSystemVpnActive(allowTunFallback = true)) {
+                        if (!isTunnelFullyConnected()) {
                             isConnecting = false
                             if (userWantsConnected && wasSessionConnected) {
                                 scheduleReconnectAfterDrop("SoftEther terputus")
@@ -503,7 +503,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 statusDetailMessage = if (ip.isNotBlank()) "Terhubung • IP: $ip" else "Terhubung melalui MS-SSTP"
             } else {
                 isSstpConnected = false
-                if (!tunnelUp && !isSoftEtherConnected && !isOpenVpnConnected && !isL2tpConnected && !isWgConnected && !isAltConnected && !isLocalProxyRunning) {
+                if (!isSoftEtherConnected && !isOpenVpnConnected && !isL2tpConnected && !isWgConnected && !isAltConnected && !isLocalProxyRunning) {
                     isConnecting = false
                     if (userWantsConnected && wasSessionConnected) {
                         scheduleReconnectAfterDrop("MS-SSTP terputus")
@@ -2348,14 +2348,16 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
     }
 
+    // Hanya bernilai true jika salah satu engine MILIK APLIKASI INI aktif
     private fun isTunnelFullyConnected(): Boolean {
         if (isLocalProxyRunning) return true
         val ovpnRawActive = try { VpnStatus.isVPNActive() } catch (_: Exception) { false }
         val sstpRawActive = prefs.getBoolean(OscPrefKey.ROOT_STATE.toString(), false)
         val altSnap = AltTunnelStateHub.currentSnapshot
-        val allowFallback = isConnecting || ovpnRawActive || sstpRawActive || isSoftEtherConnected || isL2tpConnected || isWgConnected || isAltConnected || altSnap.isActiveOrPending
-        val sysVpn = isSystemVpnActive(allowTunFallback = allowFallback)
-        return sysVpn || isSoftEtherConnected || altSnap.isConnected || (altSnap.isNegotiated && sysVpn)
+        val altEngineConnected = altSnap.isConnected || (altSnap.isNegotiated && AltTunnelVpnService.isRunning)
+        val ownAllowFallback = isConnecting || ovpnRawActive || sstpRawActive || isSoftEtherConnected || isL2tpConnected || isWgConnected || isAltConnected || altSnap.isActiveOrPending
+        val sysVpn = isSystemVpnActive(allowTunFallback = ownAllowFallback)
+        return isSoftEtherConnected || (altEngineConnected && (altSnap.isConnected || sysVpn)) || (ovpnRawActive && sysVpn) || (sstpRawActive && sysVpn)
     }
 
     private fun refreshHeroState() {
@@ -2366,7 +2368,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         val allowFallback = isConnecting || ovpnRawActive || sstpRawActive || isSoftEtherConnected || isL2tpConnected || isWgConnected || isAltConnected || altSnap.isActiveOrPending
         val sysVpn = isSystemVpnActive(allowTunFallback = allowFallback)
 
-        if (altSnap.isNegotiated && sysVpn) {
+        if (altSnap.isNegotiated && sysVpn && AltTunnelVpnService.isRunning) {
             AltTunnelStateHub.promoteConnectedIfNegotiated(altSnap.sessionId)
             altSnap = AltTunnelStateHub.currentSnapshot
         }
@@ -2380,8 +2382,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         isOpenVpnConnected = ovpnRawActive && sysVpn
         isSstpConnected = sstpRawActive && sysVpn
 
-        val connected = isLocalProxyRunning || sysVpn || isSoftEtherConnected || altEngineConnected
+        // Jangan gunakan bare sysVpn agar VPN dari aplikasi lain tidak dianggap milik aplikasi ini
+        val connected = isLocalProxyRunning || isOpenVpnConnected || isSstpConnected || isSoftEtherConnected || altEngineConnected
         val awaitingTunnel = !connected && (isConnecting || ovpnRawActive || sstpRawActive || altSnap.isConnecting || autoRetryJob?.isActive == true)
+        val isExternalVpnActive = sysVpn && !connected && !awaitingTunnel
 
         val dotDrawable = (b.viewStatusDot.background as? GradientDrawable)
             ?: GradientDrawable().apply { shape = GradientDrawable.OVAL }
@@ -2393,11 +2397,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 if (!statusDetailMessage.startsWith("Terhubung")) {
                     statusDetailMessage = when {
                         isLocalProxyRunning -> "Terhubung • Proxy Lokal (No TUN) $localProxyEndpoint"
-                        isSstpConnected || sstpRawActive -> {
+                        isSstpConnected -> {
                             val ip = prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
                             if (ip.isNotBlank()) "Terhubung • IP: $ip" else "Terhubung melalui MS-SSTP"
                         }
-                        isOpenVpnConnected || ovpnRawActive -> {
+                        isOpenVpnConnected -> {
                             val useUdp = dataUtil.getBooleanSetting(DataUtil.LAST_CONNECT_USE_UDP, false)
                             "Terhubung melalui ${if (useUdp) "OpenVPN UDP" else "OpenVPN TCP"}${if (isNativeOvpnChained) " + WG" else ""}"
                         }
@@ -2432,12 +2436,16 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 if (statusDetailMessage.startsWith("Terhubung") || statusDetailMessage.startsWith("Menunggu") || statusDetailMessage.startsWith("Memulai")) {
                     statusDetailMessage = "Siap terhubung"
                 }
-                dotDrawable.setColor(Color.parseColor("#F97316"))
+                dotDrawable.setColor(Color.parseColor(if (isExternalVpnActive) "#F59E0B" else "#F97316"))
                 b.viewStatusDot.background = dotDrawable
-                b.txtDashboardStatus.text = "Status: Disconnected"
-                b.txtDashboardStatus.setTextColor(Color.parseColor("#E2E8F0"))
-                b.txtDashboardStatusDetail.text = statusDetailMessage
-                b.txtDashboardStatusDetail.setTextColor(Color.parseColor("#94A3B8"))
+                b.txtDashboardStatus.text = if (isExternalVpnActive) "Status: VPN Lain Aktif" else "Status: Disconnected"
+                b.txtDashboardStatus.setTextColor(Color.parseColor(if (isExternalVpnActive) "#FBBF24" else "#E2E8F0"))
+                b.txtDashboardStatusDetail.text = if (isExternalVpnActive) {
+                    "VPN aplikasi lain aktif • ketuk untuk ambil alih"
+                } else {
+                    statusDetailMessage
+                }
+                b.txtDashboardStatusDetail.setTextColor(Color.parseColor(if (isExternalVpnActive) "#FCD34D" else "#94A3B8"))
                 b.heroRingOuter.setBackgroundResource(R.drawable.bg_hero_ring)
                 b.txtHeroAction.text = "TAP TO CONNECT"
                 startRealtimePing()
