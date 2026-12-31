@@ -584,7 +584,7 @@ class StatusFragment : Fragment(),
         val portText = when {
             isProxyMode -> "127.0.0.1:${prefs.getInt("proxy_local_port", 1080)}"
             protoName == "MS-SSTP" -> "443"
-            protoName == "L2TP/IPsec" -> "500 / 4500"
+            protoName == "L2TP/IPsec" -> "500 / 4500 / 1701 (UDP)"
             protoName == "SoftEther" -> "443 (auto)"
             protoName == "OpenVPN" -> "1194 / 443"
             isWireGuard -> "51820 / 2408"
@@ -809,9 +809,39 @@ class StatusFragment : Fragment(),
         return if (raw.equals("null", true)) "" else raw
     }
 
+    private fun readConnByKeyword(target: Any?, keyword: String): String {
+        if (target == null) return ""
+        val kw = keyword.lowercase(Locale.US)
+        val cls = target.javaClass
+        runCatching {
+            val field = cls.declaredFields.firstOrNull { f ->
+                f.name.lowercase(Locale.US).contains(kw)
+            }
+            if (field != null) {
+                field.isAccessible = true
+                val v = field.get(target)?.toString()?.trim().orEmpty()
+                if (v.isNotBlank() && !v.equals("null", true)) return v
+            }
+        }
+        runCatching {
+            val method = cls.methods.firstOrNull { m ->
+                m.parameterCount == 0 &&
+                    m.returnType != Void.TYPE &&
+                    m.name.lowercase(Locale.US).contains(kw)
+            }
+            if (method != null) {
+                val v = method.invoke(target)?.toString()?.trim().orEmpty()
+                if (v.isNotBlank() && !v.equals("null", true)) return v
+            }
+        }
+        return ""
+    }
+
     private fun formatServerSpeed(conn: Any?): String {
         val str = readConnString(conn, "speedAsString", "calculateSpeed", "speedText")
-        if (str.isNotBlank()) return str
+        if (str.isNotBlank()) {
+            return if (str.contains("b/s", true)) str else "$str Mb/s"
+        }
         val raw = readConnRaw(conn, "speed", "speedBps")
         val num = when (raw) {
             is Number -> raw.toDouble()
@@ -863,18 +893,39 @@ class StatusFragment : Fragment(),
         val udpPort = readConnString(conn, "udpPort")
         val ovpnTcpPort = readConnString(conn, "openVpnTcpPort", "ovpnTcpPort", "tcpPort")
         val sstpPort = readConnString(conn, "sstpPort", "tcpPort")
-        val l2tpText = readConnString(conn, "l2tpSupport", "l2tpText").ifBlank {
-            if (conn != null) "Built-in L2TP/IPsec (Pure Kotlin)" else "-"
+        val l2tpPortText = readConnString(conn, "l2tpPort", "ipsecPort").let { custom ->
+            when {
+                custom.isNotBlank() && custom != "0" -> formatPortLabel(custom, "Port 500 / 4500 / 1701 (UDP)")
+                conn != null -> "Port 500 / 4500 / 1701 (UDP)"
+                else -> "-"
+            }
         }
         val defaultPort = if (conn != null) "Port 443" else "-"
         b.txtProtoSeTcp?.text = formatPortLabel(tcpPort, defaultPort)
         b.txtProtoSeUdp?.text = formatPortLabel(udpPort, defaultPort)
         b.txtProtoOvpnTcp?.text = formatPortLabel(ovpnTcpPort, defaultPort)
         b.txtProtoSstp?.text = formatPortLabel(sstpPort, defaultPort)
-        b.txtProtoL2tp?.text = l2tpText
+        b.txtProtoL2tp?.text = l2tpPortText
 
         // 3. Informasi & Beban Server
-        val sessionStr = readConnString(conn, "numVpnSessions", "numSession", "sessions", "sessionAsString").ifBlank { "-" }
+        val sessionStr = readConnString(
+            conn,
+            "numVpnSession",
+            "numVpnSessions",
+            "numSession",
+            "numSessions",
+            "sessionCount",
+            "vpnSession",
+            "vpnSessions",
+            "session",
+            "sessions",
+            "sessionAsString",
+            "calculateNumVpnSessions",
+            "calculateSession"
+        ).ifBlank {
+            readConnByKeyword(conn, "session")
+        }.ifBlank { "-" }
+
         val totalUserStr = readConnString(conn, "totalUsers", "totalUser", "numTotalUsers").ifBlank { "-" }
         val totalTrafficStr = readConnString(conn, "totalTrafficAsString", "calculateTotalTraffic", "totalTraffic").ifBlank { "-" }
         val logTypeStr = readConnString(conn, "logType", "message").ifBlank { "-" }
