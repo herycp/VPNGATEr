@@ -2,7 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:minHeight="122dp">
+    android:minHeight="142dp">
 
     <!-- Grafik Kecepatan di Latar Belakang -->
     <ImageView
@@ -74,6 +74,18 @@
             android:text="Data: ↓ 0 B   ↑ 0 B"
             android:textColor="#CBD5E1"
             android:textSize="13sp" />
+
+        <!-- BARU: Bendera + Alamat IP Server -->
+        <TextView
+            android:id="@+id/txtNotifMaxServerInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="🌐 -"
+            android:textColor="#94A3B8"
+            android:textSize="12.5sp" />
 
         <!-- 3 Tombol Ikon Saja Tanpa Teks -->
         <LinearLayout
