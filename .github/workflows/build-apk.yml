@@ -48,7 +48,7 @@ jobs:
           git submodule sync --recursive
           git submodule update --init --recursive --depth 1
 
-      - name: 2.1 Apply Submodule Patches & Unify Notification IDs (9402)
+      - name: Apply Submodule Patches & Unify Notification IDs (9402)
         run: |
           set -e
 
@@ -76,27 +76,66 @@ jobs:
               text = p.read_text(encoding="utf-8", errors="ignore")
               orig = text
               for pattern, repl in replacements:
-                  text = re.sub(pattern, repl, text)
+                  text = re.sub(pattern, repl, text, flags=re.DOTALL)
               if text != orig:
                   p.write_text(text, encoding="utf-8")
                   print(f"[PATCHED] {path}")
               else:
                   print(f"[NO-CHANGE] {path}")
 
-          # A. SoftEtherClient (sudah aman -> 1 notif)
+          def comment_out_calls(text, call_prefix):
+              """Komentari pemanggilan fungsi lengkap sampai ';' meskipun ada nested () seperti .build()."""
+              out = []
+              i = 0
+              n = len(text)
+              while i < n:
+                  idx = text.find(call_prefix, i)
+                  if idx == -1:
+                      out.append(text[i:])
+                      break
+                  out.append(text[i:idx])
+                  # Hitung kedalaman tanda kurung
+                  depth = 0
+                  j = idx + len(call_prefix) - 1
+                  while j < n:
+                      ch = text[j]
+                      if ch == '(':
+                          depth += 1
+                      elif ch == ')':
+                          depth -= 1
+                          if depth == 0:
+                              break
+                      j += 1
+                  semi = text.find(';', j)
+                  if semi != -1 and semi - j < 10:
+                      out.append("/* unified-notif-9402 */")
+                      i = semi + 1
+                  else:
+                      out.append(call_prefix)
+                      i = idx + len(call_prefix)
+              return "".join(out)
+
+          # A. SoftEtherClient (aman -> 1 notif)
           for f in pathlib.Path("SoftEtherClient").rglob("SoftEtherVpnService.kt"):
               patch_file(f, [
                   (r'private\s+const\s+val\s+NOTIFICATION_ID\s*=\s*\d+', 'private const val NOTIFICATION_ID = 9402'),
                   (r'if\s*\(\s*(!isPaused\s*&&\s*)?currentState\s*==\s*STATE_CONNECTED\s*&&\s*mDisplaySpeed\s*\)\s*\{\s*updateNotification\(formatTrafficSnapshot\(snapshot\)\)\s*\}', '// UnifiedVpnNotificationManager handles live traffic notification'),
               ])
 
-          # B. vpnLib (OpenVPN) -> samakan ID ke 9402 & hentikan overwrite dari notify() bawaan
+          # B. vpnLib (OpenVPN) -> samakan ID ke 9402 & matikan overwrite mNotificationManager.notify(...)
           for f in pathlib.Path("vpnLib").rglob("OpenVPNService.java"):
-              patch_file(f, [
-                  (r'private\s+static\s+final\s+int\s+OPENVPN_STATUS\s*=\s*\d+\s*;', 'private static final int OPENVPN_STATUS = 9402;'),
-                  (r'startForeground\(\s*notificationId\s*,', 'startForeground(9402,'),
-                  (r'mNotificationManager\.notify\(\s*[^,]+,\s*[^)]+\)\s*;', '// UnifiedVpnNotificationManager owns notif 9402'),
-              ])
+              p = pathlib.Path(f)
+              text = p.read_text(encoding="utf-8", errors="ignore")
+              orig = text
+              text = re.sub(r'private\s+static\s+final\s+int\s+OPENVPN_STATUS\s*=\s*\d+\s*;', 'private static final int OPENVPN_STATUS = 9402;', text)
+              text = re.sub(r'startForeground\(\s*(notificationId|OPENVPN_STATUS|OPENVPN_STATUS_NOTIFICATION_ID|\d+)\s*,', 'startForeground(9402,', text)
+              text = comment_out_calls(text, "mNotificationManager.notify(")
+              text = comment_out_calls(text, "notificationManager.notify(")
+              if text != orig:
+                  p.write_text(text, encoding="utf-8")
+                  print(f"[PATCHED] {p}")
+              else:
+                  print(f"[NO-CHANGE] {p}")
 
           # C. sstpClient (MS-SSTP) -> pindai semua .kt untuk menyamakan ID notifikasi ke 9402
           for f in pathlib.Path("sstpClient").rglob("*.kt"):

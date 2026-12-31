@@ -19,6 +19,8 @@ import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import com.vpngater.app.R
 import com.vpngater.app.activities.MainActivity
+import com.vpngater.app.utils.DataUtil
+import com.vpngater.app.utils.TunnelConfigPrefs
 import java.util.Locale
 import kotlin.math.ln
 import kotlin.math.max
@@ -47,7 +49,7 @@ object UnifiedVpnNotificationManager {
     private val txHistory = ArrayDeque<Float>(MAX_GRAPH_POINTS)
 
     @Volatile var currentState: UnifiedVpnState = UnifiedVpnState.DISCONNECTED
-    @Volatile var connectionType: String = "VPN"
+    @Volatile var connectionType: String = ""
     @Volatile var isPaused: Boolean = false
     @Volatile var userStopped: Boolean = false
     @Volatile var hasEverConnected: Boolean = false
@@ -158,6 +160,63 @@ object UnifiedVpnNotificationManager {
         pushGraphSample(rxSpeedBps, txSpeedBps)
     }
 
+    /**
+     * Resolves exact VPN protocol + engine name so the notification never falls back to generic "VPN".
+     */
+    private fun resolveDisplayConnectionType(context: Context): String {
+        val explicit = connectionType.trim()
+        if (explicit.isNotEmpty() && !explicit.equals("VPN", ignoreCase = true)) {
+            return explicit
+        }
+
+        val appCtx = context.applicationContext
+        val dataUtil = runCatching { DataUtil(appCtx) }.getOrNull()
+        val lastMethod = dataUtil?.getStringSetting(DataUtil.LAST_CONNECT_METHOD, "").orEmpty().lowercase(Locale.ROOT)
+        val useUdp = dataUtil?.getBooleanSetting(DataUtil.LAST_CONNECT_USE_UDP, false) ?: false
+        val seUseUdp = dataUtil?.getBooleanSetting(DataUtil.LAST_CONNECT_SOFTETHER_USE_UDP, false) ?: false
+        val selectedProto = runCatching { TunnelConfigPrefs.getSelectedProtocol(appCtx) }.getOrDefault("")
+
+        val ovpnEngine = runCatching { EnginePrefs.getOpenVpnEngine(appCtx) }.getOrNull()
+        val sstpEngine = runCatching { EnginePrefs.getSstpEngine(appCtx) }.getOrNull()
+        val l2tpEngine = runCatching { EnginePrefs.getL2tpEngine(appCtx) }.getOrNull()
+
+        return when {
+            lastMethod.contains("openvpn") -> {
+                val proto = if (useUdp) "OpenVPN UDP" else "OpenVPN TCP"
+                val eng = if (ovpnEngine == OpenVpnEngineType.ALT_PURE_KOTLIN) "Alt" else "Native"
+                "$proto • $eng"
+            }
+            lastMethod.contains("softether") -> {
+                val proto = if (seUseUdp) "SoftEther UDP" else "SoftEther TCP"
+                "$proto • Native"
+            }
+            lastMethod.contains("sstp") -> {
+                val eng = if (sstpEngine == SstpEngineType.ALT_PURE_KOTLIN) "Alt" else "kittoku"
+                "MS-SSTP • $eng"
+            }
+            lastMethod.contains("l2tp") -> {
+                val eng = if (l2tpEngine == L2tpEngineType.BUILTIN_IPSEC) "Built-in" else "System"
+                "L2TP/IPsec • $eng"
+            }
+            lastMethod.contains("wireguard") || lastMethod.contains("warp") -> "WireGuard"
+            selectedProto.equals("OPENVPN_TCP", ignoreCase = true) -> {
+                "OpenVPN TCP • ${if (ovpnEngine == OpenVpnEngineType.ALT_PURE_KOTLIN) "Alt" else "Native"}"
+            }
+            selectedProto.equals("OPENVPN_UDP", ignoreCase = true) -> {
+                "OpenVPN UDP • ${if (ovpnEngine == OpenVpnEngineType.ALT_PURE_KOTLIN) "Alt" else "Native"}"
+            }
+            selectedProto.equals("SOFTETHER_TCP", ignoreCase = true) -> "SoftEther TCP • Native"
+            selectedProto.equals("SOFTETHER_UDP", ignoreCase = true) -> "SoftEther UDP • Native"
+            selectedProto.equals("MS_SSTP", ignoreCase = true) -> {
+                "MS-SSTP • ${if (sstpEngine == SstpEngineType.ALT_PURE_KOTLIN) "Alt" else "kittoku"}"
+            }
+            selectedProto.equals("L2TP", ignoreCase = true) -> {
+                "L2TP/IPsec • ${if (l2tpEngine == L2tpEngineType.BUILTIN_IPSEC) "Built-in" else "System"}"
+            }
+            else -> "OpenVPN"
+        }
+    }
+
     fun notify(context: Context) {
         ensureChannel(context)
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
@@ -204,7 +263,7 @@ object UnifiedVpnNotificationManager {
 
         val speedLine = "↓ ${formatBytes(rxSpeedBps)}/s   ↑ ${formatBytes(txSpeedBps)}/s"
         val dataLine = "Data: ↓ ${formatBytes(sessionRxBytes)}   ↑ ${formatBytes(sessionTxBytes)}"
-        val displayType = connectionType.ifBlank { "VPN" }
+        val displayType = resolveDisplayConnectionType(context)
 
         val (titleText, minSubText, dotColor) = when (currentState) {
             UnifiedVpnState.CONNECTED -> Triple(
