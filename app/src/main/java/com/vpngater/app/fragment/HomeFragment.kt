@@ -634,9 +634,9 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         binding.txtModeBadge.setOnClickListener { anchor ->
             val ctx = context ?: return@setOnClickListener
             val popup = PopupMenu(ctx, anchor)
-            popup.menu.add(0, 1, 0, "A. Murni VPN")
-            popup.menu.add(0, 2, 1, "B. VPN on the proxy")
-            popup.menu.add(0, 3, 2, "C. VPN + WG")
+            popup.menu.add(0, 1, 0, "VPN")
+            popup.menu.add(0, 2, 1, "VPN on the proxy")
+            popup.menu.add(0, 3, 2, "VPN + WG")
 
             popup.setOnMenuItemClickListener { item ->
                 when (item.itemId) {

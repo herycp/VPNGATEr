@@ -3,6 +3,17 @@
     <!-- Base application theme. -->
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.DarkActionBar">
         <!-- Customize your theme here. -->
+        <!-- Default seragam untuk semua PopupMenu, Dropdown & AlertDialog -->
+         <item name="popupMenuStyle">@style/App.PopupMenu.Dark</item>
+         <item name="android:popupMenuStyle">@style/App.PopupMenu.Dark</item>
+         <item name="actionOverflowMenuStyle">@style/App.PopupMenu.Overflow.Dark</item>
+         <item name="android:dropDownListViewStyle">@style/App.DropDownListView.Dark</item>
+         <item name="alertDialogTheme">@style/App.AlertDialog.Dark</item>
+         <item name="android:alertDialogTheme">@style/App.AlertDialog.Dark</item>
+         <item name="dialogTheme">@style/App.AlertDialog.Dark</item>
+         <item name="android:dialogTheme">@style/App.AlertDialog.Dark</item>
+         <item name="android:colorBackgroundFloating">#131C31</item>
+
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
         <item name="colorAccent">@color/colorAccent</item>

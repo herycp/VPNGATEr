@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Style global untuk semua PopupMenu & dropdown -->
+    <style name="App.PopupMenu.Dark" parent="Widget.AppCompat.PopupMenu">
+        <item name="android:popupBackground">@drawable/bg_popup_dark</item>
+        <item name="android:textColor">#F8FAFC</item>
+        <item name="android:textColorPrimary">#F8FAFC</item>
+        <item name="android:textColorSecondary">#94A3B8</item>
+        <item name="android:listDivider">@color/popup_divider_dark</item>
+    </style>
+
+    <style name="App.PopupMenu.Overflow.Dark" parent="Widget.AppCompat.PopupMenu.Overflow">
+        <item name="android:popupBackground">@drawable/bg_popup_dark</item>
+        <item name="android:textColor">#F8FAFC</item>
+        <item name="android:textColorPrimary">#F8FAFC</item>
+    </style>
+
+    <style name="App.DropDownListView.Dark" parent="Widget.AppCompat.ListView.DropDown">
+        <item name="android:divider">#1E293B</item>
+        <item name="android:dividerHeight">1dp</item>
+        <item name="android:listSelector">#26F97316</item>
+    </style>
+
+    <!-- Style global untuk semua AlertDialog & popup (termasuk menu Server WG) -->
+    <style name="App.AlertDialog.Dark" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_popup_dark</item>
+        <item name="android:background">@android:color/transparent</item>
+        <item name="android:textColorPrimary">#F8FAFC</item>
+        <item name="android:textColorSecondary">#CBD5E1</item>
+        <item name="android:textColorAlertDialogListItem">#F8FAFC</item>
+        <item name="textColorAlertDialogListItem">#F8FAFC</item>
+        <item name="colorAccent">#F97316</item>
+        <item name="colorPrimary">#38BDF8</item>
+        <item name="colorControlNormal">#64748B</item>
+        <item name="colorControlActivated">#F97316</item>
+        <item name="android:buttonBarPositiveButtonStyle">@style/App.DialogButton.Positive</item>
+        <item name="android:buttonBarNegativeButtonStyle">@style/App.DialogButton.Negative</item>
+        <item name="android:buttonBarNeutralButtonStyle">@style/App.DialogButton.Neutral</item>
+    </style>
+
+    <style name="App.DialogButton.Positive" parent="Widget.AppCompat.Button.ButtonBar.AlertDialog">
+        <item name="android:textColor">#FB923C</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="App.DialogButton.Negative" parent="Widget.AppCompat.Button.ButtonBar.AlertDialog">
+        <item name="android:textColor">#94A3B8</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="App.DialogButton.Neutral" parent="Widget.AppCompat.Button.ButtonBar.AlertDialog">
+        <item name="android:textColor">#38BDF8</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <color name="popup_divider_dark">#1E293B</color>
+
+</resources>
