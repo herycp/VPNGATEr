@@ -240,7 +240,14 @@ class SettingFragment : Fragment() {
                             showUpstreamProxyDialog(enableAfterSave = true)
                             return@setItems
                         }
-                        EnginePrefs.setUpstreamProxyEnabled(ctx, next)
+                        EnginePrefs.setUpstreamProxy(
+                            ctx = ctx,
+                            enabled = next,
+                            host = EnginePrefs.getUpstreamProxyHost(ctx),
+                            port = EnginePrefs.getUpstreamProxyPort(ctx),
+                            user = EnginePrefs.getUpstreamProxyUser(ctx),
+                            pass = EnginePrefs.getUpstreamProxyPass(ctx)
+                        )
                     }
                     6 -> {
                         showUpstreamProxyDialog(enableAfterSave = false)
@@ -297,14 +304,18 @@ class SettingFragment : Fragment() {
             .setView(container)
             .setPositiveButton("Simpan") { _, _ ->
                 val host = edtHost.text.toString().trim()
-                val port = edtPort.text.toString().trim().toIntOrNull() ?: 8080
-                EnginePrefs.setUpstreamProxyHost(ctx, host)
-                EnginePrefs.setUpstreamProxyPort(ctx, port.coerceIn(1, 65535))
-                EnginePrefs.setUpstreamProxyUser(ctx, edtUser.text.toString().trim())
-                EnginePrefs.setUpstreamProxyPass(ctx, edtPass.text.toString())
-                if (enableAfterSave && host.isNotBlank()) {
-                    EnginePrefs.setUpstreamProxyEnabled(ctx, true)
-                }
+                val port = (edtPort.text.toString().trim().toIntOrNull() ?: 8080).coerceIn(1, 65535)
+                val user = edtUser.text.toString().trim()
+                val pass = edtPass.text.toString()
+                val enabled = if (enableAfterSave && host.isNotBlank()) true else EnginePrefs.isUpstreamProxyEnabled(ctx)
+                EnginePrefs.setUpstreamProxy(
+                    ctx = ctx,
+                    enabled = enabled,
+                    host = host,
+                    port = port,
+                    user = user,
+                    pass = pass
+                )
                 engineStatusView?.text = buildEngineSummaryText()
                 showDualEngineManualDialog()
             }
