@@ -958,28 +958,41 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
     }
 
+    // Selaras dengan badge protokol di ServerListBottomSheetDialog & fallback port 443 saat connect
+    private fun hasAnyOpenVpnConfig(conn: VPNGateConnection): Boolean {
+        return !conn.getOpenVpnConfigDataString().isNullOrBlank() ||
+            !conn.openVpnConfigDataUdp.isNullOrBlank() ||
+            conn.tcpPort > 0 ||
+            conn.udpPort > 0
+    }
+
     private fun isOpenVpnTcpSupported(conn: VPNGateConnection): Boolean {
-        if (conn.isUdpOnly || conn.tcpPort <= 0) return false
+        if (conn.isUdpOnly) return false
         val rawTcp = conn.getOpenVpnConfigDataString().orEmpty()
-        if (rawTcp.isBlank()) return false
-        val hasTcpProto = Regex("""(?im)^\s*proto\s+tcp""").containsMatchIn(rawTcp)
-        val hasUdpProto = Regex("""(?im)^\s*proto\s+udp""").containsMatchIn(rawTcp)
-        return hasTcpProto || !hasUdpProto
+        return conn.tcpPort > 0 || rawTcp.isNotBlank()
     }
 
     private fun isOpenVpnUdpSupported(conn: VPNGateConnection): Boolean {
-        if (conn.udpPort <= 0) return false
         val rawUdp = conn.openVpnConfigDataUdp.orEmpty()
-        if (rawUdp.isBlank()) return false
-        val hasUdpProto = Regex("""(?im)^\s*proto\s+udp""").containsMatchIn(rawUdp)
-        val hasTcpProto = Regex("""(?im)^\s*proto\s+tcp""").containsMatchIn(rawUdp)
-        return hasUdpProto || !hasTcpProto
+        return conn.udpPort > 0 || rawUdp.isNotBlank()
     }
 
-    private fun isSoftEtherTcpSupported(conn: VPNGateConnection): Boolean = !conn.isUdpOnly && conn.seTcpPort > 0
-    private fun isSoftEtherUdpSupported(conn: VPNGateConnection): Boolean = conn.seUdpPort > 0
-    private fun isSstpSupported(conn: VPNGateConnection): Boolean = conn.isSSTPSupport()
-    private fun isL2tpSupported(conn: VPNGateConnection): Boolean = conn.isL2TPSupport()
+    private fun isSoftEtherTcpSupported(conn: VPNGateConnection): Boolean {
+        if (conn.isUdpOnly) return false
+        return conn.seTcpPort > 0 || conn.tcpPort > 0 || hasAnyOpenVpnConfig(conn)
+    }
+
+    private fun isSoftEtherUdpSupported(conn: VPNGateConnection): Boolean {
+        return conn.seUdpPort > 0 || conn.udpPort > 0
+    }
+
+    private fun isSstpSupported(conn: VPNGateConnection): Boolean {
+        return conn.isSSTPSupport() || (!conn.isUdpOnly && (conn.seTcpPort > 0 || conn.tcpPort > 0))
+    }
+
+    private fun isL2tpSupported(conn: VPNGateConnection): Boolean {
+        return conn.isL2TPSupport() && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+    }
 
     private fun isProtocolSupported(conn: VPNGateConnection, protocol: DashboardProtocol): Boolean =
         when (protocol) {
@@ -1181,7 +1194,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         fun applyPill(view: View, supported: Boolean) {
             view.visibility = View.VISIBLE
             view.isEnabled = supported
-            view.alpha = if (supported) 1f else 0.3f
+            view.alpha = if (supported) 1f else 0.35f
         }
 
         applyPill(b.pillOpenVpnTcp, isOpenVpnTcpSupported(conn))

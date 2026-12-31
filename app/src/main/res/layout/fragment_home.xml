@@ -164,7 +164,8 @@
                     <com.vpngater.app.view.PingSparklineView
                         android:id="@+id/pingSparkline"
                         android:layout_width="0dp"
-                        android:layout_height="28dp" />
+                        android:layout_height="28dp" 
+                        android:layout_weight="1"/>
 
                     <TextView
                         android:id="@+id/txtCardPing"
