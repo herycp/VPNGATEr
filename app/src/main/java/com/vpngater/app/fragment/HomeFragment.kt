@@ -28,6 +28,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -126,6 +127,9 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private var isUpdatingUi = false
     private var isConnecting = false
     private var isRulesExpanded = false
+    private var isCatRoutingExpanded = true
+    private var isCatFilterExpanded = true
+    private var isCatDnsExpanded = true
     private var connectTimeoutJob: Job? = null
     private var statusPollJob: Job? = null
 
@@ -613,6 +617,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         selectedWgServer = WireGuardStore.getSelected(requireContext())
 
+        bindModeDropdown()
         bindHeroActions()
         bindProtocolPills()
         bindRulesCollapsible()
@@ -625,11 +630,75 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         refreshHeroState()
     }
 
+    private fun bindModeDropdown() {
+        binding.txtModeBadge.setOnClickListener { anchor ->
+            val ctx = context ?: return@setOnClickListener
+            val popup = PopupMenu(ctx, anchor)
+            popup.menu.add(0, 1, 0, "A. Murni VPN")
+            popup.menu.add(0, 2, 1, "B. VPN on the proxy")
+            popup.menu.add(0, 3, 2, "C. VPN + WG")
+
+            popup.setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    1 -> {
+                        EnginePrefs.setProxyModeEnabled(ctx, false)
+                        WgChainPrefs.setEnabled(ctx, false)
+                        updateModeBadge()
+                        renderSelectedServerCard()
+                        Toast.makeText(ctx, "Mode: Murni VPN", Toast.LENGTH_SHORT).show()
+                        true
+                    }
+                    2 -> {
+                        EnginePrefs.setProxyModeEnabled(ctx, true)
+                        WgChainPrefs.setEnabled(ctx, false)
+                        updateModeBadge()
+                        renderSelectedServerCard()
+                        Toast.makeText(ctx, "Mode: VPN on the proxy (No TUN)", Toast.LENGTH_SHORT).show()
+                        true
+                    }
+                    3 -> {
+                        EnginePrefs.setProxyModeEnabled(ctx, false)
+                        if (WgChainPrefs.getSelectedChainEntry(ctx) == null) {
+                            Toast.makeText(ctx, "Tambahkan/pilih config WireGuard terlebih dahulu", Toast.LENGTH_SHORT).show()
+                            showWireGuardListDialog()
+                        } else {
+                            WgChainPrefs.setEnabled(ctx, true)
+                            updateModeBadge()
+                            renderSelectedServerCard()
+                            Toast.makeText(
+                                ctx,
+                                "Mode: VPN + WG (${WgChainPrefs.getSelectedChainEntry(ctx)?.name})",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            popup.show()
+        }
+    }
+
     private fun bindRulesCollapsible() {
         applyRulesExpandedUi()
+        applyCategoryExpandedUi()
+
         binding.headerRulesToggle.setOnClickListener {
             isRulesExpanded = !isRulesExpanded
             applyRulesExpandedUi()
+        }
+        binding.headerCatRouting.setOnClickListener {
+            isCatRoutingExpanded = !isCatRoutingExpanded
+            applyCategoryExpandedUi()
+        }
+        binding.headerCatFilter.setOnClickListener {
+            isCatFilterExpanded = !isCatFilterExpanded
+            applyCategoryExpandedUi()
+        }
+        binding.headerCatDns.setOnClickListener {
+            isCatDnsExpanded = !isCatDnsExpanded
+            applyCategoryExpandedUi()
         }
     }
 
@@ -637,7 +706,26 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         val b = _binding ?: return
         b.layoutRulesBody.visibility = if (isRulesExpanded) View.VISIBLE else View.GONE
         b.txtRulesChevron.text = if (isRulesExpanded) "▾ Lipat" else "▸ Buka"
+        b.txtRulesChevron.setTextColor(Color.parseColor("#38BDF8"))
+        b.txtRulesChevron.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 16f
+            setColor(Color.parseColor("#16283D"))
+            setStroke(2, Color.parseColor("#38BDF8"))
+        }
         updateRulesSummaryText()
+    }
+
+    private fun applyCategoryExpandedUi() {
+        val b = _binding ?: return
+        b.bodyCatRouting.visibility = if (isCatRoutingExpanded) View.VISIBLE else View.GONE
+        b.txtChevronRouting.text = if (isCatRoutingExpanded) "▾ Lipat" else "▸ Buka"
+
+        b.bodyCatFilter.visibility = if (isCatFilterExpanded) View.VISIBLE else View.GONE
+        b.txtChevronFilter.text = if (isCatFilterExpanded) "▾ Lipat" else "▸ Buka"
+
+        b.bodyCatDns.visibility = if (isCatDnsExpanded) View.VISIBLE else View.GONE
+        b.txtChevronDns.text = if (isCatDnsExpanded) "▾ Lipat" else "▸ Buka"
     }
 
     private fun updateRulesSummaryText() {
@@ -648,7 +736,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             TunnelConfigPrefs.isPrivateRoutingEnabled(ctx),
             TunnelConfigPrefs.isAppFilterEnabled(ctx),
             TunnelConfigPrefs.isHostFilterEnabled(ctx),
-            TunnelConfigPrefs.isCloudflareRoutingEnabled(ctx),
             TunnelConfigPrefs.isClientDnsEnabled(ctx),
             TunnelConfigPrefs.isDohOnlyEnabled(ctx),
             TunnelConfigPrefs.getIpRoutingMode(ctx) != IpRoutingMode.DUAL_STACK,
@@ -663,16 +750,27 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     private fun updateModeBadge() {
         val b = _binding ?: return
+        val ctx = context ?: return
         val isProxy = isLocalProxyModeEnabled()
-        b.txtModeBadge.text = if (isProxy) "PROXY MODE" else "VPN MODE"
-        b.txtModeBadge.setTextColor(Color.parseColor(if (isProxy) "#FBBF24" else "#38BDF8"))
+        val isWgChain = WgChainPrefs.isEnabled(ctx) && WgChainPrefs.getSelectedChainEntry(ctx) != null
+
+        val (label, textColor, bgColor, strokeColor) = when {
+            isProxy -> Quad("PROXY MODE ▾", "#FBBF24", "#2A1F0A", "#F59E0B")
+            isWgChain -> Quad("VPN + WG ▾", "#FB923C", "#2B180B", "#F97316")
+            else -> Quad("VPN MODE ▾", "#38BDF8", "#16283D", "#38BDF8")
+        }
+
+        b.txtModeBadge.text = label
+        b.txtModeBadge.setTextColor(Color.parseColor(textColor))
         b.txtModeBadge.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 20f
-            setColor(Color.parseColor(if (isProxy) "#2A1F0A" else "#16283D"))
-            setStroke(2, Color.parseColor(if (isProxy) "#F59E0B" else "#38BDF8"))
+            setColor(Color.parseColor(bgColor))
+            setStroke(2, Color.parseColor(strokeColor))
         }
     }
+
+    private data class Quad(val a: String, val b: String, val c: String, val d: String)
 
     override fun onResume() {
         super.onResume()
@@ -855,6 +953,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             if (picked != null && selectedProtocol == DashboardProtocol.WIREGUARD) {
                 TunnelConfigPrefs.setSelectedProtocol(ctx, selectedProtocol.name)
             }
+            updateModeBadge()
             renderSelectedServerCard()
         }
     }
@@ -923,21 +1022,28 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         if (isLocalProxyModeEnabled()) {
             val port = EnginePrefs.getProxyPort(ctx)
-            return "Proxy Mode (No TUN) • :$port"
+            return "${selectedProtocol.label}\nProxy Mode :$port"
         }
 
-        val proxyTag = if (isUpstreamProxyConfigured() && isProxySupportedForProtocol(selectedProtocol)) " • UpProxy" else ""
+        val proxyTag = if (isUpstreamProxyConfigured() && isProxySupportedForProtocol(selectedProtocol)) "\nUpProxy" else ""
 
         return when (selectedProtocol) {
             DashboardProtocol.OPENVPN_TCP, DashboardProtocol.OPENVPN_UDP -> {
                 val e = VpnEngineRouter.activeOpenVpnChoice(ctx)
-                "${selectedProtocol.label} • ${if (e == OpenVpnEngineType.ALT_PURE_KOTLIN) "Alt" else "Native"}$chainTag$proxyTag"
+                val engineName = if (e == OpenVpnEngineType.ALT_PURE_KOTLIN) "Alt" else "Native"
+                val line2 = "$engineName$chainTag"
+                if (proxyTag.isNotEmpty()) "${selectedProtocol.label}\n$line2 • UpProxy" else "${selectedProtocol.label} • $line2"
             }
             DashboardProtocol.MS_SSTP -> {
                 val e = if (chainTag.isNotEmpty()) SstpEngineType.ALT_PURE_KOTLIN else VpnEngineRouter.activeSstpChoice(ctx)
-                "${selectedProtocol.label} • ${if (e == SstpEngineType.ALT_PURE_KOTLIN) "Alt" else "Default"}$chainTag$proxyTag"
+                val engineName = if (e == SstpEngineType.ALT_PURE_KOTLIN) "Alt" else "Default"
+                val line2 = "$engineName$chainTag"
+                if (proxyTag.isNotEmpty()) "${selectedProtocol.label}\n$line2 • UpProxy" else "${selectedProtocol.label} • $line2"
             }
-            DashboardProtocol.L2TP -> "${selectedProtocol.label} • Built-in$chainTag$proxyTag"
+            DashboardProtocol.L2TP -> {
+                val line2 = "Built-in$chainTag"
+                if (proxyTag.isNotEmpty()) "${selectedProtocol.label}\n$line2 • UpProxy" else "${selectedProtocol.label} • $line2"
+            }
             DashboardProtocol.WIREGUARD -> {
                 val cfMode = EnginePrefs.getCloudflareMode(ctx)
                 val modeShort = when (cfMode) {
@@ -945,9 +1051,9 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     CloudflareMode.WARP_TUNNEL -> "WARP"
                     CloudflareMode.WARP_ANTI_FILTER -> "WARP+Noise"
                 }
-                "WireGuard • $modeShort$proxyTag"
+                if (proxyTag.isNotEmpty()) "WireGuard • $modeShort\nUpProxy" else "WireGuard • $modeShort"
             }
-            else -> "${selectedProtocol.label}$proxyTag"
+            else -> if (proxyTag.isNotEmpty()) "${selectedProtocol.label}\nUpProxy" else selectedProtocol.label
         }
     }
 
@@ -991,9 +1097,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private fun renderSelectedServerCard() {
         val b = _binding ?: return
         val ctx = requireContext()
-
-        val chainOn = WgChainPrefs.isEnabled(ctx) && WgChainPrefs.getSelectedChainEntry(ctx) != null
-        b.pillWgChain.text = if (chainOn) "WG: ON" else "WG: OFF"
 
         if (selectedProtocol == DashboardProtocol.WIREGUARD) {
             val wg = selectedWgServer
@@ -1064,7 +1167,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private fun syncProtocolPillAvailability(conn: VPNGateConnection?) {
         val b = _binding ?: return
         b.pillWireGuard.visibility = View.VISIBLE
-        b.pillWgChain.visibility = View.VISIBLE
         if (conn == null) {
             listOf(
                 b.pillOpenVpnTcp, b.pillOpenVpnUdp, b.pillSoftEtherTcp,
@@ -1151,7 +1253,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     private fun highlightSelectedProtocolPill() {
         val b = _binding ?: return
-        val ctx = context ?: return
         val normalStroke = 0x3364748B
 
         fun stylePill(view: View, active: Boolean, dotColorHex: String) {
@@ -1170,7 +1271,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         stylePill(b.pillSstp, selectedProtocol == DashboardProtocol.MS_SSTP, "#34D399")
         stylePill(b.pillL2tp, selectedProtocol == DashboardProtocol.L2TP, "#FB923C")
         stylePill(b.pillWireGuard, selectedProtocol == DashboardProtocol.WIREGUARD, "#22D3EE")
-        stylePill(b.pillWgChain, WgChainPrefs.isEnabled(ctx) && WgChainPrefs.getSelectedChainEntry(ctx) != null, "#F97316")
     }
 
     private fun bindHeroActions() {
@@ -1238,34 +1338,13 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             showWireGuardListDialog()
             true
         }
-
-        binding.pillWgChain.setOnClickListener {
-            val ctx = requireContext()
-            val next = !WgChainPrefs.isEnabled(ctx)
-            if (next && WgChainPrefs.getSelectedChainEntry(ctx) == null) {
-                Toast.makeText(ctx, "Tambahkan/Fetch config WireGuard terlebih dahulu", Toast.LENGTH_SHORT).show()
-                showWireGuardListDialog()
-                return@setOnClickListener
-            }
-            WgChainPrefs.setEnabled(ctx, next)
-            renderSelectedServerCard()
-            Toast.makeText(
-                ctx,
-                if (next) "WG Chain AKTIF (${WgChainPrefs.getSelectedChainEntry(ctx)?.name})" else "WG Chain NONAKTIF",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-        binding.pillWgChain.setOnLongClickListener {
-            showWireGuardListDialog()
-            true
-        }
     }
 
     private fun selectProtocol(protocol: DashboardProtocol) {
         selectedProtocol = protocol
         TunnelConfigPrefs.setSelectedProtocol(requireContext(), protocol.name)
         renderSelectedServerCard()
-        Toast.makeText(requireContext(), "Protokol: ${currentEngineSubtitle()}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(requireContext(), "Protokol: ${currentEngineSubtitle().replace("\n", " • ")}", Toast.LENGTH_SHORT).show()
     }
 
     private fun openDetailForSelectedServer() {
@@ -1364,16 +1443,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             TunnelFeatureDialogs.showFeatureInfoDialog(requireContext(), "IP / Host Filter (Profil)", "Saring trafik berdasarkan IP, CIDR, atau domain.")
         }
 
-        binding.swCloudflareRouting.setOnCheckedChangeListener { _, isChecked ->
-            if (!isUpdatingUi) {
-                TunnelConfigPrefs.setCloudflareRoutingEnabled(requireContext(), isChecked)
-                updateRulesSummaryText()
-            }
-        }
-        binding.btnInfoCloudflare.setOnClickListener {
-            TunnelFeatureDialogs.showFeatureInfoDialog(requireContext(), "Cloudflare Routing (WARP)", "Rute berantai ganda (Double Connection): trafik VPN dilewatkan dulu ke tunnel WireGuard/WARP sebelum menuju server tujuan.")
-        }
-
         binding.swClientDns.setOnCheckedChangeListener { _, isChecked ->
             if (!isUpdatingUi) {
                 TunnelConfigPrefs.setClientDnsEnabled(requireContext(), isChecked)
@@ -1462,7 +1531,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         b.swPrivateRouting.isChecked = TunnelConfigPrefs.isPrivateRoutingEnabled(ctx)
         b.txtPrivateSubnetSummary.text = "${TunnelConfigPrefs.getPrivateSubnets(ctx).size} subnet terkonfigurasi"
 
-        b.swCloudflareRouting.isChecked = TunnelConfigPrefs.isCloudflareRoutingEnabled(ctx)
         b.swClientDns.isChecked = TunnelConfigPrefs.isClientDnsEnabled(ctx)
         b.swDohOnly.isChecked = TunnelConfigPrefs.isDohOnlyEnabled(ctx)
         b.txtSelectedDohLabel.text = "Server: ${TunnelConfigPrefs.getEffectiveDohProvider(ctx).name}"
@@ -1675,7 +1743,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
         val conn = selectedServer ?: return
         isConnecting = true
-        statusDetailMessage = "Menyiapkan koneksi ${currentEngineSubtitle()}..."
+        statusDetailMessage = "Menyiapkan koneksi ${currentEngineSubtitle().replace("\n", " • ")}..."
         stopRealtimePing()
         dataUtil.lastVPNConnection = conn
         TunnelConfigPrefs.setSelectedServerHost(requireContext(), conn.calculateHostName)
@@ -2323,8 +2391,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                         isSoftEtherConnected -> "Terhubung melalui SoftEther"
                         isL2tpConnected -> "Terhubung melalui $altLabel"
                         isWgConnected -> if (altSnap.assignedIp.isNotBlank()) "Terhubung • WireGuard (${altSnap.assignedIp})" else "Terhubung melalui WireGuard"
-                        isAltConnected -> if (altSnap.assignedIp.isNotBlank()) "Terhubung • ${altLabel.ifBlank { currentEngineSubtitle() }} (${altSnap.assignedIp})" else "Terhubung melalui ${altLabel.ifBlank { currentEngineSubtitle() }}"
-                        else -> "Terhubung • ${currentEngineSubtitle()}"
+                        isAltConnected -> if (altSnap.assignedIp.isNotBlank()) "Terhubung • ${altLabel.ifBlank { currentEngineSubtitle().replace("\n", " • ") }} (${altSnap.assignedIp})" else "Terhubung melalui ${altLabel.ifBlank { currentEngineSubtitle().replace("\n", " • ") }}"
+                        else -> "Terhubung • ${currentEngineSubtitle().replace("\n", " • ")}"
                     }
                 }
                 dotDrawable.setColor(Color.parseColor("#34D399"))
