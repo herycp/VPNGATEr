@@ -47,6 +47,15 @@ jobs:
           git config --file=.gitmodules submodule.SoftEtherClient.url https://github.com/hoang-rio/SoftEther-Android-Module.git
           git submodule sync --recursive
           git submodule update --init --recursive --depth 1
+    
+      - name: 2.1 Apply Submodule Patches
+
+        run: |
+          if [ -f "patches/softether-pause.patch" ] && [ -d "SoftEtherClient" ]; then
+            cd SoftEtherClient
+            git apply --check ../patches/softether-pause.patch && git apply ../patches/softether-pause.patch || echo "Patch sudah terpasang / dilewati"
+            cd ..
+          fi
 
       - name: 3. Setup JDK 21
         uses: actions/setup-java@v4

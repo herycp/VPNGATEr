@@ -144,12 +144,7 @@
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
-        </service
-        <!-- Receiver untuk 3 tombol ikon notifikasi (Disconnect / Pause / Exit) -->
-        <receiver
-            android:name=".engine.VpnActionReceiver"
-            android:enabled="true"
-            android:exported="false" />
+        </service>
 
         <service
             android:name="de.blinkt.openvpn.core.keepVPNAlive"
@@ -189,6 +184,12 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Pure Kotlin VPN tunnel service" />
         </service>
+
+        <!-- Receiver untuk 3 tombol ikon notifikasi (Disconnect / Pause / Exit) -->
+        <receiver
+            android:name=".engine.VpnActionReceiver"
+            android:enabled="true"
+            android:exported="false" />
 
         <!-- Meta-data -->
         <meta-data
