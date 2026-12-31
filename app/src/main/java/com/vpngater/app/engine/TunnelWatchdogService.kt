@@ -1,8 +1,5 @@
 package com.vpngater.app.engine
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -12,8 +9,6 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
-import com.vpngater.app.R
 import com.vpngater.app.utils.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,24 +25,24 @@ class TunnelWatchdogService : Service() {
     private var monitorJob: Job? = null
     private var retryAttempt = 0
     @Volatile private var userStopped = false
+    @Volatile private var isPaused = false
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            if (!userStopped && EnginePrefs.isAutoRetryEnabled(this@TunnelWatchdogService)) {
-                scope.launch {
-                    delay(1200L)
-                    if (!isAnyVpnNetworkPresent()) {
-                        triggerReconnect("Jaringan berubah")
-                    }
-                }
+            if (!userStopped && !isPaused && !isAnyVpnNetworkPresent()) {
+                triggerReconnect("Jaringan berubah")
             }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
-        createChannel()
-        startForeground(NOTIF_ID, buildNotification("Pemantau VPN aktif"))
+        UnifiedVpnNotificationManager.ensureChannel(this)
+        UnifiedVpnNotificationManager.resetTrafficBaseline()
+        startForeground(
+            UnifiedVpnNotificationManager.NOTIF_ID,
+            UnifiedVpnNotificationManager.buildNotification(this)
+        )
         registerNetworkWatcher()
         startWatchdogLoop()
     }
@@ -56,6 +51,9 @@ class TunnelWatchdogService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 userStopped = true
+                isPaused = false
+                UnifiedVpnNotificationManager.isPaused = false
+                UnifiedVpnNotificationManager.currentState = UnifiedVpnState.DISCONNECTED
                 monitorJob?.cancel()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -64,10 +62,37 @@ class TunnelWatchdogService : Service() {
             ACTION_RESET_RETRY -> {
                 userStopped = false
                 retryAttempt = 0
-                updateNotification("Tunnel aktif (Background ON)")
+                UnifiedVpnNotificationManager.reconnectAttempt = 0
+                UnifiedVpnNotificationManager.isPaused = isPaused
+                UnifiedVpnNotificationManager.currentState =
+                    if (isPaused) UnifiedVpnState.PAUSED else UnifiedVpnState.CONNECTED
+                UnifiedVpnNotificationManager.resetTrafficBaseline()
+                UnifiedVpnNotificationManager.notify(this)
+            }
+            ACTION_PAUSE -> {
+                isPaused = true
+                UnifiedVpnNotificationManager.isPaused = true
+                UnifiedVpnNotificationManager.currentState = UnifiedVpnState.PAUSED
+                UnifiedVpnNotificationManager.notify(this)
+            }
+            ACTION_RESUME -> {
+                isPaused = false
+                UnifiedVpnNotificationManager.isPaused = false
+                UnifiedVpnNotificationManager.currentState = UnifiedVpnState.CONNECTED
+                UnifiedVpnNotificationManager.notify(this)
+            }
+            ACTION_SET_TYPE -> {
+                val type = intent.getStringExtra(EXTRA_CONN_TYPE).orEmpty()
+                if (type.isNotBlank()) {
+                    UnifiedVpnNotificationManager.connectionType = type
+                    UnifiedVpnNotificationManager.notify(this)
+                }
+            }
+            else -> {
+                userStopped = false
             }
         }
-        return if (EnginePrefs.isRunOnBackground(this)) START_STICKY else START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onDestroy() {
@@ -83,35 +108,39 @@ class TunnelWatchdogService : Service() {
         monitorJob?.cancel()
         monitorJob = scope.launch {
             while (isActive && !userStopped) {
-                delay(5000L)
-                if (!EnginePrefs.isAutoRetryEnabled(this@TunnelWatchdogService)) continue
+                if (isPaused) {
+                    delay(500L)
+                    continue
+                }
+
                 if (isAnyVpnNetworkPresent()) {
                     if (retryAttempt > 0) {
                         retryAttempt = 0
-                        updateNotification("Tunnel terhubung kembali")
+                        UnifiedVpnNotificationManager.reconnectAttempt = 0
                     }
+                    UnifiedVpnNotificationManager.currentState = UnifiedVpnState.CONNECTED
+                    UnifiedVpnNotificationManager.sampleTrafficNow()
+                    UnifiedVpnNotificationManager.notify(this@TunnelWatchdogService)
+                    delay(1000L)
                     continue
                 }
-                val max = EnginePrefs.getAutoRetryMax(this@TunnelWatchdogService)
-                if (retryAttempt >= max) {
-                    updateNotification("Auto-retry berhenti (batas $max× tercapai)")
-                    continue
-                }
-                val base = EnginePrefs.getAutoRetryBaseMs(this@TunnelWatchdogService)
-                val waitMs = (base * (1L shl retryAttempt.coerceAtMost(4))).coerceAtMost(60_000L)
+
+                // Auto-reconnect TANPA BATAS dan TANPA JEDA BACKOFF
+                // (hanya berhenti ketika user menekan Disconnect / Exit di notifikasi Maximize)
                 retryAttempt++
-                updateNotification("Koneksi terputus — retry $retryAttempt/$max dalam ${waitMs / 1000}s")
-                AppLogger.warn("Watchdog", "VPN terputus; auto-retry #$retryAttempt dalam ${waitMs}ms")
-                delay(waitMs)
-                if (!userStopped && !isAnyVpnNetworkPresent()) {
-                    triggerReconnect("Auto-retry #$retryAttempt")
-                }
+                UnifiedVpnNotificationManager.reconnectAttempt = retryAttempt
+                UnifiedVpnNotificationManager.currentState = UnifiedVpnState.RECONNECTING
+                UnifiedVpnNotificationManager.notify(this@TunnelWatchdogService)
+                AppLogger.warn("Watchdog", "VPN terputus — mencoba koneksi ulang #$retryAttempt (tanpa batas)")
+                triggerReconnect("Auto-retry #$retryAttempt")
+
+                // Jeda mikro 250ms hanya agar CPU tidak terkunci dan tombol notifikasi tetap responsif
+                delay(250L)
             }
         }
     }
 
     private fun triggerReconnect(reason: String) {
-        AppLogger.info("Watchdog", "Mengirim sinyal reconnect: $reason")
         sendBroadcast(Intent(ACTION_REQUEST_RECONNECT).setPackage(packageName).apply {
             putExtra(EXTRA_REASON, reason)
         })
@@ -146,46 +175,32 @@ class TunnelWatchdogService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(NotificationManager::class.java) ?: return
-            val ch = NotificationChannel(CHANNEL_ID, "VPNGATEr Watchdog", NotificationManager.IMPORTANCE_LOW)
-            nm.createNotificationChannel(ch)
-        }
-    }
-
-    private fun buildNotification(text: String): Notification {
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_rocket_glow)
-            .setContentTitle("VPNGATEr Background Engine")
-            .setContentText(text)
-            .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
-    }
-
-    private fun updateNotification(text: String) {
-        val nm = getSystemService(NotificationManager::class.java) ?: return
-        nm.notify(NOTIF_ID, buildNotification(text))
-    }
-
     companion object {
-        const val CHANNEL_ID = "vpngater_watchdog_channel"
-        const val NOTIF_ID = 9402
         const val ACTION_START = "com.vpngater.app.engine.WATCHDOG_START"
         const val ACTION_STOP = "com.vpngater.app.engine.WATCHDOG_STOP"
         const val ACTION_RESET_RETRY = "com.vpngater.app.engine.WATCHDOG_RESET"
+        const val ACTION_PAUSE = "com.vpngater.app.engine.WATCHDOG_PAUSE"
+        const val ACTION_RESUME = "com.vpngater.app.engine.WATCHDOG_RESUME"
+        const val ACTION_SET_TYPE = "com.vpngater.app.engine.WATCHDOG_SET_TYPE"
         const val ACTION_REQUEST_RECONNECT = "com.vpngater.app.engine.REQUEST_RECONNECT"
+        const val ACTION_USER_DISCONNECT = "com.vpngater.app.engine.USER_DISCONNECT"
+        const val ACTION_APP_EXIT = "com.vpngater.app.engine.APP_EXIT"
         const val EXTRA_REASON = "reason"
+        const val EXTRA_CONN_TYPE = "conn_type"
 
-        fun start(ctx: Context) {
+        fun start(ctx: Context, connectionType: String = "") {
+            if (connectionType.isNotBlank()) {
+                UnifiedVpnNotificationManager.connectionType = connectionType
+            }
             val i = Intent(ctx, TunnelWatchdogService::class.java).apply { action = ACTION_START }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i)
             else ctx.startService(i)
         }
 
         fun stop(ctx: Context) {
-            ctx.startService(Intent(ctx, TunnelWatchdogService::class.java).apply { action = ACTION_STOP })
+            runCatching {
+                ctx.startService(Intent(ctx, TunnelWatchdogService::class.java).apply { action = ACTION_STOP })
+            }
         }
     }
 }

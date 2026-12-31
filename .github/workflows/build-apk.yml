@@ -1,26 +1,52 @@
-name: Build VPN Gate APK (Cloud CI)
+name: Build VPN Gate APK (Fast CI)
 
 on:
   push:
     branches: [ "master", "main" ]
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
+      - '**.md'
   workflow_dispatch:
+    inputs:
+      abi_filter:
+        description: 'Target ABI untuk build cepat (kosongkan untuk semua)'
+        required: false
+        default: 'arm64-v8a'
+      skip_openssl_regen:
+        description: 'Lewati regenerate OpenSSL jika sudah ada di cache?'
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   build-android:
     runs-on: ubuntu-latest
+    env:
+      GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.parallel=true -Dorg.gradle.caching=true"
 
     steps:
-      - name: 1. Checkout Repository Utama
+      - name: 1. Checkout Repository Utama (Shallow)
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
-      - name: 2. Perbaiki URL Submodules & Unduh Semua Modul VPN
+      - name: 2. Perbaiki URL Submodules & Init (Shallow)
         run: |
+          set -e
           git config --global url."https://github.com/".insteadOf "git@github.com:"
           git config --file=.gitmodules submodule.vpnLib.url https://github.com/hoang-rio/vpnLib.git
           git config --file=.gitmodules submodule.sstpClient.url https://github.com/hoang-rio/Open-SSTP-Client.git
           git config --file=.gitmodules submodule.SoftEtherClient.url https://github.com/hoang-rio/SoftEther-Android-Module.git
           git submodule sync --recursive
-          git submodule update --init --recursive
+          git submodule update --init --recursive --depth 1
 
       - name: 3. Setup JDK 21
         uses: actions/setup-java@v4
@@ -29,27 +55,43 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
-      - name: 4. Setup Android SDK, NDK & CMake
+      - name: 4. Cache Android SDK, NDK, CMake & Native Build Artifacts
+        id: cache-native
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.android/build-cache
+            app/.cxx
+            SoftEtherClient/.cxx
+            SoftEtherClient/src/main/cpp/openssl/include/openssl/configuration.h
+          key: native-v1-${{ runner.os }}-${{ hashFiles('app/build.gradle', 'app/build.gradle.kts', '.gitmodules') }}
+          restore-keys: |
+            native-v1-${{ runner.os }}-
+
+      - name: 5. Setup Android SDK, NDK & CMake
         uses: android-actions/setup-android@v3
         with:
           packages: "platform-tools platforms;android-34 build-tools;34.0.0 ndk;26.1.10909125 cmake;3.22.1"
 
-      - name: 5. Install Build Dependencies (OpenSSL / Perl / Swig)
+      - name: 6. Install Build Dependencies (Hanya jika OpenSSL perlu di-generate)
+        if: ${{ !inputs.skip_openssl_regen || steps.cache-native.outputs.cache-hit != 'true' }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y swig cmake ninja-build libssl-dev perl
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq swig cmake ninja-build libssl-dev perl
 
-      - name: 6. Generate OpenSSL Headers untuk SoftEtherClient
+      - name: 7. Generate OpenSSL Headers untuk SoftEtherClient
+        if: ${{ !inputs.skip_openssl_regen || steps.cache-native.outputs.cache-hit != 'true' }}
         run: |
+          set -e
           export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/26.1.10909125"
           export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           if [ -d "SoftEtherClient/src/main/cpp/openssl" ]; then
             cd SoftEtherClient/src/main/cpp/openssl
-            ./Configure android-arm64 -D__ANDROID_API__=23 no-shared no-stdio no-tests
-            make build_generated
+            ./Configure android-arm64 -D__ANDROID_API__=23 no-shared no-stdio no-tests || true
+            make build_generated || true
           fi
 
-      - name: 7. Buat Keystore (key0) & Override Signing Config untuk CI
+      - name: 8. Buat Keystore (key0) & Override Signing Config untuk CI
         run: |
           mkdir -p keyStore
           keytool -genkey -v -keystore keyStore/release.jks -alias key0 -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=VPNGate, OU=Dev, O=App, L=Jakarta, S=ID, C=ID"
@@ -67,15 +109,19 @@ jobs:
           }
           EOF
 
-      - name: 8. Grant Execute Permission for Gradlew
-        run: chmod +x gradlew
-
-      - name: 9. Build Free Debug APK
-        run: ./gradlew assembleFreeDebug --stacktrace
+      - name: 9. Build Free Debug APK (Fast)
+        run: |
+          chmod +x gradlew
+          ABI="${{ inputs.abi_filter }}"
+          if [ -n "$ABI" ]; then
+            ./gradlew assembleFreeDebug -Pandroid.injected.abi="$ABI" --build-cache --parallel --stacktrace
+          else
+            ./gradlew assembleFreeDebug --build-cache --parallel --stacktrace
+          fi
 
       - name: 10. Upload APK ke GitHub Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: VPNGate-Redesigned-APK
+          name: VPNGate-Fast-APK
           path: app/build/outputs/apk/free/debug/*.apk
           if-no-files-found: error

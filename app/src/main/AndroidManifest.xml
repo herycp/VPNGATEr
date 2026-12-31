@@ -144,7 +144,12 @@
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
-        </service>
+        </service
+        <!-- Receiver untuk 3 tombol ikon notifikasi (Disconnect / Pause / Exit) -->
+        <receiver
+            android:name=".engine.VpnActionReceiver"
+            android:enabled="true"
+            android:exported="false" />
 
         <service
             android:name="de.blinkt.openvpn.core.keepVPNAlive"
