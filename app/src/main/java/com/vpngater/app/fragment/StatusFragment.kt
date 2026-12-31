@@ -747,39 +747,49 @@ class StatusFragment : Fragment(),
 
     private fun updateTunnelInfoCard(meta: SessionMeta, localIp: String, exitIp: String) {
         val b = _binding ?: return
-        val ipSummary = if (meta.assignedIp.isNotBlank()) {
-            "Publik: $exitIp • Tunnel: ${meta.assignedIp} • Lokal: $localIp"
-        } else {
-            "Publik: $exitIp • Lokal: $localIp"
-        }
-        b.txtInfoEndpoint?.text = "Hostname / Endpoint: ${meta.serverHost}"
-        b.txtInfoIps?.text = "IP Publik / Lokal: $ipSummary"
-        b.txtInfoProtoPort?.text = "Protokol & Port: ${meta.protocolName} (${meta.engineName}) • Port ${meta.portText}"
-        b.txtInfoMtu?.text = "MTU: ${meta.mtuText}"
-        b.txtInfoDns?.text = "DNS / DoH Aktif: ${meta.dnsText}"
-        b.txtInfoUpstream?.text = "Upstream Proxy / Chaining: ${meta.upstreamText}"
+        val hasTunnelIp = meta.assignedIp.isNotBlank()
+
+        b.txtInfoEndpoint?.text = meta.serverHost
+        b.txtInfoPublicIp?.text = exitIp
+        b.rowInfoTunnelIp?.visibility = if (hasTunnelIp) View.VISIBLE else View.GONE
+        b.dividerInfoTunnelIp?.visibility = if (hasTunnelIp) View.VISIBLE else View.GONE
+        b.txtInfoTunnelIp?.text = meta.assignedIp.ifBlank { "-" }
+        b.txtInfoLocalIp?.text = localIp
+        b.txtInfoProtoPort?.text = "${meta.protocolName} (${meta.engineName})"
+        b.txtInfoPort?.text = meta.portText
+        b.txtInfoMtu?.text = meta.mtuText
+        b.txtInfoDns?.text = meta.dnsText
+        b.txtInfoUpstream?.text = meta.upstreamText
 
         currentSessionSummaryText = buildString {
             appendLine("Status: ${meta.badge}")
             appendLine("Mode: ${meta.modeLabel}")
-            appendLine("Hostname/Endpoint: ${meta.serverHost}")
-            appendLine("IP: $ipSummary")
-            appendLine("Protokol & Port: ${meta.protocolName} (${meta.engineName}) • ${meta.portText}")
+            appendLine("Endpoint: ${meta.serverHost}")
+            appendLine("IP Publik: $exitIp")
+            if (hasTunnelIp) appendLine("IP Tunnel: ${meta.assignedIp}")
+            appendLine("IP Lokal: $localIp")
+            appendLine("Protokol: ${meta.protocolName} (${meta.engineName})")
+            appendLine("Port: ${meta.portText}")
             appendLine("MTU: ${meta.mtuText}")
-            appendLine("DNS/DoH: ${meta.dnsText}")
-            appendLine("Upstream/Chaining: ${meta.upstreamText}")
+            appendLine("DNS / DoH: ${meta.dnsText}")
+            appendLine("Upstream / Chain: ${meta.upstreamText}")
         }
     }
 
     private fun resetTunnelInfoCard(localIp: String, upstreamNote: String) {
         val b = _binding ?: return
-        b.txtInfoEndpoint?.text = "Hostname / Endpoint: -"
-        b.txtInfoIps?.text = "IP Publik / Lokal: $localIp"
-        b.txtInfoProtoPort?.text = "Protokol & Port: -"
-        b.txtInfoMtu?.text = "MTU: -"
-        b.txtInfoDns?.text = "DNS / DoH Aktif: -"
-        b.txtInfoUpstream?.text = "Upstream Proxy / Chaining: $upstreamNote"
-        currentSessionSummaryText = "Status: ${b.txtStatusBadge.text}\nLocal IP: $localIp"
+        b.txtInfoEndpoint?.text = "-"
+        b.txtInfoPublicIp?.text = localIp
+        b.rowInfoTunnelIp?.visibility = View.GONE
+        b.dividerInfoTunnelIp?.visibility = View.GONE
+        b.txtInfoTunnelIp?.text = "-"
+        b.txtInfoLocalIp?.text = localIp
+        b.txtInfoProtoPort?.text = "-"
+        b.txtInfoPort?.text = "-"
+        b.txtInfoMtu?.text = "-"
+        b.txtInfoDns?.text = "-"
+        b.txtInfoUpstream?.text = upstreamNote
+        currentSessionSummaryText = "Status: ${b.txtStatusBadge.text}\nIP Lokal: $localIp"
     }
 
     private fun copyTunnelInfoToClipboard() {
@@ -1165,7 +1175,7 @@ class StatusFragment : Fragment(),
                     listOfNotNull(queryIpWhoIs(), queryIpInfoIo(), queryIpApiCo(), queryIfConfigCo())
                 }
 
-                val bestCountryCandidate = if (isWireGuard && localCode != "ZZ") {
+                val bestCountryCandidate = if (localCode != "ZZ") {
                     candidates.firstOrNull { it.countryCode.isNotBlank() && it.countryCode != localCode }
                         ?: candidates.firstOrNull { it.countryCode.isNotBlank() }
                 } else {
@@ -1204,8 +1214,20 @@ class StatusFragment : Fragment(),
                         updateTunnelInfoCard(meta, localIp, exitIp)
 
                         val apiCode = (bestCountryCandidate?.countryCode ?: primary?.countryCode)
-                            ?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotBlank() }
-                        val exitCode = normalizeCountryCode(apiCode ?: meta.countryCode)
+                            ?.trim()?.uppercase(Locale.US)
+                            ?.let { normalizeCountryCode(it) }
+                            ?.takeIf { it != "ZZ" }
+
+                        // Jangan timpa bendera & peta server ke negara lokal (ID)
+                        // jika server non-WireGuard sudah punya kode negara valid.
+                        val exitCode = when {
+                            !isWireGuard && meta.countryCode != "ZZ" && (apiCode == null || apiCode == localCode) -> {
+                                meta.countryCode
+                            }
+                            apiCode != null -> apiCode
+                            else -> meta.countryCode
+                        }
+
                         if (exitCode != "ZZ") {
                             bindCircularFlag(exitCode)
                             updateRouteMap(localCode, exitCode, localCode, buildRoutePinLabel(meta, exitCode), active = true)
