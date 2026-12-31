@@ -28,8 +28,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -127,6 +125,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     private var isUpdatingUi = false
     private var isConnecting = false
+    private var isRulesExpanded = false
     private var connectTimeoutJob: Job? = null
     private var statusPollJob: Job? = null
 
@@ -162,8 +161,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private var activeCustomTunnel: IpTunnel? = null
 
     private var pingJob: Job? = null
-    private var wgPillButton: TextView? = null
-    private var wgChainPillButton: TextView? = null
 
     private var appProfilesCache: List<AppFilterProfile> = emptyList()
     private var hostProfilesCache: List<HostFilterProfile> = emptyList()
@@ -230,10 +227,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         resetWatchdogRetryCounter()
     }
 
-    /**
-     * Auto-Retry HANYA berjalan jika sesi sebelumnya sudah CONNECTED lalu terputus
-     * (bukan saat percobaan koneksi awal gagal).
-     */
     private fun scheduleReconnectAfterDrop(reason: String) {
         val ctx = context ?: return
         if (!userWantsConnected || !wasSessionConnected) return
@@ -266,7 +259,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
     }
 
-    // ===== Receiver untuk Sinyal Reconnect dari TunnelWatchdogService =====
     private val watchdogReconnectReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != TunnelWatchdogService.ACTION_REQUEST_RECONNECT) return
@@ -312,7 +304,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
     }
 
-    // ===== Helper Proxy Status (Membaca Upstream Proxy & Local Proxy Mode) =====
     private fun isUpstreamProxyConfigured(): Boolean {
         val ctx = context ?: return false
         return EnginePrefs.isUpstreamProxyEnabled(ctx) &&
@@ -622,76 +613,64 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         selectedWgServer = WireGuardStore.getSelected(requireContext())
 
-        injectWireGuardPills()
         bindHeroActions()
         bindProtocolPills()
+        bindRulesCollapsible()
         bindTunnelingControls()
         observeServerListFromActivity()
 
         resolveInitialSelectedServer()
         syncAllRuleControlsFromPrefs()
+        updateModeBadge()
         refreshHeroState()
     }
 
-    private fun injectWireGuardPills() {
-        val parent = binding.pillL2tp.parent as? LinearLayout ?: return
-        if (parent.findViewWithTag<View>("pill_wireguard") == null) {
-            val pill = TextView(requireContext()).apply {
-                tag = "pill_wireguard"
-                text = "WireGuard"
-                textSize = 12f
-                setTextColor(Color.parseColor("#E2E8F0"))
-                setPadding(32, 16, 32, 16)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = 12 }
-                setOnClickListener {
-                    selectProtocol(DashboardProtocol.WIREGUARD)
-                    if (selectedWgServer == null) showWireGuardListDialog()
-                }
-                setOnLongClickListener {
-                    showWireGuardListDialog()
-                    true
-                }
-            }
-            wgPillButton = pill
-            parent.addView(pill)
+    private fun bindRulesCollapsible() {
+        applyRulesExpandedUi()
+        binding.headerRulesToggle.setOnClickListener {
+            isRulesExpanded = !isRulesExpanded
+            applyRulesExpandedUi()
         }
+    }
 
-        if (parent.findViewWithTag<View>("pill_wg_chain") == null) {
-            val chainPill = TextView(requireContext()).apply {
-                tag = "pill_wg_chain"
-                textSize = 11.5f
-                setTextColor(Color.parseColor("#E2E8F0"))
-                setPadding(28, 16, 28, 16)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = 12 }
-                setOnClickListener {
-                    val ctx = requireContext()
-                    val next = !WgChainPrefs.isEnabled(ctx)
-                    if (next && WgChainPrefs.getSelectedChainEntry(ctx) == null) {
-                        Toast.makeText(ctx, "Tambahkan/Fetch config WireGuard terlebih dahulu", Toast.LENGTH_SHORT).show()
-                        showWireGuardListDialog()
-                        return@setOnClickListener
-                    }
-                    WgChainPrefs.setEnabled(ctx, next)
-                    renderSelectedServerCard()
-                    Toast.makeText(
-                        ctx,
-                        if (next) "WG Chain AKTIF (${WgChainPrefs.getSelectedChainEntry(ctx)?.name})" else "WG Chain NONAKTIF",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-                setOnLongClickListener {
-                    showWireGuardListDialog()
-                    true
-                }
-            }
-            wgChainPillButton = chainPill
-            parent.addView(chainPill)
+    private fun applyRulesExpandedUi() {
+        val b = _binding ?: return
+        b.layoutRulesBody.visibility = if (isRulesExpanded) View.VISIBLE else View.GONE
+        b.txtRulesChevron.text = if (isRulesExpanded) "▾ Lipat" else "▸ Buka"
+        updateRulesSummaryText()
+    }
+
+    private fun updateRulesSummaryText() {
+        val b = _binding ?: return
+        val ctx = context ?: return
+        val activeCount = listOf(
+            TunnelConfigPrefs.isBypassLanEnabled(ctx),
+            TunnelConfigPrefs.isPrivateRoutingEnabled(ctx),
+            TunnelConfigPrefs.isAppFilterEnabled(ctx),
+            TunnelConfigPrefs.isHostFilterEnabled(ctx),
+            TunnelConfigPrefs.isCloudflareRoutingEnabled(ctx),
+            TunnelConfigPrefs.isClientDnsEnabled(ctx),
+            TunnelConfigPrefs.isDohOnlyEnabled(ctx),
+            TunnelConfigPrefs.getIpRoutingMode(ctx) != IpRoutingMode.DUAL_STACK,
+            TunnelConfigPrefs.isCustomMtuEnabled(ctx)
+        ).count { it }
+        b.txtRulesSummary.text = if (isRulesExpanded) {
+            "$activeCount aturan aktif"
+        } else {
+            "$activeCount aturan aktif • ketuk untuk buka"
+        }
+    }
+
+    private fun updateModeBadge() {
+        val b = _binding ?: return
+        val isProxy = isLocalProxyModeEnabled()
+        b.txtModeBadge.text = if (isProxy) "PROXY MODE" else "VPN MODE"
+        b.txtModeBadge.setTextColor(Color.parseColor(if (isProxy) "#FBBF24" else "#38BDF8"))
+        b.txtModeBadge.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 20f
+            setColor(Color.parseColor(if (isProxy) "#2A1F0A" else "#16283D"))
+            setStroke(2, Color.parseColor(if (isProxy) "#F59E0B" else "#38BDF8"))
         }
     }
 
@@ -713,6 +692,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         startStatusPollLoop()
         syncAllRuleControlsFromPrefs()
+        updateModeBadge()
         renderSelectedServerCard()
         refreshHeroState()
     }
@@ -741,8 +721,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         autoRetryJob?.cancel()
         unregisterVpnNetworkCallback()
         unregisterReconnectReceiver()
-        wgPillButton = null
-        wgChainPillButton = null
         super.onDestroyView()
         _binding = null
     }
@@ -973,14 +951,49 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
     }
 
+    private fun readServerUptimeDisplay(conn: VPNGateConnection): String {
+        val candidates = listOf("getUptime", "getUptimeAsString", "getUpTime", "getCalculateUpTime")
+        for (methodName in candidates) {
+            try {
+                val raw = conn.javaClass.getMethod(methodName).invoke(conn) ?: continue
+                return formatUptimeValue(raw)
+            } catch (_: Exception) {
+            }
+        }
+        val fieldCandidates = listOf("uptime", "upTime", "uptimeAsString")
+        for (fieldName in fieldCandidates) {
+            try {
+                val field = conn.javaClass.getDeclaredField(fieldName).apply { isAccessible = true }
+                val raw = field.get(conn) ?: continue
+                return formatUptimeValue(raw)
+            } catch (_: Exception) {
+            }
+        }
+        return "--"
+    }
+
+    private fun formatUptimeValue(raw: Any): String {
+        val str = raw.toString().trim()
+        if (str.isBlank() || str == "0" || str == "-") return "--"
+        val ms = str.toLongOrNull() ?: return str
+        val totalMinutes = if (ms > 1_000_000L) ms / 60_000L else ms / 60L
+        val days = totalMinutes / (60L * 24L)
+        val hours = (totalMinutes % (60L * 24L)) / 60L
+        val mins = totalMinutes % 60L
+        return when {
+            days > 0 -> "$days hari"
+            hours > 0 -> "$hours jam"
+            mins > 0 -> "$mins mnt"
+            else -> "<1 mnt"
+        }
+    }
+
     private fun renderSelectedServerCard() {
         val b = _binding ?: return
         val ctx = requireContext()
 
-        wgChainPillButton?.let { pill ->
-            val chainOn = WgChainPrefs.isEnabled(ctx) && WgChainPrefs.getSelectedChainEntry(ctx) != null
-            pill.text = if (chainOn) "WG Chain: ON" else "WG Chain: OFF"
-        }
+        val chainOn = WgChainPrefs.isEnabled(ctx) && WgChainPrefs.getSelectedChainEntry(ctx) != null
+        b.pillWgChain.text = if (chainOn) "WG: ON" else "WG: OFF"
 
         if (selectedProtocol == DashboardProtocol.WIREGUARD) {
             val wg = selectedWgServer
@@ -988,30 +1001,26 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             val overrideEp = EnginePrefs.getWarpEndpointOverride(ctx)
             if (wg == null) {
                 b.txtCardFlag.text = "🔐"
-                b.txtCardHostname.text = "Pilih / Fetch / Generate WireGuard"
+                b.txtCardHostname.text = "Pilih WireGuard..."
+                b.txtCardLocation.text = "📍 ${cfMode.label}"
                 b.txtCardPing.text = "Siap"
                 b.txtCardPing.setTextColor(Color.parseColor("#38BDF8"))
-                b.txtCardIpSpeed.text = "Ketuk kartu untuk buka Hub (GitHub / WARP)"
-                b.txtCardLocation.text = "📍 Mode: ${cfMode.label}"
-                b.txtCardSessions.text = "🧾 ${WireGuardStore.list(ctx).size} config tersimpan"
-                b.txtCardOperator.text = "⚡ Noise_IKpsk2 Pure Kotlin"
+                b.txtCardIp.text = "🌐 Ketuk kartu"
+                b.txtCardSpeed.text = "⚡ Noise_IKpsk2"
+                b.txtCardSessions.text = "🧾 ${WireGuardStore.list(ctx).size} config"
+                b.txtCardUptime.text = "⏱ --"
             } else {
                 val prof = WgPublicListFetcher.loadFullProfile(ctx, wg)
                 val shownEp = overrideEp.ifBlank { wg.endpoint }
-                val extras = buildList {
-                    if (prof?.reserved != null) add("Reserved")
-                    if (prof?.hasNoise == true || cfMode == CloudflareMode.WARP_ANTI_FILTER) add("Noise")
-                    if (prof?.isAmnezia == true) add("AWG")
-                    if (overrideEp.isNotBlank()) add("Override EP")
-                }.joinToString(" • ")
                 b.txtCardFlag.text = "🔐"
                 b.txtCardHostname.text = wg.name
+                b.txtCardLocation.text = "📍 ${wg.source}"
                 b.txtCardPing.text = "MTU ${prof?.effectiveMtu ?: 1280}"
                 b.txtCardPing.setTextColor(Color.parseColor("#34D399"))
-                b.txtCardIpSpeed.text = "🌐 $shownEp"
-                b.txtCardLocation.text = "📍 ${wg.source} • ${cfMode.label}"
-                b.txtCardSessions.text = "🧾 ${WireGuardStore.list(ctx).size} config tersimpan"
-                b.txtCardOperator.text = "⚡ ${extras.ifBlank { "Pure Kotlin WireGuard" }}"
+                b.txtCardIp.text = "🌐 $shownEp"
+                b.txtCardSpeed.text = "⚡ ${cfMode.label}"
+                b.txtCardSessions.text = "🧾 ${WireGuardStore.list(ctx).size} config"
+                b.txtCardUptime.text = "⏱ Pure Kotlin"
             }
             b.txtHeroSub.text = currentEngineSubtitle()
             syncProtocolPillAvailability(selectedServer)
@@ -1023,12 +1032,13 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         if (conn == null) {
             b.txtCardFlag.text = "🌐"
             b.txtCardHostname.text = "Pilih Server VPN Gate"
+            b.txtCardLocation.text = "📍 --"
             b.txtCardPing.text = "Ping: -- ms"
             b.txtCardPing.setTextColor(Color.parseColor("#CBD5E1"))
-            b.txtCardIpSpeed.text = "🌐 --   •   ⚡ Speed: --"
-            b.txtCardLocation.text = "📍 Ketuk tombol oranye Servers di atas"
+            b.txtCardIp.text = "🌐 --"
+            b.txtCardSpeed.text = "⚡ --"
             b.txtCardSessions.text = "👥 -- sessions"
-            b.txtCardOperator.text = "📶 Belum ada server aktif"
+            b.txtCardUptime.text = "⏱ --"
             b.txtHeroSub.text = currentEngineSubtitle()
             syncProtocolPillAvailability(null)
             highlightSelectedProtocolPill()
@@ -1040,10 +1050,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         b.txtCardFlag.text = ServerListBottomSheetDialog.countryToFlag(conn.countryShort)
         b.txtCardHostname.text = conn.calculateHostName
-        b.txtCardIpSpeed.text = "🌐 ${conn.ip.orEmpty()}   •   ⚡ Speed: ${conn.calculateSpeed}"
-        b.txtCardLocation.text = "📍 ${conn.countryLong.orEmpty()} • ${conn.countryShort.orEmpty()}"
+        b.txtCardLocation.text = "📍 ${conn.countryLong.orEmpty()} (${conn.countryShort.orEmpty()})"
+        b.txtCardIp.text = "🌐 ${conn.ip.orEmpty()}"
+        b.txtCardSpeed.text = "⚡ ${conn.calculateSpeed}"
         b.txtCardSessions.text = "👥 ${conn.numVpnSessionAsString} sessions"
-        b.txtCardOperator.text = "📶 ${conn.operator.orEmpty().ifBlank { "Volunteer Node" }}"
+        b.txtCardUptime.text = "⏱ ${readServerUptimeDisplay(conn)}"
         b.txtHeroSub.text = currentEngineSubtitle()
 
         syncProtocolPillAvailability(conn)
@@ -1052,19 +1063,23 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     private fun syncProtocolPillAvailability(conn: VPNGateConnection?) {
         val b = _binding ?: return
-        wgPillButton?.visibility = View.VISIBLE
-        wgChainPillButton?.visibility = View.VISIBLE
+        b.pillWireGuard.visibility = View.VISIBLE
+        b.pillWgChain.visibility = View.VISIBLE
         if (conn == null) {
             listOf(
                 b.pillOpenVpnTcp, b.pillOpenVpnUdp, b.pillSoftEtherTcp,
                 b.pillSoftEtherUdp, b.pillSstp, b.pillL2tp
-            ).forEach { it.visibility = View.GONE }
+            ).forEach {
+                it.isEnabled = false
+                it.alpha = 0.35f
+            }
             return
         }
 
         fun applyPill(view: View, supported: Boolean) {
-            view.visibility = if (supported) View.VISIBLE else View.GONE
+            view.visibility = View.VISIBLE
             view.isEnabled = supported
+            view.alpha = if (supported) 1f else 0.3f
         }
 
         applyPill(b.pillOpenVpnTcp, isOpenVpnTcpSupported(conn))
@@ -1139,11 +1154,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         val ctx = context ?: return
         val normalStroke = 0x3364748B
 
-        fun stylePill(view: View?, active: Boolean, dotColorHex: String) {
-            if (view == null) return
+        fun stylePill(view: View, active: Boolean, dotColorHex: String) {
             view.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 28f
+                cornerRadius = 20f
                 setColor(if (active) Color.parseColor("#16283D") else Color.parseColor("#0C1726"))
                 setStroke(if (active) 3 else 2, if (active) Color.parseColor(dotColorHex) else normalStroke)
             }
@@ -1155,8 +1169,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         stylePill(b.pillSoftEtherUdp, selectedProtocol == DashboardProtocol.SOFTETHER_UDP, "#C084FC")
         stylePill(b.pillSstp, selectedProtocol == DashboardProtocol.MS_SSTP, "#34D399")
         stylePill(b.pillL2tp, selectedProtocol == DashboardProtocol.L2TP, "#FB923C")
-        stylePill(wgPillButton, selectedProtocol == DashboardProtocol.WIREGUARD, "#22D3EE")
-        stylePill(wgChainPillButton, WgChainPrefs.isEnabled(ctx) && WgChainPrefs.getSelectedChainEntry(ctx) != null, "#F97316")
+        stylePill(b.pillWireGuard, selectedProtocol == DashboardProtocol.WIREGUARD, "#22D3EE")
+        stylePill(b.pillWgChain, WgChainPrefs.isEnabled(ctx) && WgChainPrefs.getSelectedChainEntry(ctx) != null, "#F97316")
     }
 
     private fun bindHeroActions() {
@@ -1215,6 +1229,36 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         binding.pillSoftEtherUdp.setOnClickListener { selectProtocol(DashboardProtocol.SOFTETHER_UDP) }
         binding.pillSstp.setOnClickListener { selectProtocol(DashboardProtocol.MS_SSTP) }
         binding.pillL2tp.setOnClickListener { selectProtocol(DashboardProtocol.L2TP) }
+
+        binding.pillWireGuard.setOnClickListener {
+            selectProtocol(DashboardProtocol.WIREGUARD)
+            if (selectedWgServer == null) showWireGuardListDialog()
+        }
+        binding.pillWireGuard.setOnLongClickListener {
+            showWireGuardListDialog()
+            true
+        }
+
+        binding.pillWgChain.setOnClickListener {
+            val ctx = requireContext()
+            val next = !WgChainPrefs.isEnabled(ctx)
+            if (next && WgChainPrefs.getSelectedChainEntry(ctx) == null) {
+                Toast.makeText(ctx, "Tambahkan/Fetch config WireGuard terlebih dahulu", Toast.LENGTH_SHORT).show()
+                showWireGuardListDialog()
+                return@setOnClickListener
+            }
+            WgChainPrefs.setEnabled(ctx, next)
+            renderSelectedServerCard()
+            Toast.makeText(
+                ctx,
+                if (next) "WG Chain AKTIF (${WgChainPrefs.getSelectedChainEntry(ctx)?.name})" else "WG Chain NONAKTIF",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        binding.pillWgChain.setOnLongClickListener {
+            showWireGuardListDialog()
+            true
+        }
     }
 
     private fun selectProtocol(protocol: DashboardProtocol) {
@@ -1240,14 +1284,20 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     private fun bindTunnelingControls() {
         binding.swBypassLan.setOnCheckedChangeListener { _, isChecked ->
-            if (!isUpdatingUi) TunnelConfigPrefs.setBypassLanEnabled(requireContext(), isChecked)
+            if (!isUpdatingUi) {
+                TunnelConfigPrefs.setBypassLanEnabled(requireContext(), isChecked)
+                updateRulesSummaryText()
+            }
         }
         binding.btnInfoBypassLan.setOnClickListener {
             TunnelFeatureDialogs.showFeatureInfoDialog(requireContext(), "Local Network Routing (Bypass LAN)", "Melewati jaringan lokal (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) agar tidak lewat VPN.")
         }
 
         binding.swPrivateRouting.setOnCheckedChangeListener { _, isChecked ->
-            if (!isUpdatingUi) TunnelConfigPrefs.setPrivateRoutingEnabled(requireContext(), isChecked)
+            if (!isUpdatingUi) {
+                TunnelConfigPrefs.setPrivateRoutingEnabled(requireContext(), isChecked)
+                updateRulesSummaryText()
+            }
         }
         binding.btnEditPrivateSubnets.setOnClickListener {
             TunnelFeatureDialogs.showPrivateSubnetsDialog(requireContext()) { updated ->
@@ -1262,6 +1312,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             if (!isUpdatingUi) {
                 TunnelConfigPrefs.setAppFilterEnabled(requireContext(), isChecked)
                 binding.spinnerAppFilterProfile.alpha = if (isChecked) 1f else 0.5f
+                updateRulesSummaryText()
             }
         }
         binding.spinnerAppFilterProfile.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -1289,6 +1340,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             if (!isUpdatingUi) {
                 TunnelConfigPrefs.setHostFilterEnabled(requireContext(), isChecked)
                 binding.spinnerHostFilterProfile.alpha = if (isChecked) 1f else 0.5f
+                updateRulesSummaryText()
             }
         }
         binding.spinnerHostFilterProfile.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -1313,21 +1365,30 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
 
         binding.swCloudflareRouting.setOnCheckedChangeListener { _, isChecked ->
-            if (!isUpdatingUi) TunnelConfigPrefs.setCloudflareRoutingEnabled(requireContext(), isChecked)
+            if (!isUpdatingUi) {
+                TunnelConfigPrefs.setCloudflareRoutingEnabled(requireContext(), isChecked)
+                updateRulesSummaryText()
+            }
         }
         binding.btnInfoCloudflare.setOnClickListener {
-            TunnelFeatureDialogs.showFeatureInfoDialog(requireContext(), "Cloudflare Routing", "Arahkan DNS melalui Cloudflare.")
+            TunnelFeatureDialogs.showFeatureInfoDialog(requireContext(), "Cloudflare Routing (WARP)", "Rute berantai ganda (Double Connection): trafik VPN dilewatkan dulu ke tunnel WireGuard/WARP sebelum menuju server tujuan.")
         }
 
         binding.swClientDns.setOnCheckedChangeListener { _, isChecked ->
-            if (!isUpdatingUi) TunnelConfigPrefs.setClientDnsEnabled(requireContext(), isChecked)
+            if (!isUpdatingUi) {
+                TunnelConfigPrefs.setClientDnsEnabled(requireContext(), isChecked)
+                updateRulesSummaryText()
+            }
         }
         binding.btnInfoClientDns.setOnClickListener {
             TunnelFeatureDialogs.showFeatureInfoDialog(requireContext(), "Client DNS (DoH Secured)", "Resolusi DNS aman via DoH.")
         }
 
         binding.swDohOnly.setOnCheckedChangeListener { _, isChecked ->
-            if (!isUpdatingUi) TunnelConfigPrefs.setDohOnlyEnabled(requireContext(), isChecked)
+            if (!isUpdatingUi) {
+                TunnelConfigPrefs.setDohOnlyEnabled(requireContext(), isChecked)
+                updateRulesSummaryText()
+            }
         }
         binding.btnPickDohServer.setOnClickListener {
             TunnelFeatureDialogs.showDohProviderDialog(requireContext(), viewLifecycleOwner.lifecycleScope) { picked ->
@@ -1349,6 +1410,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 TunnelConfigPrefs.setIpRoutingMode(requireContext(), IpRoutingMode.DUAL_STACK)
             }
             isUpdatingUi = false
+            updateRulesSummaryText()
         }
         binding.btnInfoIpv4Only.setOnClickListener {
             TunnelFeatureDialogs.showFeatureInfoDialog(requireContext(), "IPv4 Only Routing", "Hapus rute IPv6.")
@@ -1364,6 +1426,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 TunnelConfigPrefs.setIpRoutingMode(requireContext(), IpRoutingMode.DUAL_STACK)
             }
             isUpdatingUi = false
+            updateRulesSummaryText()
         }
         binding.btnInfoIpv6Only.setOnClickListener {
             TunnelFeatureDialogs.showFeatureInfoDialog(requireContext(), "IPv6 Only Routing", "Hanya rute IPv6.")
@@ -1373,6 +1436,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             if (!isUpdatingUi) {
                 TunnelConfigPrefs.setCustomMtuEnabled(requireContext(), isChecked)
                 updateMtuLabel()
+                updateRulesSummaryText()
             }
         }
         binding.btnEditMtu.setOnClickListener {
@@ -1380,6 +1444,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 TunnelConfigPrefs.setCustomMtuEnabled(requireContext(), true)
                 isUpdatingUi = true; binding.swCustomMtu.isChecked = true; isUpdatingUi = false
                 updateMtuLabel()
+                updateRulesSummaryText()
                 AppLogger.info("Rules", "Nilai MTU disimpan: $value")
             }
         }
@@ -1430,6 +1495,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         if (hostProfilesCache.isNotEmpty()) { b.spinnerHostFilterProfile.setSelection(activeHostIdx, false); updateHostProfileBadge(hostProfilesCache[activeHostIdx]) }
 
         isUpdatingUi = false
+        updateRulesSummaryText()
     }
 
     private fun updateAppProfileBadge(profile: AppFilterProfile) {
@@ -1468,7 +1534,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    // Bersihkan sesi proxy sebelumnya bila masih tersisa
                     localProxyServer?.stop()
                     localProxyServer = null
                     localNetStack?.close()
@@ -1520,7 +1585,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                         }
                     }
 
-                    // Hubungkan tunnel dalam user-space (tanpa VpnService/TUN)
                     val info = tunnel.connect()
                     val localIp = info.localIPv4
                         ?: throw IllegalStateException("Tunnel tidak memberikan alamat IPv4 lokal")
@@ -1639,7 +1703,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         viewLifecycleOwner.lifecycleScope.launch {
             val ctx = context?.applicationContext ?: return@launch
 
-            // Pre-flight check untuk Upstream Proxy loopback agar tidak menunggu timeout ECONNREFUSED
             if (isUpstreamProxyConfigured() && isProxySupportedForProtocol(protocol)) {
                 val pHost = EnginePrefs.getUpstreamProxyHost(ctx).trim()
                 val pPort = EnginePrefs.getUpstreamProxyPort(ctx)

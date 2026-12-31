@@ -12,60 +12,43 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <!-- Hero Connect Ring dengan Gambar Roket -->
-        <FrameLayout
-            android:id="@+id/heroRingOuter"
-            android:layout_width="190dp"
-            android:layout_height="190dp"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginTop="12dp"
-            android:layout_marginBottom="14dp"
-            android:background="@drawable/bg_hero_ring"
-            android:clickable="true"
-            android:focusable="true">
+        <!-- Bar Atas Ringkas + Indikator Mode -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-            <LinearLayout
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="VPNGATEr"
+                android:textColor="#F8FAFC"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/txtModeBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:gravity="center"
-                android:orientation="vertical">
+                android:background="#16283D"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="4dp"
+                android:text="VPN MODE"
+                android:textColor="#38BDF8"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
-                <ImageView
-                    android:id="@+id/imgHeroRocket"
-                    android:layout_width="64dp"
-                    android:layout_height="64dp"
-                    android:layout_marginBottom="6dp"
-                    android:contentDescription="@string/app_name"
-                    android:src="@drawable/ic_rocket_glow" />
-
-                <TextView
-                    android:id="@+id/txtHeroAction"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="TAP TO CONNECT"
-                    android:textColor="#F8FAFC"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/txtHeroSub"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="OpenVPN TCP"
-                    android:textColor="#38BDF8"
-                    android:textSize="11sp" />
-            </LinearLayout>
-        </FrameLayout>
-
-        <!-- Status Bar di BAWAH tombol koneksi -->
+        <!-- Status Bar di ATAS Hero -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"
             android:orientation="horizontal"
-            android:paddingBottom="16dp">
+            android:paddingBottom="10dp">
 
             <View
                 android:id="@+id/viewStatusDot"
@@ -76,7 +59,7 @@
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
+                android:layout_marginStart="8dp"
                 android:gravity="center_horizontal"
                 android:orientation="vertical">
 
@@ -93,13 +76,63 @@
                     android:id="@+id/txtDashboardStatusDetail"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="Siap terhubung"
                     android:textColor="#94A3B8"
                     android:textSize="12sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Kartu Server Terpilih -->
+        <!-- Hero Connect Ring dengan Gambar Roket -->
+        <FrameLayout
+            android:id="@+id/heroRingOuter"
+            android:layout_width="176dp"
+            android:layout_height="176dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/bg_hero_ring"
+            android:clickable="true"
+            android:focusable="true">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:id="@+id/imgHeroRocket"
+                    android:layout_width="58dp"
+                    android:layout_height="58dp"
+                    android:layout_marginBottom="6dp"
+                    android:contentDescription="@string/app_name"
+                    android:src="@drawable/ic_rocket_glow" />
+
+                <TextView
+                    android:id="@+id/txtHeroAction"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="TAP TO CONNECT"
+                    android:textColor="#F8FAFC"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/txtHeroSub"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="OpenVPN TCP"
+                    android:textColor="#38BDF8"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- Kartu Server Terpilih (3 Baris × 2 Kolom = 6 Info Rapi + Grid Protokol) -->
         <androidx.cardview.widget.CardView
             android:id="@+id/cardSelectedServer"
             android:layout_width="match_parent"
@@ -117,194 +150,308 @@
                 android:orientation="vertical"
                 android:padding="14dp">
 
+                <!-- Sparkline + Ping -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
-                    <TextView
-                        android:id="@+id/txtCardFlag"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="🌐"
-                        android:textSize="26sp" />
-
-                    <LinearLayout
+                    <com.vpngater.app.view.PingSparklineView
+                        android:id="@+id/pingSparkline"
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:id="@+id/txtCardHostname"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:text="Pilih Server VPN Gate"
-                            android:textColor="#F8FAFC"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/txtCardIpSpeed"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="🌐 --   •   ⚡ Speed: --"
-                            android:textColor="#CBD5E1"
-                            android:textSize="12sp" />
-                    </LinearLayout>
+                        android:layout_height="28dp"
+                        android:layout_weight="1" />
 
                     <TextView
                         android:id="@+id/txtCardPing"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
                         android:text="Ping: -- ms"
                         android:textColor="#CBD5E1"
                         android:textSize="12sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Sparkline Ping -->
-                <com.vpngater.app.view.PingSparklineView
-                    android:id="@+id/pingSparkline"
+                <!-- Divider tipis -->
+                <View
                     android:layout_width="match_parent"
-                    android:layout_height="34dp"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginBottom="6dp" />
+                    android:layout_height="1dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="#1E293B" />
 
-                <!-- Lokasi & Sessions sejajar -->
+                <!-- BARIS 1: Nama Server (terpotong ...) & Negara -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1.15"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingEnd="8dp">
+
+                        <TextView
+                            android:id="@+id/txtCardFlag"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="🌐"
+                            android:textSize="18sp" />
+
+                        <TextView
+                            android:id="@+id/txtCardHostname"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:singleLine="true"
+                            android:text="Pilih Server VPN Gate"
+                            android:textColor="#F8FAFC"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
                     <TextView
                         android:id="@+id/txtCardLocation"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
+                        android:layout_weight="0.85"
+                        android:ellipsize="end"
+                        android:gravity="end"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:text="📍 --"
+                        android:textColor="#CBD5E1"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <!-- BARIS 2: IP & Speed -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/txtCardIp"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1.15"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:text="📍 Ketuk tombol Servers di atas"
+                        android:paddingEnd="8dp"
+                        android:text="🌐 --"
                         android:textColor="#94A3B8"
                         android:textSize="12sp" />
 
                     <TextView
-                        android:id="@+id/txtCardSessions"
-                        android:layout_width="wrap_content"
+                        android:id="@+id/txtCardSpeed"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_weight="0.85"
+                        android:ellipsize="end"
+                        android:gravity="end"
+                        android:maxLines="1"
+                        android:text="⚡ --"
+                        android:textColor="#38BDF8"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <!-- BARIS 3: Sessions & Uptime -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/txtCardSessions"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1.15"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:paddingEnd="8dp"
                         android:text="👥 -- sessions"
+                        android:textColor="#94A3B8"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/txtCardUptime"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="0.85"
+                        android:ellipsize="end"
+                        android:gravity="end"
+                        android:maxLines="1"
+                        android:text="⏱ --"
                         android:textColor="#94A3B8"
                         android:textSize="12sp" />
                 </LinearLayout>
 
+                <!-- Label Protokol -->
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="#1E293B" />
+
                 <TextView
-                    android:id="@+id/txtCardOperator"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="PROTOKOL"
+                    android:textColor="#64748B"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <!-- Grid Protokol Baris 1 -->
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="📶 Belum ada server aktif"
-                    android:textColor="#64748B"
-                    android:textSize="11sp" />
+                    android:layout_marginBottom="8dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/pillOpenVpnTcp"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="8dp"
+                        android:text="OVPN TCP"
+                        android:textColor="#E2E8F0"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/pillOpenVpnUdp"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="8dp"
+                        android:text="OVPN UDP"
+                        android:textColor="#E2E8F0"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/pillSoftEtherTcp"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="8dp"
+                        android:text="SE TCP"
+                        android:textColor="#E2E8F0"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/pillSoftEtherUdp"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="8dp"
+                        android:text="SE UDP"
+                        android:textColor="#E2E8F0"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <!-- Grid Protokol Baris 2 (termasuk WireGuard & WG Chain langsung di XML) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/pillSstp"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="8dp"
+                        android:text="MS-SSTP"
+                        android:textColor="#E2E8F0"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/pillL2tp"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="8dp"
+                        android:text="L2TP"
+                        android:textColor="#E2E8F0"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/pillWireGuard"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="8dp"
+                        android:text="WireGuard"
+                        android:textColor="#E2E8F0"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/pillWgChain"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="8dp"
+                        android:text="WG: OFF"
+                        android:textColor="#E2E8F0"
+                        android:textSize="11sp" />
+                </LinearLayout>
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
-        <!-- Baris Pilihan Protokol (Horizontal Scroll) -->
-        <HorizontalScrollView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
-            android:scrollbars="none">
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/pillOpenVpnTcp"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:paddingHorizontal="14dp"
-                    android:paddingVertical="8dp"
-                    android:text="OpenVPN TCP"
-                    android:textColor="#E2E8F0"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/pillOpenVpnUdp"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:paddingHorizontal="14dp"
-                    android:paddingVertical="8dp"
-                    android:text="OpenVPN UDP"
-                    android:textColor="#E2E8F0"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/pillSoftEtherTcp"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:paddingHorizontal="14dp"
-                    android:paddingVertical="8dp"
-                    android:text="SoftEther TCP"
-                    android:textColor="#E2E8F0"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/pillSoftEtherUdp"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:paddingHorizontal="14dp"
-                    android:paddingVertical="8dp"
-                    android:text="SoftEther UDP"
-                    android:textColor="#E2E8F0"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/pillSstp"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:paddingHorizontal="14dp"
-                    android:paddingVertical="8dp"
-                    android:text="MS-SSTP"
-                    android:textColor="#E2E8F0"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/pillL2tp"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:paddingHorizontal="14dp"
-                    android:paddingVertical="8dp"
-                    android:text="L2TP"
-                    android:textColor="#E2E8F0"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </HorizontalScrollView>
-
-        <!-- Panel Tunneling & Controls -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
-            android:text="Tunneling &amp; Controls"
-            android:textColor="#38BDF8"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
+        <!-- Panel Tunneling Rules & Settings (Collapsible, 100% Fitur Utuh) -->
         <androidx.cardview.widget.CardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -319,44 +466,17 @@
                 android:orientation="vertical"
                 android:padding="14dp">
 
-                <!-- Bypass LAN -->
+                <!-- Header Toggle Lipat / Buka -->
                 <LinearLayout
+                    android:id="@+id/headerRulesToggle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingVertical="6dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Bypass LAN"
-                        android:textColor="#F8FAFC"
-                        android:textSize="13sp" />
-
-                    <TextView
-                        android:id="@+id/btnInfoBypassLan"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:gravity="center"
-                        android:text="ⓘ"
-                        android:textColor="#64748B"
-                        android:textSize="14sp" />
-
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/swBypassLan"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
-
-                <!-- Private Routing -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingVertical="6dp">
+                    android:paddingVertical="4dp">
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -367,85 +487,68 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Private Network Routing"
-                            android:textColor="#F8FAFC"
-                            android:textSize="13sp" />
+                            android:text="TUNNELING RULES &amp; SETTINGS"
+                            android:textColor="#38BDF8"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
 
                         <TextView
-                            android:id="@+id/txtPrivateSubnetSummary"
+                            android:id="@+id/txtRulesSummary"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="0 subnet terkonfigurasi"
+                            android:layout_marginTop="2dp"
+                            android:text="0 aturan aktif • ketuk untuk buka"
                             android:textColor="#64748B"
                             android:textSize="11sp" />
                     </LinearLayout>
 
                     <TextView
-                        android:id="@+id/btnEditPrivateSubnets"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:gravity="center"
-                        android:text="✎"
-                        android:textColor="#38BDF8"
-                        android:textSize="14sp" />
-
-                    <TextView
-                        android:id="@+id/btnInfoPrivateRouting"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:gravity="center"
-                        android:text="ⓘ"
-                        android:textColor="#64748B"
-                        android:textSize="14sp" />
-
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/swPrivateRouting"
+                        android:id="@+id/txtRulesChevron"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
+                        android:layout_height="wrap_content"
+                        android:text="▸ Buka"
+                        android:textColor="#94A3B8"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- App Filter -->
+                <!-- Isi Panel Rules (Default Terlipat agar Layar Pertama Lega) -->
                 <LinearLayout
+                    android:id="@+id/layoutRulesBody"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
                     android:orientation="vertical"
-                    android:paddingVertical="6dp">
+                    android:visibility="gone">
 
+                    <!-- GRUP 1: ROUTING & CHAINING -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="4dp"
+                        android:text="▸ Routing &amp; Chaining"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <!-- Bypass LAN -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:gravity="center_vertical"
-                        android:orientation="horizontal">
+                        android:orientation="horizontal"
+                        android:paddingVertical="5dp">
 
                         <TextView
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="App Filter"
+                            android:text="Bypass LAN (Local Network)"
                             android:textColor="#F8FAFC"
                             android:textSize="13sp" />
 
                         <TextView
-                            android:id="@+id/txtAppFilterModeBadge"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginEnd="6dp"
-                            android:text="BLACKLIST"
-                            android:textColor="#FB923C"
-                            android:textSize="10sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/btnEditAppFilterProfile"
-                            android:layout_width="28dp"
-                            android:layout_height="28dp"
-                            android:gravity="center"
-                            android:text="✎"
-                            android:textColor="#38BDF8"
-                            android:textSize="14sp" />
-
-                        <TextView
-                            android:id="@+id/btnInfoAppFilter"
+                            android:id="@+id/btnInfoBypassLan"
                             android:layout_width="28dp"
                             android:layout_height="28dp"
                             android:gravity="center"
@@ -454,51 +557,43 @@
                             android:textSize="14sp" />
 
                         <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/swAppFilter"
+                            android:id="@+id/swBypassLan"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content" />
                     </LinearLayout>
 
-                    <Spinner
-                        android:id="@+id/spinnerAppFilterProfile"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp" />
-                </LinearLayout>
-
-                <!-- IP / Host Filter -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:paddingVertical="6dp">
-
+                    <!-- Private Routing -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:gravity="center_vertical"
-                        android:orientation="horizontal">
+                        android:orientation="horizontal"
+                        android:paddingVertical="5dp">
 
-                        <TextView
+                        <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="IP / Host Filter"
-                            android:textColor="#F8FAFC"
-                            android:textSize="13sp" />
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Private Network Routing"
+                                android:textColor="#F8FAFC"
+                                android:textSize="13sp" />
+
+                            <TextView
+                                android:id="@+id/txtPrivateSubnetSummary"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="0 subnet terkonfigurasi"
+                                android:textColor="#64748B"
+                                android:textSize="11sp" />
+                        </LinearLayout>
 
                         <TextView
-                            android:id="@+id/txtHostFilterModeBadge"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginEnd="6dp"
-                            android:text="BLACKLIST"
-                            android:textColor="#FB923C"
-                            android:textSize="10sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/btnEditHostFilterProfile"
+                            android:id="@+id/btnEditPrivateSubnets"
                             android:layout_width="28dp"
                             android:layout_height="28dp"
                             android:gravity="center"
@@ -507,7 +602,7 @@
                             android:textSize="14sp" />
 
                         <TextView
-                            android:id="@+id/btnInfoHostFilter"
+                            android:id="@+id/btnInfoPrivateRouting"
                             android:layout_width="28dp"
                             android:layout_height="28dp"
                             android:gravity="center"
@@ -516,250 +611,414 @@
                             android:textSize="14sp" />
 
                         <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/swHostFilter"
+                            android:id="@+id/swPrivateRouting"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content" />
                     </LinearLayout>
 
-                    <Spinner
-                        android:id="@+id/spinnerHostFilterProfile"
+                    <!-- Cloudflare Routing (WARP Double Connection) -->
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp" />
-                </LinearLayout>
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingVertical="5dp">
 
-                <!-- Cloudflare Routing -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingVertical="6dp">
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
 
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Cloudflare Routing"
-                        android:textColor="#F8FAFC"
-                        android:textSize="13sp" />
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Cloudflare Routing (WARP)"
+                                android:textColor="#F8FAFC"
+                                android:textSize="13sp" />
 
-                    <TextView
-                        android:id="@+id/btnInfoCloudflare"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:gravity="center"
-                        android:text="ⓘ"
-                        android:textColor="#64748B"
-                        android:textSize="14sp" />
-
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/swCloudflareRouting"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
-
-                <!-- Client DNS -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingVertical="6dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Client DNS (DoH Secured)"
-                        android:textColor="#F8FAFC"
-                        android:textSize="13sp" />
-
-                    <TextView
-                        android:id="@+id/btnInfoClientDns"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:gravity="center"
-                        android:text="ⓘ"
-                        android:textColor="#64748B"
-                        android:textSize="14sp" />
-
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/swClientDns"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
-
-                <!-- DoH Only -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingVertical="6dp">
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Rute berantai WireGuard + VPN"
+                                android:textColor="#64748B"
+                                android:textSize="11sp" />
+                        </LinearLayout>
 
                         <TextView
+                            android:id="@+id/btnInfoCloudflare"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:gravity="center"
+                            android:text="ⓘ"
+                            android:textColor="#64748B"
+                            android:textSize="14sp" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/swCloudflareRouting"
                             android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <!-- IPv4 Only -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingVertical="5dp">
+
+                        <TextView
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:text="DNS over HTTPS Only"
+                            android:layout_weight="1"
+                            android:text="IPv4 Only Routing"
                             android:textColor="#F8FAFC"
                             android:textSize="13sp" />
 
                         <TextView
-                            android:id="@+id/txtSelectedDohLabel"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Server: Cloudflare"
+                            android:id="@+id/btnInfoIpv4Only"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:gravity="center"
+                            android:text="ⓘ"
                             android:textColor="#64748B"
-                            android:textSize="11sp" />
+                            android:textSize="14sp" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/swIpv4Only"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
                     </LinearLayout>
 
-                    <TextView
-                        android:id="@+id/btnPickDohServer"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:gravity="center"
-                        android:text="✎"
-                        android:textColor="#38BDF8"
-                        android:textSize="14sp" />
-
-                    <TextView
-                        android:id="@+id/btnInfoDohOnly"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:gravity="center"
-                        android:text="ⓘ"
-                        android:textColor="#64748B"
-                        android:textSize="14sp" />
-
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/swDohOnly"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
-
-                <!-- IPv4 Only -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingVertical="6dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="IPv4 Only Routing"
-                        android:textColor="#F8FAFC"
-                        android:textSize="13sp" />
-
-                    <TextView
-                        android:id="@+id/btnInfoIpv4Only"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:gravity="center"
-                        android:text="ⓘ"
-                        android:textColor="#64748B"
-                        android:textSize="14sp" />
-
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/swIpv4Only"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
-
-                <!-- IPv6 Only -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingVertical="6dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="IPv6 Only Routing"
-                        android:textColor="#F8FAFC"
-                        android:textSize="13sp" />
-
-                    <TextView
-                        android:id="@+id/btnInfoIpv6Only"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:gravity="center"
-                        android:text="ⓘ"
-                        android:textColor="#64748B"
-                        android:textSize="14sp" />
-
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/swIpv6Only"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
-
-                <!-- Custom MTU -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingVertical="6dp">
-
+                    <!-- IPv6 Only -->
                     <LinearLayout
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingVertical="5dp">
 
                         <TextView
-                            android:layout_width="wrap_content"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:text="Custom MTU"
+                            android:layout_weight="1"
+                            android:text="IPv6 Only Routing"
                             android:textColor="#F8FAFC"
                             android:textSize="13sp" />
 
                         <TextView
-                            android:id="@+id/txtMtuValueLabel"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Default: 1500 (ketuk ✎ untuk ubah)"
+                            android:id="@+id/btnInfoIpv6Only"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:gravity="center"
+                            android:text="ⓘ"
                             android:textColor="#64748B"
-                            android:textSize="11sp" />
+                            android:textSize="14sp" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/swIpv6Only"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
                     </LinearLayout>
 
-                    <TextView
-                        android:id="@+id/btnEditMtu"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:gravity="center"
-                        android:text="✎"
-                        android:textColor="#38BDF8"
-                        android:textSize="14sp" />
+                    <!-- Custom MTU -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingVertical="5dp">
 
-                    <TextView
-                        android:id="@+id/btnInfoMtu"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:gravity="center"
-                        android:text="ⓘ"
-                        android:textColor="#64748B"
-                        android:textSize="14sp" />
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
 
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/swCustomMtu"
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Custom MTU"
+                                android:textColor="#F8FAFC"
+                                android:textSize="13sp" />
+
+                            <TextView
+                                android:id="@+id/txtMtuValueLabel"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Default: 1500 (ketuk ✎ untuk ubah)"
+                                android:textColor="#64748B"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/btnEditMtu"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:gravity="center"
+                            android:text="✎"
+                            android:textColor="#38BDF8"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:id="@+id/btnInfoMtu"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:gravity="center"
+                            android:text="ⓘ"
+                            android:textColor="#64748B"
+                            android:textSize="14sp" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/swCustomMtu"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <!-- Divider -->
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginVertical="10dp"
+                        android:background="#1E293B" />
+
+                    <!-- GRUP 2: FILTER PROFIL -->
+                    <TextView
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="4dp"
+                        android:text="▸ Filter Profil"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
 
+                    <!-- App Filter -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingVertical="5dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="App Filter Profile"
+                                android:textColor="#F8FAFC"
+                                android:textSize="13sp" />
+
+                            <TextView
+                                android:id="@+id/txtAppFilterModeBadge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:text="BLACKLIST"
+                                android:textColor="#FB923C"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btnEditAppFilterProfile"
+                                android:layout_width="28dp"
+                                android:layout_height="28dp"
+                                android:gravity="center"
+                                android:text="✎"
+                                android:textColor="#38BDF8"
+                                android:textSize="14sp" />
+
+                            <TextView
+                                android:id="@+id/btnInfoAppFilter"
+                                android:layout_width="28dp"
+                                android:layout_height="28dp"
+                                android:gravity="center"
+                                android:text="ⓘ"
+                                android:textColor="#64748B"
+                                android:textSize="14sp" />
+
+                            <androidx.appcompat.widget.SwitchCompat
+                                android:id="@+id/swAppFilter"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content" />
+                        </LinearLayout>
+
+                        <Spinner
+                            android:id="@+id/spinnerAppFilterProfile"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp" />
+                    </LinearLayout>
+
+                    <!-- IP / Host Filter -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingVertical="5dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="IP / Host Filter"
+                                android:textColor="#F8FAFC"
+                                android:textSize="13sp" />
+
+                            <TextView
+                                android:id="@+id/txtHostFilterModeBadge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:text="BLACKLIST"
+                                android:textColor="#FB923C"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btnEditHostFilterProfile"
+                                android:layout_width="28dp"
+                                android:layout_height="28dp"
+                                android:gravity="center"
+                                android:text="✎"
+                                android:textColor="#38BDF8"
+                                android:textSize="14sp" />
+
+                            <TextView
+                                android:id="@+id/btnInfoHostFilter"
+                                android:layout_width="28dp"
+                                android:layout_height="28dp"
+                                android:gravity="center"
+                                android:text="ⓘ"
+                                android:textColor="#64748B"
+                                android:textSize="14sp" />
+
+                            <androidx.appcompat.widget.SwitchCompat
+                                android:id="@+id/swHostFilter"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content" />
+                        </LinearLayout>
+
+                        <Spinner
+                            android:id="@+id/spinnerHostFilterProfile"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp" />
+                    </LinearLayout>
+
+                    <!-- Divider -->
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginVertical="10dp"
+                        android:background="#1E293B" />
+
+                    <!-- GRUP 3: DNS & KEAMANAN -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="4dp"
+                        android:text="▸ DNS &amp; Keamanan"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <!-- Client DNS -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingVertical="5dp">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Client DNS (DoH Secured)"
+                            android:textColor="#F8FAFC"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/btnInfoClientDns"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:gravity="center"
+                            android:text="ⓘ"
+                            android:textColor="#64748B"
+                            android:textSize="14sp" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/swClientDns"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <!-- DoH Only -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingVertical="5dp">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="DNS over HTTPS Only"
+                                android:textColor="#F8FAFC"
+                                android:textSize="13sp" />
+
+                            <TextView
+                                android:id="@+id/txtSelectedDohLabel"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Server: Cloudflare"
+                                android:textColor="#64748B"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/btnPickDohServer"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:gravity="center"
+                            android:text="✎"
+                            android:textColor="#38BDF8"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:id="@+id/btnInfoDohOnly"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:gravity="center"
+                            android:text="ⓘ"
+                            android:textColor="#64748B"
+                            android:textSize="14sp" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/swDohOnly"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+                </LinearLayout>
             </LinearLayout>
         </androidx.cardview.widget.CardView>
     </LinearLayout>
