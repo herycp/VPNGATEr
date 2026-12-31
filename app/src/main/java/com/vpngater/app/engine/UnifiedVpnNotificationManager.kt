@@ -13,242 +13,466 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
+import android.net.TrafficStats
 import android.os.Build
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
-import com.vpngater.app.App
 import com.vpngater.app.R
-import com.vpngater.app.activities.DetailActivity
+import com.vpngater.app.activities.MainActivity
+import com.vpngater.app.utils.DataUtil
+import com.vpngater.app.utils.TunnelConfigPrefs
 import java.util.Locale
+import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+
+enum class UnifiedVpnState {
+    DISCONNECTED,
+    RECONNECTING,
+    CONNECTING,
+    CONNECTED,
+    PAUSED
+}
 
 object UnifiedVpnNotificationManager {
 
     const val CHANNEL_ID = "vpngater_unified_vpn_channel"
-    const val NOTIFICATION_ID = 9402
+    const val NOTIF_ID = 9402
 
-    const val ACTION_DISCONNECT = "com.vpngater.app.ACTION_VPN_DISCONNECT"
-    const val ACTION_PAUSE_RESUME = "com.vpngater.app.ACTION_VPN_PAUSE_RESUME"
+    const val ACTION_DISCONNECT = "com.vpngater.app.notif.ACTION_DISCONNECT"
+    const val ACTION_PAUSE_RESUME = "com.vpngater.app.notif.ACTION_PAUSE_RESUME"
+    const val ACTION_EXIT = "com.vpngater.app.notif.ACTION_EXIT"
 
-    @Volatile private var lastStatusTitle: String = "VPNGATEr • Terhubung"
-    @Volatile private var lastProtocolLabel: String = "OpenVPN TCP • Native"
-    @Volatile private var lastDownSpeedBps: Long = 0L
-    @Volatile private var lastUpSpeedBps: Long = 0L
-    @Volatile private var lastTotalDownBytes: Long = 0L
-    @Volatile private var lastTotalUpBytes: Long = 0L
-    @Volatile private var lastCountryShort: String = ""
-    @Volatile private var lastServerIp: String = ""
-    @Volatile private var isPaused: Boolean = false
+    private const val MAX_GRAPH_POINTS = 30
+    private val rxHistory = ArrayDeque<Float>(MAX_GRAPH_POINTS)
+    private val txHistory = ArrayDeque<Float>(MAX_GRAPH_POINTS)
 
-    private val trafficHistory = ArrayDeque<Float>(24)
+    @Volatile var currentState: UnifiedVpnState = UnifiedVpnState.DISCONNECTED
+    @Volatile var connectionType: String = ""
+    @Volatile var isPaused: Boolean = false
+    @Volatile var userStopped: Boolean = false
+    @Volatile var hasEverConnected: Boolean = false
+    @Volatile var reconnectAttempt: Int = 0
+    @Volatile var statusNote: String = ""
+
+    @Volatile var rxSpeedBps: Long = 0L
+    @Volatile var txSpeedBps: Long = 0L
+    @Volatile var sessionRxBytes: Long = 0L
+    @Volatile var sessionTxBytes: Long = 0L
+
+    private var baseRxBytes: Long = -1L
+    private var baseTxBytes: Long = -1L
+    private var lastRxBytes: Long = -1L
+    private var lastTxBytes: Long = -1L
+    private var lastSampleAtMs: Long = 0L
+
+    init {
+        resetHistory()
+    }
+
+    private fun resetHistory() {
+        rxHistory.clear()
+        txHistory.clear()
+        repeat(MAX_GRAPH_POINTS) {
+            rxHistory.addLast(0f)
+            txHistory.addLast(0f)
+        }
+    }
+
+    private fun pushGraphSample(rxBps: Long, txBps: Long) {
+        synchronized(rxHistory) {
+            if (rxHistory.size >= MAX_GRAPH_POINTS) rxHistory.removeFirst()
+            if (txHistory.size >= MAX_GRAPH_POINTS) txHistory.removeFirst()
+            rxHistory.addLast(max(0f, rxBps.toFloat()))
+            txHistory.addLast(max(0f, txBps.toFloat()))
+        }
+    }
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    "Status Koneksi VPN",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    description = "Menampilkan status, kecepatan, total data, dan info server VPN"
-                    setShowBadge(false)
-                }
-                nm.createNotificationChannel(channel)
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "VPNGATEr Connection & Monitor",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Status koneksi VPN, kecepatan, grafik trafik, dan layanan latar belakang"
+                setShowBadge(false)
             }
+            nm.createNotificationChannel(channel)
         }
     }
 
-    fun updateState(
-        context: Context,
-        statusTitle: String = lastStatusTitle,
-        protocolLabel: String = lastProtocolLabel,
-        downSpeedBps: Long = lastDownSpeedBps,
-        upSpeedBps: Long = lastUpSpeedBps,
-        totalDownBytes: Long = lastTotalDownBytes,
-        totalUpBytes: Long = lastTotalUpBytes,
-        countryShort: String? = null,
-        serverIp: String? = null,
-        paused: Boolean = isPaused,
-        notifyNow: Boolean = true
-    ) {
-        lastStatusTitle = statusTitle
-        lastProtocolLabel = protocolLabel
-        lastDownSpeedBps = downSpeedBps
-        lastUpSpeedBps = upSpeedBps
-        lastTotalDownBytes = totalDownBytes
-        lastTotalUpBytes = totalUpBytes
-        isPaused = paused
-
-        if (!countryShort.isNullOrBlank()) {
-            lastCountryShort = countryShort.trim().uppercase(Locale.ROOT)
-        }
-        if (!serverIp.isNullOrBlank()) {
-            lastServerIp = serverIp.trim()
-        }
-
-        val totalSpeed = (downSpeedBps + upSpeedBps).toFloat()
-        synchronized(trafficHistory) {
-            trafficHistory.addLast(totalSpeed)
-            while (trafficHistory.size > 24) {
-                trafficHistory.removeFirst()
-            }
-        }
-
-        if (notifyNow) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(NOTIFICATION_ID, buildNotification(context))
-        }
-    }
-
-    fun resetTraffic() {
-        lastDownSpeedBps = 0L
-        lastUpSpeedBps = 0L
-        lastTotalDownBytes = 0L
-        lastTotalUpBytes = 0L
+    fun resetSessionFlags() {
+        userStopped = false
+        hasEverConnected = false
         isPaused = false
-        synchronized(trafficHistory) {
-            trafficHistory.clear()
+        reconnectAttempt = 0
+        statusNote = ""
+        currentState = UnifiedVpnState.CONNECTING
+    }
+
+    fun resetTrafficBaseline() {
+        val rx = TrafficStats.getTotalRxBytes()
+        val tx = TrafficStats.getTotalTxBytes()
+        baseRxBytes = if (rx >= 0L) rx else 0L
+        baseTxBytes = if (tx >= 0L) tx else 0L
+        lastRxBytes = baseRxBytes
+        lastTxBytes = baseTxBytes
+        lastSampleAtMs = System.currentTimeMillis()
+        sessionRxBytes = 0L
+        sessionTxBytes = 0L
+        rxSpeedBps = 0L
+        txSpeedBps = 0L
+        synchronized(rxHistory) { resetHistory() }
+    }
+
+    fun sampleTrafficNow() {
+        val now = System.currentTimeMillis()
+        val rx = TrafficStats.getTotalRxBytes()
+        val tx = TrafficStats.getTotalTxBytes()
+        if (rx < 0L || tx < 0L) return
+
+        if (baseRxBytes < 0L || baseTxBytes < 0L || lastSampleAtMs == 0L) {
+            resetTrafficBaseline()
+            return
         }
+
+        val dtSec = ((now - lastSampleAtMs).coerceAtLeast(1L)) / 1000.0
+        rxSpeedBps = (((rx - lastRxBytes).coerceAtLeast(0L)) / dtSec).toLong()
+        txSpeedBps = (((tx - lastTxBytes).coerceAtLeast(0L)) / dtSec).toLong()
+        sessionRxBytes = (rx - baseRxBytes).coerceAtLeast(0L)
+        sessionTxBytes = (tx - baseTxBytes).coerceAtLeast(0L)
+
+        pushGraphSample(rxSpeedBps, txSpeedBps)
+
+        lastRxBytes = rx
+        lastTxBytes = tx
+        lastSampleAtMs = now
+    }
+
+    fun updateTraffic(rxBps: Long, txBps: Long, totalRx: Long, totalTx: Long) {
+        rxSpeedBps = rxBps.coerceAtLeast(0L)
+        txSpeedBps = txBps.coerceAtLeast(0L)
+        sessionRxBytes = totalRx.coerceAtLeast(0L)
+        sessionTxBytes = totalTx.coerceAtLeast(0L)
+        pushGraphSample(rxSpeedBps, txSpeedBps)
+    }
+
+    /**
+     * Resolves exact VPN protocol + engine name so the notification never falls back to generic "VPN".
+     */
+    private fun resolveDisplayConnectionType(context: Context): String {
+        val explicit = connectionType.trim()
+        if (explicit.isNotEmpty() && !explicit.equals("VPN", ignoreCase = true)) {
+            return explicit
+        }
+
+        val appCtx = context.applicationContext
+        val dataUtil = runCatching { DataUtil(appCtx) }.getOrNull()
+        val lastMethod = dataUtil?.getStringSetting(DataUtil.LAST_CONNECT_METHOD, "").orEmpty().lowercase(Locale.ROOT)
+        val useUdp = dataUtil?.getBooleanSetting(DataUtil.LAST_CONNECT_USE_UDP, false) ?: false
+        val seUseUdp = dataUtil?.getBooleanSetting(DataUtil.LAST_CONNECT_SOFTETHER_USE_UDP, false) ?: false
+        val selectedProto = runCatching { TunnelConfigPrefs.getSelectedProtocol(appCtx) }.getOrDefault("")
+
+        val ovpnEngine = runCatching { EnginePrefs.getOpenVpnEngine(appCtx) }.getOrNull()
+        val sstpEngine = runCatching { EnginePrefs.getSstpEngine(appCtx) }.getOrNull()
+        val l2tpEngine = runCatching { EnginePrefs.getL2tpEngine(appCtx) }.getOrNull()
+
+        return when {
+            lastMethod.contains("openvpn") -> {
+                val proto = if (useUdp) "OpenVPN UDP" else "OpenVPN TCP"
+                val eng = if (ovpnEngine == OpenVpnEngineType.ALT_PURE_KOTLIN) "Alt" else "Native"
+                "$proto • $eng"
+            }
+            lastMethod.contains("softether") -> {
+                val proto = if (seUseUdp) "SoftEther UDP" else "SoftEther TCP"
+                "$proto • Native"
+            }
+            lastMethod.contains("sstp") -> {
+                val eng = if (sstpEngine == SstpEngineType.ALT_PURE_KOTLIN) "Alt" else "kittoku"
+                "MS-SSTP • $eng"
+            }
+            lastMethod.contains("l2tp") -> {
+                val eng = if (l2tpEngine == L2tpEngineType.BUILTIN_IPSEC) "Built-in" else "System"
+                "L2TP/IPsec • $eng"
+            }
+            lastMethod.contains("wireguard") || lastMethod.contains("warp") -> "WireGuard"
+            selectedProto.equals("OPENVPN_TCP", ignoreCase = true) -> {
+                "OpenVPN TCP • ${if (ovpnEngine == OpenVpnEngineType.ALT_PURE_KOTLIN) "Alt" else "Native"}"
+            }
+            selectedProto.equals("OPENVPN_UDP", ignoreCase = true) -> {
+                "OpenVPN UDP • ${if (ovpnEngine == OpenVpnEngineType.ALT_PURE_KOTLIN) "Alt" else "Native"}"
+            }
+            selectedProto.equals("SOFTETHER_TCP", ignoreCase = true) -> "SoftEther TCP • Native"
+            selectedProto.equals("SOFTETHER_UDP", ignoreCase = true) -> "SoftEther UDP • Native"
+            selectedProto.equals("MS_SSTP", ignoreCase = true) -> {
+                "MS-SSTP • ${if (sstpEngine == SstpEngineType.ALT_PURE_KOTLIN) "Alt" else "kittoku"}"
+            }
+            selectedProto.equals("L2TP", ignoreCase = true) -> {
+                "L2TP/IPsec • ${if (l2tpEngine == L2tpEngineType.BUILTIN_IPSEC) "Built-in" else "System"}"
+            }
+            else -> "OpenVPN"
+        }
+    }
+
+    /**
+     * Resolves flag emoji + server IP from the last selected VPN server.
+     */
+    private fun resolveServerInfoLine(context: Context): String {
+        val dataUtil = runCatching { DataUtil(context.applicationContext) }.getOrNull()
+        val conn = runCatching { dataUtil?.lastVPNConnection }.getOrNull()
+        val cc = conn?.countryShort.orEmpty().trim().uppercase(Locale.ROOT)
+        val ip = conn?.ip.orEmpty().trim()
+        val flag = countryCodeToFlagEmoji(cc)
+        return when {
+            ip.isNotEmpty() && cc.isNotEmpty() -> "$flag  $ip"
+            ip.isNotEmpty() -> "🌐  $ip"
+            cc.isNotEmpty() -> "$flag  $cc"
+            else -> "🌐  -"
+        }
+    }
+
+    private fun countryCodeToFlagEmoji(code: String): String {
+        if (code.length != 2 || !code[0].isLetter() || !code[1].isLetter()) {
+            return "🌐"
+        }
+        val first = Character.codePointAt(code, 0) - 0x41 + 0x1F1E6
+        val second = Character.codePointAt(code, 1) - 0x41 + 0x1F1E6
+        return String(Character.toChars(first)) + String(Character.toChars(second))
+    }
+
+    fun notify(context: Context) {
+        ensureChannel(context)
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.notify(NOTIF_ID, buildNotification(context))
+    }
+
+    fun cancel(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.cancel(NOTIF_ID)
     }
 
     @JvmStatic
     fun buildNotification(context: Context): Notification {
         ensureChannel(context)
 
-        val remoteViews = RemoteViews(context.packageName, R.layout.notification_vpn_custom)
-
-        // Ambil fallback info server dari DataUtil jika belum pernah diisi langsung
-        val savedConn = App.instance?.dataUtil?.lastVPNConnection
-        val cc = lastCountryShort.ifBlank { savedConn?.countryShort.orEmpty().trim().uppercase(Locale.ROOT) }
-        val ip = lastServerIp.ifBlank { savedConn?.ip.orEmpty().trim() }
-
-        val flag = countryCodeToFlagEmoji(cc)
-        val serverInfoText = when {
-            ip.isNotEmpty() && cc.isNotEmpty() -> "$flag  $ip"
-            ip.isNotEmpty() -> "🌐  $ip"
-            cc.isNotEmpty() -> "$flag  $cc"
-            else -> "🌐  -"
-        }
-
-        val speedText = "Kecepatan: ↓ ${formatSpeed(lastDownSpeedBps)}  ↑ ${formatSpeed(lastUpSpeedBps)}"
-        val dataText = "Data: ↓ ${formatBytes(lastTotalDownBytes)}  ↑ ${formatBytes(lastTotalUpBytes)}"
-
-        remoteViews.setTextViewText(R.id.txtNotifTitle, lastStatusTitle)
-        remoteViews.setTextViewText(R.id.txtNotifProtocol, lastProtocolLabel)
-        remoteViews.setTextViewText(R.id.txtNotifSpeed, speedText)
-        remoteViews.setTextViewText(R.id.txtNotifData, dataText)
-        remoteViews.setTextViewText(R.id.txtNotifServerInfo, serverInfoText)
-        remoteViews.setImageViewBitmap(R.id.imgNotifGraph, renderGraphBitmap())
-
-        // Ikon pause / resume
-        remoteViews.setImageViewResource(
-            R.id.btnNotifPause,
-            if (isPaused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            100,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val openAppIntent = Intent(context, DetailActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        val disconnectIntent = PendingIntent.getBroadcast(
+            context,
+            101,
+            Intent(context, VpnActionReceiver::class.java).apply { action = ACTION_DISCONNECT },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val pauseIntent = PendingIntent.getBroadcast(
+            context,
+            102,
+            Intent(context, VpnActionReceiver::class.java).apply { action = ACTION_PAUSE_RESUME },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val exitIntent = PendingIntent.getBroadcast(
+            context,
+            103,
+            Intent(context, VpnActionReceiver::class.java).apply { action = ACTION_EXIT },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val speedLine = "↓ ${formatBytes(rxSpeedBps)}/s   ↑ ${formatBytes(txSpeedBps)}/s"
+        val dataLine = "Data: ↓ ${formatBytes(sessionRxBytes)}   ↑ ${formatBytes(sessionTxBytes)}"
+        val serverInfoLine = resolveServerInfoLine(context)
+        val displayType = resolveDisplayConnectionType(context)
+
+        val (titleText, minSubText, dotColor) = when (currentState) {
+            UnifiedVpnState.CONNECTED -> Triple(
+                "VPNGATEr • Terhubung",
+                speedLine,
+                Color.parseColor("#34D399")
+            )
+            UnifiedVpnState.PAUSED -> Triple(
+                "VPNGATEr • Dijeda",
+                "Tanpa VPN • ketuk Play untuk lanjut",
+                Color.parseColor("#F59E0B")
+            )
+            UnifiedVpnState.RECONNECTING -> Triple(
+                "VPNGATEr • Terputus",
+                "Mencoba koneksi ulang... (#$reconnectAttempt)",
+                Color.parseColor("#EF4444")
+            )
+            UnifiedVpnState.CONNECTING -> Triple(
+                "VPNGATEr • Menghubungkan",
+                statusNote.ifBlank { "Menyiapkan tunnel $displayType..." },
+                Color.parseColor("#FBBF24")
+            )
+            UnifiedVpnState.DISCONNECTED -> Triple(
+                "VPNGATEr • Siap",
+                statusNote.ifBlank { "Tidak terhubung" },
+                Color.parseColor("#94A3B8")
+            )
         }
-        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val openPendingIntent = PendingIntent.getActivity(context, 100, openAppIntent, piFlags)
 
-        val disconnectIntent = Intent(ACTION_DISCONNECT).setPackage(context.packageName)
-        val disconnectPendingIntent = PendingIntent.getBroadcast(context, 101, disconnectIntent, piFlags)
+        val minGraph = renderTrafficBitmap(width = 480, height = 84)
+        val maxGraph = renderTrafficBitmap(width = 480, height = 160)
 
-        val pauseIntent = Intent(ACTION_PAUSE_RESUME).setPackage(context.packageName)
-        val pausePendingIntent = PendingIntent.getBroadcast(context, 102, pauseIntent, piFlags)
+        val minView = RemoteViews(context.packageName, R.layout.layout_notif_vpn_min).apply {
+            setImageViewBitmap(R.id.imgNotifMinGraph, minGraph)
+            setTextViewText(R.id.txtNotifMinTitle, titleText)
+            setTextViewText(R.id.txtNotifMinType, displayType)
+            setTextViewText(R.id.txtNotifMinSub, minSubText)
+            setTextColor(R.id.txtNotifMinBadge, dotColor)
+        }
 
-        remoteViews.setOnClickPendingIntent(R.id.btnNotifDisconnect, disconnectPendingIntent)
-        remoteViews.setOnClickPendingIntent(R.id.btnNotifPause, pausePendingIntent)
-        remoteViews.setOnClickPendingIntent(R.id.btnNotifOpenApp, openPendingIntent)
+        val maxView = RemoteViews(context.packageName, R.layout.layout_notif_vpn_max).apply {
+            setImageViewBitmap(R.id.imgNotifMaxGraph, maxGraph)
+            setTextViewText(R.id.txtNotifMaxTitle, titleText)
+            setTextViewText(R.id.txtNotifMaxType, displayType)
+            setTextViewText(
+                R.id.txtNotifMaxSpeed,
+                if (currentState == UnifiedVpnState.RECONNECTING) {
+                    "Status: Mencoba koneksi ulang... (#$reconnectAttempt)"
+                } else {
+                    "Kecepatan: $speedLine"
+                }
+            )
+            setTextViewText(R.id.txtNotifMaxData, dataLine)
+            setTextViewText(R.id.txtNotifMaxServerInfo, serverInfoLine)
+            setImageViewResource(
+                R.id.btnNotifPause,
+                if (isPaused) R.drawable.ic_notif_play else R.drawable.ic_notif_pause
+            )
+            setOnClickPendingIntent(R.id.btnNotifDisconnect, disconnectIntent)
+            setOnClickPendingIntent(R.id.btnNotifPause, pauseIntent)
+            setOnClickPendingIntent(R.id.btnNotifExit, exitIntent)
+        }
 
         return NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_vpngater_logo)
+            .setSmallIcon(R.drawable.ic_rocket_glow)
+            .setCustomContentView(minView)
+            .setCustomBigContentView(maxView)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setContentIntent(contentIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setShowWhen(true)
-            .setContentIntent(openPendingIntent)
-            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-            .setCustomContentView(remoteViews)
-            .setCustomBigContentView(remoteViews)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
     }
 
-    private fun countryCodeToFlagEmoji(code: String): String {
-        val clean = code.trim().uppercase(Locale.ROOT)
-        if (clean.length != 2 || !clean[0].isLetter() || !clean[1].isLetter()) {
-            return "🌐"
+    private fun renderTrafficBitmap(width: Int, height: Int): Bitmap {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val rxSnap: FloatArray
+        val txSnap: FloatArray
+        synchronized(rxHistory) {
+            rxSnap = rxHistory.toFloatArray()
+            txSnap = txHistory.toFloatArray()
         }
-        val first = Character.codePointAt(clean, 0) - 0x41 + 0x1F1E6
-        val second = Character.codePointAt(clean, 1) - 0x41 + 0x1F1E6
-        return String(Character.toChars(first)) + String(Character.toChars(second))
+        if (rxSnap.size < 2) return bitmap
+
+        val maxVal = max(
+            1024f,
+            max(rxSnap.maxOrNull() ?: 0f, txSnap.maxOrNull() ?: 0f) * 1.25f
+        )
+
+        val padTop = height * 0.14f
+        val usableH = height - padTop
+
+        drawCurve(
+            canvas = canvas,
+            data = txSnap,
+            maxVal = maxVal,
+            w = width.toFloat(),
+            baseY = height.toFloat(),
+            usableH = usableH,
+            lineColor = Color.parseColor("#8834D399"),
+            fillTopColor = Color.parseColor("#4434D399")
+        )
+
+        drawCurve(
+            canvas = canvas,
+            data = rxSnap,
+            maxVal = maxVal,
+            w = width.toFloat(),
+            baseY = height.toFloat(),
+            usableH = usableH,
+            lineColor = Color.parseColor("#AA22D3EE"),
+            fillTopColor = Color.parseColor("#5522D3EE")
+        )
+
+        return bitmap
     }
 
-    private fun formatBytes(bytes: Long): String {
-        val b = max(0L, bytes).toDouble()
-        return when {
-            b >= 1_073_741_824 -> String.format(Locale.US, "%.2f GB", b / 1_073_741_824)
-            b >= 1_048_576 -> String.format(Locale.US, "%.2f MB", b / 1_048_576)
-            b >= 1_024 -> String.format(Locale.US, "%.1f KB", b / 1_024)
-            else -> "${bytes.coerceAtLeast(0L)} B"
-        }
-    }
-
-    private fun formatSpeed(bytesPerSec: Long): String = "${formatBytes(bytesPerSec)}/s"
-
-    private fun renderGraphBitmap(): Bitmap {
-        val width = 480
-        val height = 160
-        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-
-        val points: List<Float>
-        synchronized(trafficHistory) {
-            points = trafficHistory.toList()
-        }
-        if (points.size < 2) return bmp
-
-        val maxVal = max(1024f, points.maxOrNull() ?: 1024f)
-        val stepX = width.toFloat() / (points.size - 1)
-
+    private fun drawCurve(
+        canvas: Canvas,
+        data: FloatArray,
+        maxVal: Float,
+        w: Float,
+        baseY: Float,
+        usableH: Float,
+        lineColor: Int,
+        fillTopColor: Int
+    ) {
         val linePath = Path()
         val fillPath = Path()
+        val stepX = w / (data.size - 1)
 
-        points.forEachIndexed { i, v ->
+        for (i in data.indices) {
             val x = i * stepX
-            val normalized = (v / maxVal).coerceIn(0f, 1f)
-            val y = height - 10f - (normalized * (height - 28f))
+            val y = baseY - (data[i] / maxVal) * usableH
             if (i == 0) {
                 linePath.moveTo(x, y)
-                fillPath.moveTo(x, height.toFloat())
+                fillPath.moveTo(x, baseY)
                 fillPath.lineTo(x, y)
             } else {
-                linePath.lineTo(x, y)
-                fillPath.lineTo(x, y)
+                val prevX = (i - 1) * stepX
+                val prevY = baseY - (data[i - 1] / maxVal) * usableH
+                val midX = (prevX + x) / 2f
+                linePath.cubicTo(midX, prevY, midX, y, x, y)
+                fillPath.cubicTo(midX, prevY, midX, y, x, y)
+            }
+            if (i == data.lastIndex) {
+                fillPath.lineTo(x, baseY)
+                fillPath.close()
             }
         }
-        fillPath.lineTo(width.toFloat(), height.toFloat())
-        fillPath.close()
 
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
             shader = LinearGradient(
-                0f, 0f, 0f, height.toFloat(),
-                Color.argb(75, 16, 185, 129),
-                Color.argb(8, 16, 185, 129),
+                0f, baseY - usableH, 0f, baseY,
+                fillTopColor, Color.TRANSPARENT,
                 Shader.TileMode.CLAMP
             )
-            style = Paint.Style.FILL
         }
-        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(180, 16, 185, 129)
-            strokeWidth = 3f
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
+            strokeWidth = 2.6f
+            color = lineColor
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
         }
 
         canvas.drawPath(fillPath, fillPaint)
-        canvas.drawPath(linePath, strokePaint)
-        return bmp
+        canvas.drawPath(linePath, linePaint)
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        if (bytes <= 0L) return "0 B"
+        val unit = 1024.0
+        val units = arrayOf("B", "KB", "MB", "GB", "TB")
+        val exp = min((ln(bytes.toDouble()) / ln(unit)).toInt(), units.lastIndex)
+        val value = bytes / unit.pow(exp.toDouble())
+        return String.format(Locale.US, "%.1f %s", value, units[exp])
     }
 }
