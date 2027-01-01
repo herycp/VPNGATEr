@@ -1,15 +1,15 @@
 {
-  "updated_at": "2026-12-18",
-  "mirrors": [
+  "updated_at": "2027-01-01",
+  "vpngate": [
     {
       "id": "official",
-      "name": "VPN Gate Resmi (Auto HTTPS/HTTP)",
+      "name": "VPN Gate Api (Auto HTTPS/HTTP)",
       "type": "csv",
       "url": "https://www.vpngate.net/api/iphone/"
     },
     {
       "id": "svg8bit_csv",
-      "name": "svg8bit Mirror (CSV Standar)",
+      "name": "Scrape From WEB",
       "type": "csv",
       "url": "https://raw.githubusercontent.com/herycp/generate-serveer-vpngate/refs/heads/master/output/udp.csv"
     },
@@ -19,5 +19,35 @@
       "type": "json",
       "url": "https://raw.githubusercontent.com/badlucknoman/vpngate-api/refs/heads/main/servers.json"
     }
+  ],
+  "proxy": [
+    {
+      "id": "proxifly_all",
+      "name": "Proxifly Free Proxy (All)",
+      "type": "json",
+      "url": "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/all/data.json"
+    },
+    {
+      "id": "alt2",
+      "name": "proxy alternative",
+      "type": "txt",
+      "url": "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/all.txt"
+    }
+  ],
+  "wg": [
+    {
+      "id": "wg_public_1",
+      "name": "WireGuard Public List #1",
+      "type": "txt",
+      "url": "https://raw.githubusercontent.com/javadkhajavi/wg-config-fetcher/refs/heads/main/configs/wireguard_configs.txt"
+    },
+    {
+      "id": "wg_public_2",
+      "name": "WireGuard Public List #2",
+      "type": "json",
+      "url": "https://raw.githubusercontent.com/hos2500/wg-config-fetcher/refs/heads/main/configs/wireguard_configs.txt"
+    }
   ]
+}
+
 }

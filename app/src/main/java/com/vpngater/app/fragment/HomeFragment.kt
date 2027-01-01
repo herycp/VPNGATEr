@@ -52,6 +52,7 @@ import com.vpngater.app.engine.AltTunnelSnapshot
 import com.vpngater.app.engine.AltTunnelStateHub
 import com.vpngater.app.engine.AltTunnelVpnService
 import com.vpngater.app.engine.CloudflareMode
+import com.vpngater.app.engine.ConnectionModeSync
 import com.vpngater.app.engine.EnginePrefs
 import com.vpngater.app.engine.FreeProxyRepository
 import com.vpngater.app.engine.IpTunnel
@@ -110,7 +111,7 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
 
-class HomeFragment : Fragment(), VpnStatus.StateListener {
+class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Listener {
 
     private var _binding: FragmentHomeBinding? = null
     private val binding get() = _binding!!
@@ -147,12 +148,16 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private var isL2tpConnected = false
     private var isWgConnected = false
     private var isAltConnected = false
+
     @Volatile
     private var isLocalProxyRunning = false
+
     @Volatile
     private var localProxyServer: ProxyServerEngine? = null
+
     @Volatile
     private var localProxyTunnel: IpTunnel? = null
+
     @Volatile
     private var localNetStack: TunnelNetStack? = null
     private var localProxyEndpoint: String = ""
@@ -578,6 +583,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                         WgChainPrefs.setEnabled(ctx, false)
                         updateModeBadge()
                         renderSelectedServerCard()
+                        ConnectionModeSync.notifyChanged()
                         Toast.makeText(ctx, "Mode: VPN ONLY", Toast.LENGTH_SHORT).show()
                         true
                     }
@@ -586,6 +592,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                         WgChainPrefs.setEnabled(ctx, false)
                         updateModeBadge()
                         renderSelectedServerCard()
+                        ConnectionModeSync.notifyChanged()
                         Toast.makeText(ctx, "Mode: VPN on the proxy (No TUN)", Toast.LENGTH_SHORT).show()
                         true
                     }
@@ -598,6 +605,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                             WgChainPrefs.setEnabled(ctx, true)
                             updateModeBadge()
                             renderSelectedServerCard()
+                            ConnectionModeSync.notifyChanged()
                             Toast.makeText(ctx, "Mode: VPN + WG (${WgChainPrefs.getSelectedChainEntry(ctx)?.name})", Toast.LENGTH_SHORT).show()
                         }
                         true
@@ -684,6 +692,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     override fun onResume() {
         super.onResume()
+        ConnectionModeSync.addListener(this)
         registerVpnNetworkCallback()
         registerReconnectReceiver()
         VpnStatus.addStateListener(this)
@@ -707,6 +716,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     override fun onPause() {
         super.onPause()
+        ConnectionModeSync.removeListener(this)
         stopRealtimePing()
         stopStatusPollLoop()
         connectTimeoutJob?.cancel()
@@ -718,6 +728,27 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         AltTunnelStateHub.removeStateListener(altHubStateListener)
         prefs.unregisterOnSharedPreferenceChangeListener(sstpPrefListener)
         try { requireContext().unbindService(openVpnConn) } catch (_: Exception) {}
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (!hidden && _binding != null) {
+            updateModeBadge()
+            renderSelectedServerCard()
+            refreshHeroState()
+        }
+    }
+
+    override fun onConnectionModeChanged() {
+        if (isAdded && _binding != null) {
+            activity?.runOnUiThread {
+                if (_binding != null) {
+                    updateModeBadge()
+                    renderSelectedServerCard()
+                    refreshHeroState()
+                }
+            }
+        }
     }
 
     override fun onDestroyView() {
@@ -870,6 +901,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         sheet.show(parentFragmentManager, ServerListBottomSheetDialog.TAG)
     }
 
+    /**
+     * Langsung membuka Hub daftar server WireGuard tanpa popup perantara
+     * agar proses berganti-ganti server WG tetap cepat (1 kali ketuk).
+     */
     private fun showWireGuardListDialog() {
         val ctx = requireContext()
         WireGuardMenuDialogs.showWireGuardHubDialog(ctx, viewLifecycleOwner.lifecycleScope) { picked ->
@@ -879,6 +914,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             }
             updateModeBadge()
             renderSelectedServerCard()
+            ConnectionModeSync.notifyChanged()
         }
     }
 
@@ -1583,7 +1619,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             return
         }
 
-        // Pastikan upstream proxy aktif
         EnginePrefs.setUpstreamProxy(
             ctx,
             true,

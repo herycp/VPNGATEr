@@ -28,13 +28,14 @@ import com.vpngater.app.activities.MainActivity
 import com.vpngater.app.databinding.FragmentSettingBinding
 import com.vpngater.app.dialog.TunnelFeatureDialogs
 import com.vpngater.app.engine.CloudflareMode
-import com.vpngater.app.engine.DualEnginePresetManager
+import com.vpngater.app.engine.ConnectionModeSync
 import com.vpngater.app.engine.EnginePrefs
-import com.vpngater.app.engine.EnginePreset
 import com.vpngater.app.engine.FreeProxyRepository
 import com.vpngater.app.engine.OpenVpnEngineType
+import com.vpngater.app.engine.ServerSourcesRepository
 import com.vpngater.app.engine.SstpEngineType
 import com.vpngater.app.engine.TunnelWatchdogService
+import com.vpngater.app.engine.WgChainPrefs
 import com.vpngater.app.models.FilterMode
 import com.vpngater.app.utils.AppLogger
 import com.vpngater.app.utils.DataUtil
@@ -44,13 +45,8 @@ import com.vpngater.app.utils.TunnelConfigPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.io.IOException
-import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.URL
 
-class SettingFragment : Fragment() {
+class SettingFragment : Fragment(), ConnectionModeSync.Listener {
     private var _binding: FragmentSettingBinding? = null
     private val binding get() = _binding!!
     private lateinit var dataUtil: DataUtil
@@ -75,8 +71,29 @@ class SettingFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        ConnectionModeSync.addListener(this)
         if (_binding != null) {
             refreshUiValues()
+        }
+    }
+
+    override fun onPause() {
+        ConnectionModeSync.removeListener(this)
+        super.onPause()
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (!hidden && _binding != null) {
+            refreshUiValues()
+        }
+    }
+
+    override fun onConnectionModeChanged() {
+        if (isAdded && _binding != null && !isUpdatingUi) {
+            activity?.runOnUiThread {
+                if (_binding != null) refreshUiValues()
+            }
         }
     }
 
@@ -189,7 +206,10 @@ class SettingFragment : Fragment() {
             binding.txtMtuSettingValue.text = "$mtu bytes"
 
             val cachedCount = getAvailableMirrors().size
-            binding.txtMirrorIndexStatus.text = getString(R.string.set_mirror_cached_count, cachedCount)
+            val proxyCount = ServerSourcesRepository.getProxySources(ctx).size
+            val wgCount = ServerSourcesRepository.getWgSources(ctx).size
+            binding.txtMirrorIndexStatus.text =
+                "VPNGate: $cachedCount • Proxy: $proxyCount • WG: $wgCount"
         } finally {
             isUpdatingUi = false
         }
@@ -248,14 +268,18 @@ class SettingFragment : Fragment() {
             AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("in"))
         }
 
-        // Connection Mode (VPN | Proxy)
+        // Connection Mode (VPN | Proxy) — sinkron real-time dengan HomeFragment
         binding.segModeVpn.setOnClickListener {
             EnginePrefs.setProxyModeEnabled(requireContext(), false)
+            WgChainPrefs.setEnabled(requireContext(), false)
             refreshUiValues()
+            ConnectionModeSync.notifyChanged()
         }
         binding.segModeProxy.setOnClickListener {
             EnginePrefs.setProxyModeEnabled(requireContext(), true)
+            WgChainPrefs.setEnabled(requireContext(), false)
             refreshUiValues()
+            ConnectionModeSync.notifyChanged()
         }
         binding.edtLocalProxyPort.addTextChangedListener(simpleWatcher { raw ->
             val port = raw.trim().toIntOrNull() ?: return@simpleWatcher
@@ -637,6 +661,11 @@ class SettingFragment : Fragment() {
                 url = DataUtil.OFFICIAL_API_URL
             )
         )
+        ServerSourcesRepository.getVpnGateSources(requireContext()).forEach { src ->
+            if (list.none { it.url == src.url }) {
+                list.add(MirrorSource(id = src.id, name = src.name, type = src.type, url = src.url))
+            }
+        }
         val cached = dataUtil.cachedMirrorsJson
         if (cached.isNotBlank()) {
             try {
@@ -707,31 +736,32 @@ class SettingFragment : Fragment() {
         val indexUrl = dataUtil.mirrorIndexUrl
         binding.btnSyncMirrors.isEnabled = false
         binding.txtMirrorIndexStatus.text = getString(R.string.set_mirror_fetching)
-        AppLogger.info("Mirror", "Mengunduh indeks: $indexUrl")
+        AppLogger.info("Mirror", "Mengunduh indeks terpusat: $indexUrl")
 
         lifecycleScope.launch {
             try {
-                val mirrors = withContext(Dispatchers.IO) {
-                    val raw = fetchText(indexUrl)
-                    MirrorParser.parseMirrorIndex(raw)
+                val unified = ServerSourcesRepository.syncFromUrl(requireContext(), indexUrl)
+                val mirrors = unified.vpngate.map {
+                    MirrorSource(id = it.id, name = it.name, type = it.type, url = it.url)
                 }
-                if (mirrors.isEmpty()) {
-                    binding.txtMirrorIndexStatus.text = getString(R.string.set_mirror_empty)
-                } else {
+                if (mirrors.isNotEmpty()) {
                     dataUtil.cachedMirrorsJson = MirrorParser.serializeMirrors(mirrors)
-                    AppLogger.success("Mirror", "Berhasil memperbarui ${mirrors.size} mirror dari GitHub")
-                    if (isAdded) {
-                        Toast.makeText(
-                            requireContext(),
-                            getString(R.string.set_mirror_loaded_toast, mirrors.size),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        refreshUiValues()
-                        showMirrorPickerDialog()
-                    }
+                }
+                AppLogger.success(
+                    "Mirror",
+                    "Indeks terpusat diperbarui — VPNGate: ${unified.vpngate.size}, Proxy: ${unified.proxy.size}, WG: ${unified.wg.size}"
+                )
+                if (isAdded) {
+                    Toast.makeText(
+                        requireContext(),
+                        "Sinkronisasi selesai (VG: ${unified.vpngate.size}, Proxy: ${unified.proxy.size}, WG: ${unified.wg.size})",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    refreshUiValues()
+                    showMirrorPickerDialog()
                 }
             } catch (e: Exception) {
-                AppLogger.error("Mirror", "Gagal memuat indeks mirror: ${e.message}")
+                AppLogger.error("Mirror", "Gagal memuat indeks terpusat: ${e.message}")
                 if (_binding != null && isAdded) {
                     binding.txtMirrorIndexStatus.text =
                         getString(R.string.set_mirror_failed, e.message.orEmpty())
@@ -741,23 +771,6 @@ class SettingFragment : Fragment() {
                     binding.btnSyncMirrors.isEnabled = true
                 }
             }
-        }
-    }
-
-    private fun fetchText(targetUrl: String): String {
-        val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15000
-            readTimeout = 20000
-            setRequestProperty("User-Agent", "VPNGATEr-Android/1.0")
-        }
-        return try {
-            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
-                throw IOException("HTTP ${conn.responseCode}")
-            }
-            BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-        } finally {
-            conn.disconnect()
         }
     }
 

@@ -8,11 +8,14 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -50,9 +53,11 @@ object FreeProxyRepository {
     private const val KEY_COUNTRY = "upstream_proxy_country"
     private const val KEY_ANON = "upstream_proxy_anon"
 
-    private var cachedList: List<FreeProxyItem> = emptyList()
+    private val cachedByUrl = mutableMapOf<String, List<FreeProxyItem>>()
+    private var lastLoadedUrl: String = PROXIFLY_JSON_URL
 
-    fun getCached(): List<FreeProxyItem> = cachedList
+    fun getCached(sourceUrl: String = lastLoadedUrl): List<FreeProxyItem> =
+        cachedByUrl[sourceUrl].orEmpty()
 
     fun saveSelectedMeta(ctx: Context, item: FreeProxyItem) {
         ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
@@ -74,12 +79,21 @@ object FreeProxyRepository {
         ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .getString(KEY_ANON, "unknown").orEmpty().ifBlank { "unknown" }
 
-    suspend fun fetchProxies(forceRefresh: Boolean = false): List<FreeProxyItem> {
-        if (!forceRefresh && cachedList.isNotEmpty()) return cachedList
+    suspend fun fetchProxies(
+        forceRefresh: Boolean = false,
+        sourceUrl: String = PROXIFLY_JSON_URL
+    ): List<FreeProxyItem> {
+        val targetUrl = sourceUrl.ifBlank { PROXIFLY_JSON_URL }
+        val existing = cachedByUrl[targetUrl]
+        if (!forceRefresh && !existing.isNullOrEmpty()) {
+            lastLoadedUrl = targetUrl
+            return existing
+        }
         return withContext(Dispatchers.IO) {
-            val raw = downloadJson(PROXIFLY_JSON_URL)
-            val parsed = parseJson(raw)
-            cachedList = parsed
+            val raw = downloadJson(targetUrl)
+            val parsed = parseProxiesAuto(raw, targetUrl)
+            cachedByUrl[targetUrl] = parsed
+            lastLoadedUrl = targetUrl
             parsed
         }
     }
@@ -99,6 +113,63 @@ object FreeProxyRepository {
         } finally {
             conn.disconnect()
         }
+    }
+
+    /**
+     * Mendeteksi otomatis format JSON array (Proxifly) atau plain text (`IP:port` / `proto://IP:port`).
+     */
+    private fun parseProxiesAuto(raw: String, sourceUrl: String): List<FreeProxyItem> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return if (trimmed.startsWith("[")) {
+            parseJson(trimmed)
+        } else {
+            parsePlainText(trimmed, sourceUrl)
+        }
+    }
+
+    private fun inferDefaultProtocol(sourceUrl: String): String {
+        val u = sourceUrl.lowercase()
+        return when {
+            "socks5" in u -> "socks5"
+            "socks4" in u -> "socks4"
+            else -> "http"
+        }
+    }
+
+    private fun parsePlainText(raw: String, sourceUrl: String): List<FreeProxyItem> {
+        val defaultProto = inferDefaultProtocol(sourceUrl)
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<FreeProxyItem>()
+        val lineRegex = Regex("""^(?:(http|https|socks4|socks5)://)?([^:\s#]+):(\d{1,5})(?:\s|$)""", RegexOption.IGNORE_CASE)
+
+        raw.lineSequence().forEach { line ->
+            val cleaned = line.trim()
+            if (cleaned.isEmpty() || cleaned.startsWith("#") || cleaned.startsWith("//")) return@forEach
+            val match = lineRegex.find(cleaned) ?: return@forEach
+            val proto = match.groupValues[1].lowercase().ifBlank { defaultProto }
+            val ip = match.groupValues[2].trim()
+            val port = match.groupValues[3].toIntOrNull() ?: return@forEach
+            if (ip.isBlank() || port !in 1..65535) return@forEach
+
+            val key = "$proto://$ip:$port"
+            if (!seen.add(key)) return@forEach
+
+            result.add(
+                FreeProxyItem(
+                    proxy = key,
+                    protocol = if (proto == "https") "http" else proto,
+                    ip = ip,
+                    port = port,
+                    https = proto == "https",
+                    anonymity = "unknown",
+                    score = 50,
+                    country = "??",
+                    city = "Plain List"
+                )
+            )
+        }
+        return result
     }
 
     private fun parseJson(raw: String): List<FreeProxyItem> {
@@ -161,7 +232,9 @@ object FreeProxyRepository {
         val dp = context.resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
 
-        var allItems: List<FreeProxyItem> = getCached()
+        val proxySources = ServerSourcesRepository.getProxySources(context)
+        var selectedSource = ServerSourcesRepository.getSelectedProxySource(context)
+        var allItems: List<FreeProxyItem> = getCached(selectedSource.url)
         var protoFilter = "all"
         var anonFilter = "all"
         var onlyHttps = false
@@ -171,6 +244,26 @@ object FreeProxyRepository {
             setBackgroundColor(Color.parseColor("#131C31"))
             setPadding(px(14), px(14), px(14), px(10))
         }
+
+        // Dropdown sumber proxy (tampil otomatis jika sumber di JSON > 1)
+        val sourceSpinner = if (proxySources.size > 1) {
+            Spinner(context).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = px(8) }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 10f * dp
+                    setColor(Color.parseColor("#0F172A"))
+                    setStroke(px(1), Color.parseColor("#1E293B"))
+                }
+                val labels = proxySources.map { "${it.name} [${it.type.uppercase()}]" }
+                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, labels)
+                val initialIdx = proxySources.indexOfFirst { it.url == selectedSource.url }.coerceAtLeast(0)
+                setSelection(initialIdx, false)
+            }
+        } else null
 
         val edtSearch = EditText(context).apply {
             hint = "Cari IP, port, negara (US/JP/SG), kota..."
@@ -405,10 +498,10 @@ object FreeProxyRepository {
 
         fun loadList(force: Boolean) {
             progress.visibility = View.VISIBLE
-            txtStatus.text = "Mengunduh daftar proxy dari Proxifly..."
+            txtStatus.text = "Mengunduh daftar proxy dari ${selectedSource.name}..."
             scope.launch {
                 try {
-                    val data = fetchProxies(forceRefresh = force)
+                    val data = fetchProxies(forceRefresh = force, sourceUrl = selectedSource.url)
                     allItems = data
                     progress.visibility = View.GONE
                     applyFilter()
@@ -420,6 +513,28 @@ object FreeProxyRepository {
             }
         }
 
+        sourceSpinner?.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val pickedSource = proxySources.getOrNull(position) ?: return
+                if (pickedSource.url != selectedSource.url) {
+                    selectedSource = pickedSource
+                    ServerSourcesRepository.setSelectedProxySource(context, pickedSource)
+                    allItems = getCached(pickedSource.url)
+                    if (allItems.isNotEmpty()) {
+                        progress.visibility = View.GONE
+                        applyFilter()
+                    } else {
+                        loadList(force = false)
+                    }
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        if (sourceSpinner != null) {
+            root.addView(sourceSpinner)
+        }
         root.addView(edtSearch)
         root.addView(protoRow)
         root.addView(filterRow)
@@ -428,7 +543,7 @@ object FreeProxyRepository {
         root.addView(recycler)
 
         dialogRef = AlertDialog.Builder(context)
-            .setTitle("Daftar Proxy Siap Pakai (Proxifly)")
+            .setTitle("Daftar Proxy Siap Pakai (${selectedSource.name})")
             .setView(root)
             .setNeutralButton("Muat Ulang") { _, _ -> }
             .setNegativeButton("Tutup", null)
@@ -443,6 +558,8 @@ object FreeProxyRepository {
                     setStroke(px(1), Color.parseColor("#1E293B"))
                 }
             )
+            dialogRef?.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(Color.parseColor("#38BDF8"))
+            dialogRef?.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(Color.parseColor("#94A3B8"))
             dialogRef?.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
                 loadList(force = true)
             }
