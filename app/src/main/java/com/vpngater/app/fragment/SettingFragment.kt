@@ -471,29 +471,14 @@ class SettingFragment : Fragment() {
 
     private fun showDualEnginePresetDialog() {
         val ctx = requireContext()
-        val presets = EnginePreset.entries
-        val labels = presets.map { "${it.title}\n${it.description}" }.toTypedArray()
-
-        AlertDialog.Builder(ctx)
-            .setTitle(getString(R.string.set_dialog_preset_title))
-            .setItems(labels) { _, which ->
-                val picked = presets[which]
-                DualEnginePresetManager.applyPreset(ctx, picked)
-                if (EnginePrefs.isRunOnBackground(ctx)) {
-                    TunnelWatchdogService.start(ctx)
-                } else {
-                    TunnelWatchdogService.stop(ctx)
-                }
-                AppLogger.info("Engine", "Preset diterapkan: ${picked.title}")
-                refreshUiValues()
-                Toast.makeText(
-                    ctx,
-                    getString(R.string.set_toast_preset_applied, picked.title),
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-            .setNegativeButton(getString(R.string.set_close), null)
-            .show()
+        TunnelFeatureDialogs.showDualEnginePresetDialog(ctx) { picked ->
+            refreshUiValues()
+            Toast.makeText(
+                ctx,
+                getString(R.string.set_toast_preset_applied, picked.title),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     private fun renderAppFilterProfiles() {

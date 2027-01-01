@@ -1915,7 +1915,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
         AltTunnelVpnService.start(
             ctx = ctx,
-            options = AltTunnelOptions("WireGuard", profile.effectiveMtu, profile.dns.ifEmpty { listOf("1.1.1.1", "1.0.0.1") }, excluded, TunnelConfigPrefs.isBypassLanEnabled(ctx), profile.hasIpv6Address)
+            options = AltTunnelOptions(label = "WireGuard", mtu = profile.effectiveMtu, dnsServers = profile.dns.ifEmpty { listOf("1.1.1.1", "1.0.0.1") }, excludedApps = excluded, bypassLan = TunnelConfigPrefs.isBypassLanEnabled(ctx), enableIpv6 = profile.hasIpv6Address)
         ) { protector, log ->
             AltTunnelStateHub.wrap("WireGuard", entry.name, wgEndpoint, "WireGuard / WARP", "", operatorText = entry.source,
                 tunnel = VpnEngineRouter.buildWireGuardTunnel(profile, log, protector, endpointOverride = endpointOverride))

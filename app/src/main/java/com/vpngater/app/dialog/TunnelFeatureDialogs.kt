@@ -8,6 +8,7 @@ import android.os.Build
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -25,10 +26,15 @@ import androidx.lifecycle.LifecycleCoroutineScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.vpngater.app.R
+import com.vpngater.app.engine.DualEnginePresetManager
+import com.vpngater.app.engine.EnginePrefs
+import com.vpngater.app.engine.EnginePreset
+import com.vpngater.app.engine.TunnelWatchdogService
 import com.vpngater.app.models.AppFilterProfile
 import com.vpngater.app.models.DohProvider
 import com.vpngater.app.models.FilterMode
 import com.vpngater.app.models.HostFilterProfile
+import com.vpngater.app.utils.AppLogger
 import com.vpngater.app.utils.CidrAndRouteCalculator
 import com.vpngater.app.utils.DohResolver
 import com.vpngater.app.utils.TunnelConfigPrefs
@@ -79,6 +85,106 @@ object TunnelFeatureDialogs {
             .create()
         applyDarkDialogWindow(context, dlg)
         dlg.show()
+    }
+
+    /**
+     * Dialog pemilih Preset Dual Engine bergaya dark card.
+     * Menerapkan preset melalui [DualEnginePresetManager] dan menyinkronkan [TunnelWatchdogService].
+     */
+    fun showDualEnginePresetDialog(
+        context: Context,
+        onApplied: (EnginePreset) -> Unit
+    ) {
+        val presets = EnginePreset.entries
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#131C31"))
+            setPadding(16.dp(context), 12.dp(context), 16.dp(context), 8.dp(context))
+        }
+
+        val subtitle = TextView(context).apply {
+            text = "Pilih kombinasi engine yang paling sesuai dengan jaringan Anda:"
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(2.dp(context), 0, 2.dp(context), 10.dp(context))
+        }
+        container.addView(subtitle)
+
+        var dialogRef: AlertDialog? = null
+
+        presets.forEach { preset ->
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(14.dp(context), 12.dp(context), 14.dp(context), 12.dp(context))
+                background = cardBg(context, "#0F172A", 12, "#1E293B")
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = 8.dp(context)
+                }
+            }
+
+            val topRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            val tvTitle = TextView(context).apply {
+                text = preset.title
+                textSize = 13.5f
+                paint.isFakeBoldText = true
+                setTextColor(Color.parseColor("#F8FAFC"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            val tvBadge = TextView(context).apply {
+                text = "Terapkan"
+                textSize = 10.5f
+                paint.isFakeBoldText = true
+                setTextColor(Color.parseColor("#38BDF8"))
+                setPadding(8.dp(context), 3.dp(context), 8.dp(context), 3.dp(context))
+                background = cardBg(context, "#16283D", 8, "#38BDF8")
+            }
+
+            topRow.addView(tvTitle)
+            topRow.addView(tvBadge)
+
+            val tvDesc = TextView(context).apply {
+                text = preset.description
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(0, 4.dp(context), 0, 0)
+            }
+
+            card.addView(topRow)
+            card.addView(tvDesc)
+
+            card.setOnClickListener {
+                DualEnginePresetManager.applyPreset(context, preset)
+                if (EnginePrefs.isRunOnBackground(context)) {
+                    TunnelWatchdogService.start(context)
+                } else {
+                    TunnelWatchdogService.stop(context)
+                }
+                AppLogger.info("Engine", "Preset diterapkan: ${preset.title}")
+                onApplied(preset)
+                dialogRef?.dismiss()
+            }
+
+            container.addView(card)
+        }
+
+        dialogRef = AlertDialog.Builder(context)
+            .setTitle(context.getString(R.string.set_dialog_preset_title))
+            .setView(ScrollView(context).apply { addView(container) })
+            .setNegativeButton(context.getString(R.string.set_close), null)
+            .create()
+
+        applyDarkDialogWindow(context, dialogRef)
+        dialogRef.show()
     }
 
     fun showDohProviderDialog(
