@@ -12,7 +12,7 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <!-- Bar Atas: Hanya Dropdown Mode di Kanan (Tulisan VPNGATEr kiri atas dihapus) -->
+        <!-- Bar Atas: Dropdown Mode di Kanan -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -92,7 +92,7 @@
             </LinearLayout>
         </FrameLayout>
 
-        <!-- Status Bar & Keterangan (Dipindah ke BAWAH tombol roket) -->
+        <!-- Status Bar & Keterangan -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -135,7 +135,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Kartu Server Terpilih (3 Baris × 2 Kolom + Grid Protokol) -->
+        <!-- Kartu Server Terpilih -->
         <androidx.cardview.widget.CardView
             android:id="@+id/cardSelectedServer"
             android:layout_width="match_parent"
@@ -153,7 +153,7 @@
                 android:orientation="vertical"
                 android:padding="14dp">
 
-                <!-- Sparkline + Ping (Tanpa garis divider di bawahnya) -->
+                <!-- Sparkline + Ping -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -164,8 +164,8 @@
                     <com.vpngater.app.view.PingSparklineView
                         android:id="@+id/pingSparkline"
                         android:layout_width="0dp"
-                        android:layout_height="28dp" 
-                        android:layout_weight="1"/>
+                        android:layout_height="28dp"
+                        android:layout_weight="1" />
 
                     <TextView
                         android:id="@+id/txtCardPing"
@@ -178,7 +178,7 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- BARIS 1: Nama Server (terpotong ...) & Negara -->
+                <!-- BARIS 1: Nama Server & Negara -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -379,7 +379,7 @@
                         android:textSize="11sp" />
                 </LinearLayout>
 
-                <!-- Grid Protokol Baris 2 (Tanpa pill WG: ON/OFF) -->
+                <!-- Grid Protokol Baris 2 (+ Proxy to VPN) -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -419,6 +419,7 @@
                         android:id="@+id/pillWireGuard"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:ellipsize="end"
                         android:gravity="center"
@@ -428,11 +429,25 @@
                         android:text="WireGuard"
                         android:textColor="#E2E8F0"
                         android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/pillProxyToVpn"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="8dp"
+                        android:text="Proxy→VPN"
+                        android:textColor="#E2E8F0"
+                        android:textSize="10.5sp" />
                 </LinearLayout>
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
-        <!-- Panel Tunneling Rules & Settings (Collapsible + Tiap Kategori Collapsible) -->
+        <!-- Panel Tunneling Rules & Settings -->
         <androidx.cardview.widget.CardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -447,7 +462,6 @@
                 android:orientation="vertical"
                 android:padding="14dp">
 
-                <!-- Header Toggle Lipat / Buka -->
                 <LinearLayout
                     android:id="@+id/headerRulesToggle"
                     android:layout_width="match_parent"
@@ -496,7 +510,6 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Isi Panel Rules -->
                 <LinearLayout
                     android:id="@+id/layoutRulesBody"
                     android:layout_width="match_parent"
@@ -505,7 +518,7 @@
                     android:orientation="vertical"
                     android:visibility="gone">
 
-                    <!-- GRUP 1: ROUTING & CHAINING (Collapsible) -->
+                    <!-- GRUP 1: ROUTING & CHAINING -->
                     <LinearLayout
                         android:id="@+id/headerCatRouting"
                         android:layout_width="match_parent"
@@ -542,7 +555,6 @@
                         android:layout_height="wrap_content"
                         android:orientation="vertical">
 
-                        <!-- Bypass LAN -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -573,7 +585,6 @@
                                 android:layout_height="wrap_content" />
                         </LinearLayout>
 
-                        <!-- Private Routing -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -627,7 +638,6 @@
                                 android:layout_height="wrap_content" />
                         </LinearLayout>
 
-                        <!-- IPv4 Only -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -658,7 +668,6 @@
                                 android:layout_height="wrap_content" />
                         </LinearLayout>
 
-                        <!-- IPv6 Only -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -689,7 +698,6 @@
                                 android:layout_height="wrap_content" />
                         </LinearLayout>
 
-                        <!-- Custom MTU -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -744,14 +752,13 @@
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Divider -->
                     <View
                         android:layout_width="match_parent"
                         android:layout_height="1dp"
                         android:layout_marginVertical="10dp"
                         android:background="#1E293B" />
 
-                    <!-- GRUP 2: FILTER PROFIL (Collapsible) -->
+                    <!-- GRUP 2: FILTER PROFIL -->
                     <LinearLayout
                         android:id="@+id/headerCatFilter"
                         android:layout_width="match_parent"
@@ -788,7 +795,6 @@
                         android:layout_height="wrap_content"
                         android:orientation="vertical">
 
-                        <!-- App Filter -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -850,7 +856,6 @@
                                 android:layout_marginTop="4dp" />
                         </LinearLayout>
 
-                        <!-- IP / Host Filter -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -913,14 +918,13 @@
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Divider -->
                     <View
                         android:layout_width="match_parent"
                         android:layout_height="1dp"
                         android:layout_marginVertical="10dp"
                         android:background="#1E293B" />
 
-                    <!-- GRUP 3: DNS & KEAMANAN (Collapsible) -->
+                    <!-- GRUP 3: DNS & KEAMANAN -->
                     <LinearLayout
                         android:id="@+id/headerCatDns"
                         android:layout_width="match_parent"
@@ -957,7 +961,6 @@
                         android:layout_height="wrap_content"
                         android:orientation="vertical">
 
-                        <!-- Client DNS -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -988,7 +991,6 @@
                                 android:layout_height="wrap_content" />
                         </LinearLayout>
 
-                        <!-- DoH Only -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"

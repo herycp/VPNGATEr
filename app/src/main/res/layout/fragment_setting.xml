@@ -192,7 +192,6 @@
                     android:textColor="#94A3B8"
                     android:textSize="12sp" />
 
-                <!-- Detail Proxy Lokal (hanya tampil saat mode Proxy) -->
                 <LinearLayout
                     android:id="@+id/containerLocalProxyOptions"
                     android:layout_width="match_parent"
@@ -388,6 +387,19 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
                 </LinearLayout>
+
+                <!-- Tombol Daftar Proxy Siap Pakai (Proxifly) -->
+                <Button
+                    android:id="@+id/btnPickUpstreamProxyList"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="12dp"
+                    android:backgroundTint="#0284C7"
+                    android:text="Pilih dari Daftar Proxy Siap Pakai (Proxifly)"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
                 <LinearLayout
                     android:id="@+id/containerUpstreamProxyFields"
@@ -621,7 +633,6 @@
                 android:orientation="vertical"
                 android:padding="16dp">
 
-                <!-- OpenVPN Engine -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -669,7 +680,6 @@
                     </LinearLayout>
                 </androidx.cardview.widget.CardView>
 
-                <!-- MS-SSTP Engine -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -717,7 +727,6 @@
                     </LinearLayout>
                 </androidx.cardview.widget.CardView>
 
-                <!-- L2TP fixed row -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -748,7 +757,6 @@
                     android:layout_height="1dp"
                     android:background="#1E293B" />
 
-                <!-- Cloudflare / WG Mode -->
                 <LinearLayout
                     android:id="@+id/rowCloudflareMode"
                     android:layout_width="match_parent"
@@ -799,7 +807,6 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- WARP Endpoint Override inline -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"

@@ -3,6 +3,7 @@ package com.vpngater.app.dialog
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.text.Editable
 import android.text.InputType
@@ -38,24 +39,48 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Kumpulan dialog modern untuk seluruh fitur tunneling:
- * Info fitur, pemilih DoH + uji latensi, Private Subnets, MTU,
- * editor profil App Filtering (Blacklist/Whitelist), dan
- * editor profil IP/Host Filtering (Blacklist/Whitelist).
+ * Dialog modern Tunnelix x VPNGATEr (#131C31 / #0F172A / #38BDF8).
  */
 object TunnelFeatureDialogs {
 
+    private fun Int.dp(ctx: Context): Int = (this * ctx.resources.displayMetrics.density).toInt()
+
+    private fun cardBg(ctx: Context, color: String = "#131C31", radiusDp: Int = 16, stroke: String = "#1E293B"): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusDp.dp(ctx).toFloat()
+            setColor(Color.parseColor(color))
+            setStroke(1.dp(ctx), Color.parseColor(stroke))
+        }
+    }
+
+    private fun inputStyle(ctx: Context, editText: EditText) {
+        editText.setTextColor(Color.parseColor("#F8FAFC"))
+        editText.setHintTextColor(Color.parseColor("#64748B"))
+        editText.textSize = 13f
+        editText.setPadding(12.dp(ctx), 10.dp(ctx), 12.dp(ctx), 10.dp(ctx))
+        editText.background = cardBg(ctx, "#0F172A", 10, "#1E293B")
+    }
+
+    private fun applyDarkDialogWindow(ctx: Context, dialog: AlertDialog) {
+        dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawable(cardBg(ctx, "#131C31", 16, "#1E293B"))
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(Color.parseColor("#38BDF8"))
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(Color.parseColor("#94A3B8"))
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(Color.parseColor("#FB923C"))
+        }
+    }
+
     fun showFeatureInfoDialog(context: Context, title: String, message: String) {
-        AlertDialog.Builder(context)
+        val dlg = AlertDialog.Builder(context)
             .setTitle(title)
             .setMessage(message)
             .setPositiveButton("Mengerti", null)
-            .show()
+            .create()
+        applyDarkDialogWindow(context, dlg)
+        dlg.show()
     }
 
-    /**
-     * Dialog pemilihan server DNS over HTTPS (DoH) + input Custom URL + tes latensi.
-     */
     fun showDohProviderDialog(
         context: Context,
         scope: LifecycleCoroutineScope,
@@ -64,7 +89,8 @@ object TunnelFeatureDialogs {
         val providers = DohProvider.BUILT_IN
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 12)
+            setBackgroundColor(Color.parseColor("#131C31"))
+            setPadding(18.dp(context), 12.dp(context), 18.dp(context), 8.dp(context))
         }
 
         val radioGroup = RadioGroup(context)
@@ -73,13 +99,10 @@ object TunnelFeatureDialogs {
             val rb = RadioButton(context).apply {
                 id = View.generateViewId()
                 tag = provider.id
-                text = if (provider.id == DohProvider.CUSTOM_ID) {
-                    "${provider.name}"
-                } else {
-                    "${provider.name}\n${provider.dohUrl}"
-                }
+                text = if (provider.id == DohProvider.CUSTOM_ID) provider.name else "${provider.name}\n${provider.dohUrl}"
                 textSize = 13f
-                setPadding(12, 16, 12, 16)
+                setTextColor(Color.parseColor("#F1F5F9"))
+                setPadding(8.dp(context), 8.dp(context), 8.dp(context), 8.dp(context))
                 isChecked = provider.id == currentId || (idx == 0 && providers.none { it.id == currentId })
             }
             radioGroup.addView(rb)
@@ -90,18 +113,21 @@ object TunnelFeatureDialogs {
             inputType = InputType.TYPE_TEXT_VARIATION_URI
             setText(TunnelConfigPrefs.getCustomDohUrl(context))
             visibility = if (currentId == DohProvider.CUSTOM_ID) View.VISIBLE else View.GONE
+            inputStyle(context, this)
         }
 
         val txtTestStatus = TextView(context).apply {
             text = "Pilih penyedia DoH untuk DNS terenkripsi."
             textSize = 12f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 12, 0, 8)
+            setPadding(0, 10.dp(context), 0, 6.dp(context))
         }
 
         val btnTest = Button(context).apply {
             text = "Uji Latensi DoH"
             isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = cardBg(context, "#0284C7", 10, "#0284C7")
         }
 
         radioGroup.setOnCheckedChangeListener { group, checkedId ->
@@ -136,11 +162,9 @@ object TunnelFeatureDialogs {
         container.addView(txtTestStatus)
         container.addView(btnTest)
 
-        val scroll = ScrollView(context).apply { addView(container) }
-
-        AlertDialog.Builder(context)
+        val dlg = AlertDialog.Builder(context)
             .setTitle("Pilih Server DNS over HTTPS")
-            .setView(scroll)
+            .setView(ScrollView(context).apply { addView(container) })
             .setPositiveButton("Simpan") { _, _ ->
                 val selectedTag = radioGroup.findViewById<RadioButton>(radioGroup.checkedRadioButtonId)?.tag as? String
                     ?: providers.first().id
@@ -156,24 +180,30 @@ object TunnelFeatureDialogs {
                 onSaved(DohProvider.findById(selectedTag))
             }
             .setNegativeButton("Batal", null)
-            .show()
+            .create()
+        applyDarkDialogWindow(context, dlg)
+        dlg.show()
     }
 
-    /**
-     * Dialog pengelolaan daftar subnet untuk Private Network Routing.
-     */
     fun showPrivateSubnetsDialog(context: Context, onSaved: (Set<String>) -> Unit) {
         val current = TunnelConfigPrefs.getPrivateSubnets(context)
+        val wrapper = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#131C31"))
+            setPadding(16.dp(context), 8.dp(context), 16.dp(context), 8.dp(context))
+        }
         val input = EditText(context).apply {
             hint = "Satu CIDR per baris, contoh:\n10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16"
             setText(current.joinToString("\n"))
             minLines = 5
-            setPadding(40, 28, 40, 28)
+            inputStyle(context, this)
         }
-        AlertDialog.Builder(context)
+        wrapper.addView(input)
+
+        val dlg = AlertDialog.Builder(context)
             .setTitle("Atur Subnet Private Network")
             .setMessage("Hanya subnet di daftar ini yang diarahkan melalui VPN saat Private Network Routing aktif.")
-            .setView(input)
+            .setView(wrapper)
             .setNeutralButton("Reset Default") { _, _ ->
                 TunnelConfigPrefs.setPrivateSubnets(context, TunnelConfigPrefs.DEFAULT_LAN_SUBNETS)
                 onSaved(TunnelConfigPrefs.DEFAULT_LAN_SUBNETS)
@@ -193,12 +223,11 @@ object TunnelFeatureDialogs {
                 onSaved(TunnelConfigPrefs.getPrivateSubnets(context))
             }
             .setNegativeButton("Batal", null)
-            .show()
+            .create()
+        applyDarkDialogWindow(context, dlg)
+        dlg.show()
     }
 
-    /**
-     * Dialog pengaturan Custom MTU (dengan preset aman untuk jaringan 4G/5G).
-     */
     fun showMtuDialog(context: Context, onSaved: (Int) -> Unit) {
         val presets = arrayOf(
             "1500 — Default Wi-Fi / Standar",
@@ -211,20 +240,22 @@ object TunnelFeatureDialogs {
 
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 12)
+            setBackgroundColor(Color.parseColor("#131C31"))
+            setPadding(18.dp(context), 12.dp(context), 18.dp(context), 8.dp(context))
         }
 
         val input = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             hint = "576 - 1500"
             setText(TunnelConfigPrefs.getCustomMtuValue(context).toString())
+            inputStyle(context, this)
         }
 
         val label = TextView(context).apply {
             text = "Atau ketuk preset di bawah:"
             textSize = 12f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 16, 0, 8)
+            setPadding(0, 12.dp(context), 0, 8.dp(context))
         }
 
         container.addView(input)
@@ -234,14 +265,18 @@ object TunnelFeatureDialogs {
             val btn = Button(context).apply {
                 this.text = text
                 isAllCaps = false
-                setOnClickListener {
-                    input.setText(presetValues[idx].toString())
-                }
+                setTextColor(Color.parseColor("#E2E8F0"))
+                background = cardBg(context, "#0F172A", 10, "#1E293B")
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = 6.dp(context) }
+                setOnClickListener { input.setText(presetValues[idx].toString()) }
             }
             container.addView(btn)
         }
 
-        AlertDialog.Builder(context)
+        val dlg = AlertDialog.Builder(context)
             .setTitle("Atur Nilai MTU (576 – 1500)")
             .setView(ScrollView(context).apply { addView(container) })
             .setPositiveButton("Simpan") { _, _ ->
@@ -254,13 +289,11 @@ object TunnelFeatureDialogs {
                 onSaved(value)
             }
             .setNegativeButton("Batal", null)
-            .show()
+            .create()
+        applyDarkDialogWindow(context, dlg)
+        dlg.show()
     }
 
-    /**
-     * Editor profil App Filtering dengan dukungan Blacklist/Whitelist,
-     * daftar aplikasi terpasang yang dapat dicari, dan input manual package name ID.
-     */
     fun showAppFilterProfileEditorDialog(
         context: Context,
         scope: LifecycleCoroutineScope,
@@ -273,26 +306,30 @@ object TunnelFeatureDialogs {
 
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(36, 20, 36, 12)
+            setBackgroundColor(Color.parseColor("#131C31"))
+            setPadding(16.dp(context), 12.dp(context), 16.dp(context), 8.dp(context))
         }
 
         val edtName = EditText(context).apply {
             hint = "Nama Profil (mis. Banking, Game, Streaming)"
             setText(existing?.name.orEmpty())
+            inputStyle(context, this)
         }
 
         val modeGroup = RadioGroup(context).apply {
             orientation = RadioGroup.HORIZONTAL
-            setPadding(0, 8, 0, 8)
+            setPadding(0, 8.dp(context), 0, 8.dp(context))
         }
         val rbBlacklist = RadioButton(context).apply {
             id = View.generateViewId()
-            text = "Blacklist (Bypass VPN)"
+            text = "Blacklist (Bypass)"
+            setTextColor(Color.parseColor("#FB923C"))
             isChecked = (existing?.mode ?: FilterMode.BLACKLIST) == FilterMode.BLACKLIST
         }
         val rbWhitelist = RadioButton(context).apply {
             id = View.generateViewId()
-            text = "Whitelist (Hanya Lewat VPN)"
+            text = "Whitelist (VPN)"
+            setTextColor(Color.parseColor("#22D3EE"))
             isChecked = existing?.mode == FilterMode.WHITELIST
         }
         modeGroup.addView(rbBlacklist)
@@ -300,35 +337,43 @@ object TunnelFeatureDialogs {
 
         val manualRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 4, 0, 8)
+            setPadding(0, 4.dp(context), 0, 8.dp(context))
         }
         val edtManualPkg = EditText(context).apply {
-            hint = "Tambah package ID manual (com.xxx.yyy)"
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            hint = "Package ID manual (com.xxx.yyy)"
+            inputStyle(context, this)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = 6.dp(context)
+            }
         }
         val btnAddManual = Button(context).apply {
             text = "+ Tambah"
             isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = cardBg(context, "#0284C7", 10, "#0284C7")
         }
         manualRow.addView(edtManualPkg)
         manualRow.addView(btnAddManual)
 
         val edtSearch = EditText(context).apply {
             hint = "Cari aplikasi terpasang..."
+            inputStyle(context, this)
         }
 
         val txtCounter = TextView(context).apply {
             text = "Dipilih: ${selectedPkgs.size} aplikasi"
             textSize = 12f
             setTextColor(Color.parseColor("#38BDF8"))
-            setPadding(0, 4, 0, 8)
+            setPadding(0, 6.dp(context), 0, 6.dp(context))
         }
 
         val recycler = RecyclerView(context).apply {
             layoutManager = LinearLayoutManager(context)
+            background = cardBg(context, "#0F172A", 12, "#1E293B")
+            setPadding(6.dp(context), 6.dp(context), 6.dp(context), 6.dp(context))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                (context.resources.displayMetrics.heightPixels * 0.36f).toInt()
+                (context.resources.displayMetrics.heightPixels * 0.34f).toInt()
             )
         }
 
@@ -392,7 +437,6 @@ object TunnelFeatureDialogs {
                 emptyList()
             }
 
-            // Pastikan paket manual yang tidak terdeteksi tetap terlihat di bagian atas.
             val missing = selectedPkgs.filter { pkg -> apps.none { it.packageName == pkg } }
                 .map { AppRow(appName = it, packageName = it) }
             val merged = missing + apps
@@ -430,13 +474,11 @@ object TunnelFeatureDialogs {
                 onDeleted(existing)
             }
         }
-        builder.show()
+        val dlg = builder.create()
+        applyDarkDialogWindow(context, dlg)
+        dlg.show()
     }
 
-    /**
-     * Editor profil IP / Host Filtering dengan dukungan Blacklist/Whitelist,
-     * validasi IPv4, CIDR, IPv6, dan domain hostname (bisa paste banyak baris sekaligus).
-     */
     fun showHostFilterProfileEditorDialog(
         context: Context,
         existing: HostFilterProfile?,
@@ -445,26 +487,30 @@ object TunnelFeatureDialogs {
     ) {
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 12)
+            setBackgroundColor(Color.parseColor("#131C31"))
+            setPadding(16.dp(context), 12.dp(context), 16.dp(context), 8.dp(context))
         }
 
         val edtName = EditText(context).apply {
             hint = "Nama Profil (mis. Situs Bank, Bypass Lokal)"
             setText(existing?.name.orEmpty())
+            inputStyle(context, this)
         }
 
         val modeGroup = RadioGroup(context).apply {
             orientation = RadioGroup.HORIZONTAL
-            setPadding(0, 8, 0, 8)
+            setPadding(0, 8.dp(context), 0, 8.dp(context))
         }
         val rbBlacklist = RadioButton(context).apply {
             id = View.generateViewId()
-            text = "Blacklist (Bypass VPN)"
+            text = "Blacklist (Bypass)"
+            setTextColor(Color.parseColor("#FB923C"))
             isChecked = (existing?.mode ?: FilterMode.BLACKLIST) == FilterMode.BLACKLIST
         }
         val rbWhitelist = RadioButton(context).apply {
             id = View.generateViewId()
-            text = "Whitelist (Hanya Lewat VPN)"
+            text = "Whitelist (VPN)"
+            setTextColor(Color.parseColor("#22D3EE"))
             isChecked = existing?.mode == FilterMode.WHITELIST
         }
         modeGroup.addView(rbBlacklist)
@@ -472,15 +518,16 @@ object TunnelFeatureDialogs {
 
         val txtHelp = TextView(context).apply {
             text = "Masukkan 1 IP, CIDR, atau hostname per baris (contoh: 192.168.0.0/16, 1.1.1.1, example.com)."
-            textSize = 12f
+            textSize = 11.5f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 4, 0, 8)
+            setPadding(0, 2.dp(context), 0, 8.dp(context))
         }
 
         val edtEntries = EditText(context).apply {
             hint = "192.168.0.0/16\n10.0.0.0/8\nexample.com\n*.google.com"
             minLines = 6
             setText(existing?.entries?.joinToString("\n").orEmpty())
+            inputStyle(context, this)
         }
 
         container.addView(edtName)
@@ -526,7 +573,9 @@ object TunnelFeatureDialogs {
                 onDeleted(existing)
             }
         }
-        builder.show()
+        val dlg = builder.create()
+        applyDarkDialogWindow(context, dlg)
+        dlg.show()
     }
 
     private data class AppRow(val appName: String, val packageName: String)
@@ -562,7 +611,9 @@ object TunnelFeatureDialogs {
             val row = shown[position]
             holder.cbApp.setOnCheckedChangeListener(null)
             holder.txtName.text = row.appName
+            holder.txtName.setTextColor(Color.parseColor("#F8FAFC"))
             holder.txtPkg.text = row.packageName
+            holder.txtPkg.setTextColor(Color.parseColor("#94A3B8"))
             holder.cbApp.isChecked = selectedPkgs.contains(row.packageName)
 
             val toggle = {

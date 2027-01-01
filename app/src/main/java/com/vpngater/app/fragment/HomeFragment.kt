@@ -53,6 +53,7 @@ import com.vpngater.app.engine.AltTunnelStateHub
 import com.vpngater.app.engine.AltTunnelVpnService
 import com.vpngater.app.engine.CloudflareMode
 import com.vpngater.app.engine.EnginePrefs
+import com.vpngater.app.engine.FreeProxyRepository
 import com.vpngater.app.engine.IpTunnel
 import com.vpngater.app.engine.OpenVpnEngineType
 import com.vpngater.app.engine.ProxyServerEngine
@@ -133,7 +134,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private var connectTimeoutJob: Job? = null
     private var statusPollJob: Job? = null
 
-    // ===== Auto-Reconnect (Hanya setelah sesi pernah CONNECTED lalu putus) =====
     private var userWantsConnected = false
     private var wasSessionConnected = false
     private var isNativeOvpnChained = false
@@ -177,7 +177,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         SOFTETHER_UDP("SoftEther UDP"),
         MS_SSTP("MS-SSTP"),
         L2TP("L2TP/IPsec"),
-        WIREGUARD("WireGuard / WARP")
+        WIREGUARD("WireGuard / WARP"),
+        PROXY_TO_VPN("Proxy to VPN")
     }
 
     private fun createEngineLogger(tag: String): VpnLogger = object : VpnLogger {
@@ -190,7 +191,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
     }
 
-    // ===== Background Watchdog Sync =====
     private fun syncWatchdog(start: Boolean) {
         val ctx = context ?: return
         try {
@@ -268,12 +268,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             if (intent?.action != TunnelWatchdogService.ACTION_REQUEST_RECONNECT) return
             if (!isAdded || _binding == null) return
             val reason = intent.getStringExtra(TunnelWatchdogService.EXTRA_REASON).orEmpty().ifBlank { "Watchdog" }
-            if (!userWantsConnected || !wasSessionConnected) {
-                AppLogger.info("Watchdog", "Sinyal reconnect diabaikan (belum ada sesi aktif yang putus)")
-                return
-            }
+            if (!userWantsConnected || !wasSessionConnected) return
             if (isTunnelFullyConnected() || isConnecting) return
-            AppLogger.info("Watchdog", "Menerima sinyal reconnect: $reason")
             statusDetailMessage = "Watchdog reconnect ($reason)..."
             refreshHeroState()
             prepareAndConnect(selectedProtocol)
@@ -285,12 +281,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         val ctx = context ?: return
         try {
             val filter = IntentFilter(TunnelWatchdogService.ACTION_REQUEST_RECONNECT)
-            ContextCompat.registerReceiver(
-                ctx,
-                watchdogReconnectReceiver,
-                filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
+            ContextCompat.registerReceiver(ctx, watchdogReconnectReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
             isReconnectReceiverRegistered = true
         } catch (_: Exception) {
             isReconnectReceiverRegistered = false
@@ -327,9 +318,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     private fun isLocalPortListening(host: String, port: Int, timeoutMs: Int = 600): Boolean {
         return try {
-            Socket().use { s ->
-                s.connect(InetSocketAddress(host.trim(), port), timeoutMs)
-            }
+            Socket().use { s -> s.connect(InetSocketAddress(host.trim(), port), timeoutMs) }
             true
         } catch (_: Exception) {
             false
@@ -339,7 +328,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private fun isProxySupportedForProtocol(protocol: DashboardProtocol): Boolean {
         val ctx = context ?: return false
         return when (protocol) {
-            DashboardProtocol.OPENVPN_TCP -> true
+            DashboardProtocol.OPENVPN_TCP, DashboardProtocol.PROXY_TO_VPN -> true
             DashboardProtocol.MS_SSTP -> {
                 val chainOn = WgChainPrefs.isEnabled(ctx) && WgChainPrefs.getSelectedChainEntry(ctx) != null
                 chainOn || VpnEngineRouter.activeSstpChoice(ctx) == SstpEngineType.ALT_PURE_KOTLIN
@@ -361,11 +350,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         val proxyDirectives = buildString {
             appendLine()
             appendLine("# --- Injected by VPNGATEr Run-on-Proxy ---")
-            if (user.isNotBlank()) {
-                appendLine("http-proxy $host $port stdin")
-            } else {
-                appendLine("http-proxy $host $port")
-            }
+            if (user.isNotBlank()) appendLine("http-proxy $host $port stdin") else appendLine("http-proxy $host $port")
             appendLine("http-proxy-retry")
             appendLine("http-proxy-option VERSION 1.1")
         }
@@ -376,10 +361,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
             openVpnService = IOpenVPNServiceInternal.Stub.asInterface(service)
         }
-
-        override fun onServiceDisconnected(name: ComponentName) {
-            openVpnService = null
-        }
+        override fun onServiceDisconnected(name: ComponentName) { openVpnService = null }
     }
 
     private val vpnNetworkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -387,7 +369,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             synchronized(activeVpnNetworks) { activeVpnNetworks.add(network) }
             activity?.runOnUiThread { if (isAdded && _binding != null) refreshHeroState() }
         }
-
         override fun onLost(network: Network) {
             synchronized(activeVpnNetworks) { activeVpnNetworks.remove(network) }
             activity?.runOnUiThread {
@@ -399,14 +380,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 }
             }
         }
-
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
             synchronized(activeVpnNetworks) {
-                if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-                    activeVpnNetworks.add(network)
-                } else {
-                    activeVpnNetworks.remove(network)
-                }
+                if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) activeVpnNetworks.add(network)
+                else activeVpnNetworks.remove(network)
             }
             activity?.runOnUiThread { if (isAdded && _binding != null) refreshHeroState() }
         }
@@ -415,8 +392,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private val vpnPermissionLauncher: ActivityResultLauncher<Intent> =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == AppCompatActivity.RESULT_OK) {
-                val target = pendingConnectProtocol ?: selectedProtocol
-                executeProtocolConnect(target)
+                executeProtocolConnect(pendingConnectProtocol ?: selectedProtocol)
             } else {
                 userWantsConnected = false
                 wasSessionConnected = false
@@ -426,8 +402,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     private val notifPermissionLauncher: ActivityResultLauncher<String> =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-            val target = pendingConnectProtocol ?: selectedProtocol
-            prepareAndConnect(target)
+            prepareAndConnect(pendingConnectProtocol ?: selectedProtocol)
         }
 
     private val softEtherStateListener = object : SoftEtherVpnService.StateListener {
@@ -435,26 +410,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             if (!isAdded || _binding == null) return
             activity?.runOnUiThread {
                 when (state) {
-                    SoftEtherVpnService.STATE_CONNECTING -> {
-                        isConnecting = true; isSoftEtherConnected = false
-                        statusDetailMessage = "Menghubungkan ke server SoftEther..."
-                    }
-                    SoftEtherVpnService.STATE_TLS_HANDSHAKE -> {
-                        isConnecting = true; isSoftEtherConnected = false
-                        statusDetailMessage = "TLS Handshake..."
-                    }
-                    SoftEtherVpnService.STATE_PROTOCOL_HANDSHAKE -> {
-                        isConnecting = true; isSoftEtherConnected = false
-                        statusDetailMessage = "Protocol Handshake..."
-                    }
-                    SoftEtherVpnService.STATE_AUTHENTICATING -> {
-                        isConnecting = true; isSoftEtherConnected = false
-                        statusDetailMessage = "Autentikasi ke Virtual Hub..."
-                    }
-                    SoftEtherVpnService.STATE_SESSION_SETUP -> {
-                        isConnecting = true; isSoftEtherConnected = false
-                        statusDetailMessage = "Membentuk sesi & tunnel VPN..."
-                    }
+                    SoftEtherVpnService.STATE_CONNECTING -> { isConnecting = true; isSoftEtherConnected = false; statusDetailMessage = "Menghubungkan ke server SoftEther..." }
+                    SoftEtherVpnService.STATE_TLS_HANDSHAKE -> { isConnecting = true; isSoftEtherConnected = false; statusDetailMessage = "TLS Handshake..." }
+                    SoftEtherVpnService.STATE_PROTOCOL_HANDSHAKE -> { isConnecting = true; isSoftEtherConnected = false; statusDetailMessage = "Protocol Handshake..." }
+                    SoftEtherVpnService.STATE_AUTHENTICATING -> { isConnecting = true; isSoftEtherConnected = false; statusDetailMessage = "Autentikasi ke Virtual Hub..." }
+                    SoftEtherVpnService.STATE_SESSION_SETUP -> { isConnecting = true; isSoftEtherConnected = false; statusDetailMessage = "Membentuk sesi & tunnel VPN..." }
                     SoftEtherVpnService.STATE_CONNECTED -> {
                         isSoftEtherConnected = true; connectTimeoutJob?.cancel(); isConnecting = false
                         markSessionConnected()
@@ -464,23 +424,14 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                         isSoftEtherConnected = false
                         if (!isTunnelFullyConnected()) {
                             isConnecting = false
-                            if (userWantsConnected && wasSessionConnected) {
-                                scheduleReconnectAfterDrop("SoftEther terputus")
-                            } else {
-                                syncWatchdog(false)
-                                statusDetailMessage = "Siap terhubung"
-                            }
+                            if (userWantsConnected && wasSessionConnected) scheduleReconnectAfterDrop("SoftEther terputus")
+                            else { syncWatchdog(false); statusDetailMessage = "Siap terhubung" }
                         }
                     }
                     SoftEtherVpnService.STATE_ERROR -> {
                         isSoftEtherConnected = false; isConnecting = false; connectTimeoutJob?.cancel()
-                        if (userWantsConnected && wasSessionConnected) {
-                            scheduleReconnectAfterDrop("Error SoftEther")
-                        } else {
-                            userWantsConnected = false
-                            syncWatchdog(false)
-                            statusDetailMessage = "Gagal terhubung ke SoftEther"
-                        }
+                        if (userWantsConnected && wasSessionConnected) scheduleReconnectAfterDrop("Error SoftEther")
+                        else { userWantsConnected = false; syncWatchdog(false); statusDetailMessage = "Gagal terhubung ke SoftEther" }
                     }
                 }
                 refreshHeroState()
@@ -495,8 +446,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             val ip = prefs.getString(OscPrefKey.HOME_CONNECTED_IP.toString(), "").orEmpty()
             val tunnelUp = isSystemVpnActive(allowTunFallback = rootState || isConnecting)
             if (rootState && !tunnelUp) {
-                isConnecting = true; isSstpConnected = false
-                statusDetailMessage = "Menunggu tunnel MS-SSTP terbentuk..."
+                isConnecting = true; isSstpConnected = false; statusDetailMessage = "Menunggu tunnel MS-SSTP terbentuk..."
             } else if (rootState && tunnelUp) {
                 connectTimeoutJob?.cancel(); isConnecting = false; isSstpConnected = true
                 markSessionConnected()
@@ -505,12 +455,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 isSstpConnected = false
                 if (!isSoftEtherConnected && !isOpenVpnConnected && !isL2tpConnected && !isWgConnected && !isAltConnected && !isLocalProxyRunning) {
                     isConnecting = false
-                    if (userWantsConnected && wasSessionConnected) {
-                        scheduleReconnectAfterDrop("MS-SSTP terputus")
-                    } else {
-                        syncWatchdog(false)
-                        statusDetailMessage = "Siap terhubung"
-                    }
+                    if (userWantsConnected && wasSessionConnected) scheduleReconnectAfterDrop("MS-SSTP terputus")
+                    else { syncWatchdog(false); statusDetailMessage = "Siap terhubung" }
                 }
             }
             refreshHeroState()
@@ -528,9 +474,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 else -> return
             }
             AltTunnelStateHub.onServiceState(phase, info, AltTunnelVpnService.isRunning)
-            if (phase == AltTunnelPhase.CONNECTED) {
-                markSessionConnected()
-            } else if (phase == AltTunnelPhase.DISCONNECTED && !isOpenVpnConnected && !isSoftEtherConnected && !isSstpConnected && !isLocalProxyRunning) {
+            if (phase == AltTunnelPhase.CONNECTED) markSessionConnected()
+            else if (phase == AltTunnelPhase.DISCONNECTED && !isOpenVpnConnected && !isSoftEtherConnected && !isSstpConnected && !isLocalProxyRunning) {
                 if (!userWantsConnected || !wasSessionConnected) syncWatchdog(false)
             }
         }
@@ -562,24 +507,16 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 connectTimeoutJob?.cancel(); isConnecting = false
                 markSessionConnected()
                 isL2tpConnected = isL2tp; isWgConnected = isWg; isAltConnected = !isL2tp && !isWg
-                statusDetailMessage = if (snap.assignedIp.isNotBlank()) {
-                    "Terhubung • ${label.ifBlank { "VPN" }} (${snap.assignedIp})"
-                } else {
-                    "Terhubung • ${label.ifBlank { snap.serviceInfo.ifBlank { "VPN" } }}"
-                }
+                statusDetailMessage = if (snap.assignedIp.isNotBlank()) "Terhubung • ${label.ifBlank { "VPN" }} (${snap.assignedIp})"
+                else "Terhubung • ${label.ifBlank { snap.serviceInfo.ifBlank { "VPN" } }}"
             }
             AltTunnelPhase.ERROR -> {
                 connectTimeoutJob?.cancel()
                 isAltConnected = false; isL2tpConnected = false; isWgConnected = false
                 if (!isOpenVpnConnected && !isSoftEtherConnected && !isSstpConnected && !isLocalProxyRunning) {
                     isConnecting = false
-                    if (userWantsConnected && wasSessionConnected) {
-                        scheduleReconnectAfterDrop(snap.errorMessage.ifBlank { "Error tunnel" })
-                    } else {
-                        userWantsConnected = false
-                        syncWatchdog(false)
-                        statusDetailMessage = "Gagal: ${snap.errorMessage.ifBlank { "koneksi terputus" }}"
-                    }
+                    if (userWantsConnected && wasSessionConnected) scheduleReconnectAfterDrop(snap.errorMessage.ifBlank { "Error tunnel" })
+                    else { userWantsConnected = false; syncWatchdog(false); statusDetailMessage = "Gagal: ${snap.errorMessage.ifBlank { "koneksi terputus" }}" }
                 }
             }
             AltTunnelPhase.DISCONNECTED -> {
@@ -588,12 +525,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 if (!isOpenVpnConnected && !isSoftEtherConnected && !isSstpConnected && !isLocalProxyRunning) {
                     if (hadAlt || (isConnecting && !AltTunnelVpnService.isRunning)) {
                         isConnecting = false
-                        if (hadAlt && userWantsConnected && wasSessionConnected) {
-                            scheduleReconnectAfterDrop("${label.ifBlank { "VPN" }} terputus")
-                        } else {
-                            syncWatchdog(false)
-                            if (!statusDetailMessage.startsWith("Gagal")) statusDetailMessage = "Siap terhubung"
-                        }
+                        if (hadAlt && userWantsConnected && wasSessionConnected) scheduleReconnectAfterDrop("${label.ifBlank { "VPN" }} terputus")
+                        else { syncWatchdog(false); if (!statusDetailMessage.startsWith("Gagal")) statusDetailMessage = "Siap terhubung" }
                     }
                 }
             }
@@ -665,11 +598,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                             WgChainPrefs.setEnabled(ctx, true)
                             updateModeBadge()
                             renderSelectedServerCard()
-                            Toast.makeText(
-                                ctx,
-                                "Mode: VPN + WG (${WgChainPrefs.getSelectedChainEntry(ctx)?.name})",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            Toast.makeText(ctx, "Mode: VPN + WG (${WgChainPrefs.getSelectedChainEntry(ctx)?.name})", Toast.LENGTH_SHORT).show()
                         }
                         true
                     }
@@ -683,23 +612,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private fun bindRulesCollapsible() {
         applyRulesExpandedUi()
         applyCategoryExpandedUi()
-
-        binding.headerRulesToggle.setOnClickListener {
-            isRulesExpanded = !isRulesExpanded
-            applyRulesExpandedUi()
-        }
-        binding.headerCatRouting.setOnClickListener {
-            isCatRoutingExpanded = !isCatRoutingExpanded
-            applyCategoryExpandedUi()
-        }
-        binding.headerCatFilter.setOnClickListener {
-            isCatFilterExpanded = !isCatFilterExpanded
-            applyCategoryExpandedUi()
-        }
-        binding.headerCatDns.setOnClickListener {
-            isCatDnsExpanded = !isCatDnsExpanded
-            applyCategoryExpandedUi()
-        }
+        binding.headerRulesToggle.setOnClickListener { isRulesExpanded = !isRulesExpanded; applyRulesExpandedUi() }
+        binding.headerCatRouting.setOnClickListener { isCatRoutingExpanded = !isCatRoutingExpanded; applyCategoryExpandedUi() }
+        binding.headerCatFilter.setOnClickListener { isCatFilterExpanded = !isCatFilterExpanded; applyCategoryExpandedUi() }
+        binding.headerCatDns.setOnClickListener { isCatDnsExpanded = !isCatDnsExpanded; applyCategoryExpandedUi() }
     }
 
     private fun applyRulesExpandedUi() {
@@ -720,10 +636,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         val b = _binding ?: return
         b.bodyCatRouting.visibility = if (isCatRoutingExpanded) View.VISIBLE else View.GONE
         b.txtChevronRouting.text = if (isCatRoutingExpanded) "▾ Lipat" else "▸ Buka"
-
         b.bodyCatFilter.visibility = if (isCatFilterExpanded) View.VISIBLE else View.GONE
         b.txtChevronFilter.text = if (isCatFilterExpanded) "▾ Lipat" else "▸ Buka"
-
         b.bodyCatDns.visibility = if (isCatDnsExpanded) View.VISIBLE else View.GONE
         b.txtChevronDns.text = if (isCatDnsExpanded) "▾ Lipat" else "▸ Buka"
     }
@@ -741,11 +655,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             TunnelConfigPrefs.getIpRoutingMode(ctx) != IpRoutingMode.DUAL_STACK,
             TunnelConfigPrefs.isCustomMtuEnabled(ctx)
         ).count { it }
-        b.txtRulesSummary.text = if (isRulesExpanded) {
-            "$activeCount aturan aktif"
-        } else {
-            "$activeCount aturan aktif • ketuk untuk buka"
-        }
+        b.txtRulesSummary.text = if (isRulesExpanded) "$activeCount aturan aktif" else "$activeCount aturan aktif • ketuk untuk buka"
     }
 
     private fun updateModeBadge() {
@@ -801,9 +711,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         stopStatusPollLoop()
         connectTimeoutJob?.cancel()
         unregisterVpnNetworkCallback()
-        if (!userWantsConnected || !EnginePrefs.isRunOnBackground(requireContext())) {
-            unregisterReconnectReceiver()
-        }
+        if (!userWantsConnected || !EnginePrefs.isRunOnBackground(requireContext())) unregisterReconnectReceiver()
         VpnStatus.removeStateListener(this)
         SoftEtherVpnService.removeStateListener(softEtherStateListener)
         AltTunnelVpnService.removeStateListener(altTunnelStateListener)
@@ -866,7 +774,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     fun openServerListFromHeader() {
         if (!isAdded) return
-        if (selectedProtocol == DashboardProtocol.WIREGUARD) showWireGuardListDialog() else openServerListSheet()
+        when (selectedProtocol) {
+            DashboardProtocol.WIREGUARD -> showWireGuardListDialog()
+            DashboardProtocol.PROXY_TO_VPN -> showProxyListPicker()
+            else -> openServerListSheet()
+        }
     }
 
     fun openDetailFromHeader() {
@@ -917,6 +829,18 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         renderSelectedServerCard()
     }
 
+    private fun showProxyListPicker() {
+        val ctx = context ?: return
+        FreeProxyRepository.showProxyListDialog(ctx, viewLifecycleOwner.lifecycleScope) { picked ->
+            renderSelectedServerCard()
+            Toast.makeText(
+                ctx,
+                "Proxy→VPN siap: ${picked.protocol.uppercase()} ${picked.ip}:${picked.port} (${picked.country})",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     private fun openServerListSheet(initialQuery: String = "") {
         val servers = getAllServersSnapshot()
         val sheet = ServerListBottomSheetDialog()
@@ -928,7 +852,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     selectedServer = connection
                     dataUtil.lastVPNConnection = connection
                     TunnelConfigPrefs.setSelectedServerHost(requireContext(), connection.calculateHostName)
-                    if (selectedProtocol == DashboardProtocol.WIREGUARD) {
+                    if (selectedProtocol == DashboardProtocol.WIREGUARD || selectedProtocol == DashboardProtocol.PROXY_TO_VPN) {
                         selectedProtocol = DashboardProtocol.OPENVPN_TCP
                     }
                     autoSelectSupportedProtocol(connection)
@@ -958,23 +882,19 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
     }
 
-    // Selaras dengan badge protokol di ServerListBottomSheetDialog & fallback port 443 saat connect
     private fun hasAnyOpenVpnConfig(conn: VPNGateConnection): Boolean {
         return !conn.getOpenVpnConfigDataString().isNullOrBlank() ||
             !conn.openVpnConfigDataUdp.isNullOrBlank() ||
-            conn.tcpPort > 0 ||
-            conn.udpPort > 0
+            conn.tcpPort > 0 || conn.udpPort > 0
     }
 
     private fun isOpenVpnTcpSupported(conn: VPNGateConnection): Boolean {
         if (conn.isUdpOnly) return false
-        val rawTcp = conn.getOpenVpnConfigDataString().orEmpty()
-        return conn.tcpPort > 0 || rawTcp.isNotBlank()
+        return conn.tcpPort > 0 || !conn.getOpenVpnConfigDataString().isNullOrBlank()
     }
 
     private fun isOpenVpnUdpSupported(conn: VPNGateConnection): Boolean {
-        val rawUdp = conn.openVpnConfigDataUdp.orEmpty()
-        return conn.udpPort > 0 || rawUdp.isNotBlank()
+        return conn.udpPort > 0 || !conn.openVpnConfigDataUdp.isNullOrBlank()
     }
 
     private fun isSoftEtherTcpSupported(conn: VPNGateConnection): Boolean {
@@ -1002,11 +922,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             DashboardProtocol.SOFTETHER_UDP -> isSoftEtherUdpSupported(conn)
             DashboardProtocol.MS_SSTP -> isSstpSupported(conn)
             DashboardProtocol.L2TP -> isL2tpSupported(conn)
-            DashboardProtocol.WIREGUARD -> true
+            DashboardProtocol.WIREGUARD, DashboardProtocol.PROXY_TO_VPN -> true
         }
 
     private fun autoSelectSupportedProtocol(conn: VPNGateConnection) {
-        if (selectedProtocol == DashboardProtocol.WIREGUARD) return
+        if (selectedProtocol == DashboardProtocol.WIREGUARD || selectedProtocol == DashboardProtocol.PROXY_TO_VPN) return
         if (isProtocolSupported(conn, selectedProtocol)) return
         selectedProtocol = when {
             isOpenVpnTcpSupported(conn) -> DashboardProtocol.OPENVPN_TCP
@@ -1027,6 +947,13 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     private fun currentEngineSubtitle(): String {
         val ctx = context ?: return selectedProtocol.label
+        if (selectedProtocol == DashboardProtocol.PROXY_TO_VPN) {
+            val host = EnginePrefs.getUpstreamProxyHost(ctx).trim()
+            val port = EnginePrefs.getUpstreamProxyPort(ctx)
+            val proto = FreeProxyRepository.getSelectedProtocol(ctx).uppercase()
+            return if (host.isNotBlank()) "Proxy→VPN • $proto\n$host:$port" else "Proxy→VPN\nPilih Proxy"
+        }
+
         val chainTag = if (selectedProtocol != DashboardProtocol.WIREGUARD &&
             selectedProtocol != DashboardProtocol.SOFTETHER_TCP &&
             selectedProtocol != DashboardProtocol.SOFTETHER_UDP &&
@@ -1079,15 +1006,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             } catch (_: Exception) {
             }
         }
-        val fieldCandidates = listOf("uptime", "upTime", "uptimeAsString")
-        for (fieldName in fieldCandidates) {
-            try {
-                val field = conn.javaClass.getDeclaredField(fieldName).apply { isAccessible = true }
-                val raw = field.get(conn) ?: continue
-                return formatUptimeValue(raw)
-            } catch (_: Exception) {
-            }
-        }
         return "--"
     }
 
@@ -1110,6 +1028,40 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private fun renderSelectedServerCard() {
         val b = _binding ?: return
         val ctx = requireContext()
+
+        if (selectedProtocol == DashboardProtocol.PROXY_TO_VPN) {
+            val host = EnginePrefs.getUpstreamProxyHost(ctx).trim()
+            val port = EnginePrefs.getUpstreamProxyPort(ctx)
+            val proto = FreeProxyRepository.getSelectedProtocol(ctx).uppercase()
+            val country = FreeProxyRepository.getSelectedCountry(ctx)
+            val anon = FreeProxyRepository.getSelectedAnonymity(ctx)
+
+            b.txtCardFlag.text = "🔀"
+            if (host.isBlank()) {
+                b.txtCardHostname.text = "Pilih Proxy Proxifly..."
+                b.txtCardLocation.text = "📍 Belum dipilih"
+                b.txtCardPing.text = "Siap"
+                b.txtCardPing.setTextColor(Color.parseColor("#38BDF8"))
+                b.txtCardIp.text = "🌐 Ketuk kartu ini"
+                b.txtCardSpeed.text = "⚡ Proxy→VPN"
+                b.txtCardSessions.text = "🛡 Tunnel via Proxy"
+                b.txtCardUptime.text = "⏱ --"
+            } else {
+                b.txtCardHostname.text = "$host:$port"
+                b.txtCardLocation.text = "📍 $country ($anon)"
+                b.txtCardPing.text = proto
+                b.txtCardPing.setTextColor(Color.parseColor("#F59E0B"))
+                b.txtCardIp.text = "🌐 $proto://$host:$port"
+                b.txtCardSpeed.text = "⚡ Proxy→VPN"
+                val relayHost = selectedServer?.calculateHostName ?: "Pilih server VPN Gate"
+                b.txtCardSessions.text = "↗ Via: $relayHost"
+                b.txtCardUptime.text = "⏱ Tunneled"
+            }
+            b.txtHeroSub.text = currentEngineSubtitle()
+            syncProtocolPillAvailability(selectedServer)
+            highlightSelectedProtocolPill()
+            return
+        }
 
         if (selectedProtocol == DashboardProtocol.WIREGUARD) {
             val wg = selectedWgServer
@@ -1180,6 +1132,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private fun syncProtocolPillAvailability(conn: VPNGateConnection?) {
         val b = _binding ?: return
         b.pillWireGuard.visibility = View.VISIBLE
+        b.pillProxyToVpn.visibility = View.VISIBLE
+        b.pillProxyToVpn.isEnabled = true
+        b.pillProxyToVpn.alpha = 1f
+
         if (conn == null) {
             listOf(
                 b.pillOpenVpnTcp, b.pillOpenVpnUdp, b.pillSoftEtherTcp,
@@ -1207,7 +1163,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
 
     private fun startRealtimePing() {
         stopRealtimePing()
-        if (selectedProtocol == DashboardProtocol.WIREGUARD) return
+        if (selectedProtocol == DashboardProtocol.WIREGUARD || selectedProtocol == DashboardProtocol.PROXY_TO_VPN) return
         val conn = selectedServer ?: return
         val host = conn.ip?.takeIf { it.isNotBlank() } ?: conn.calculateHostName
         if (host.isBlank()) return
@@ -1284,11 +1240,16 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         stylePill(b.pillSstp, selectedProtocol == DashboardProtocol.MS_SSTP, "#34D399")
         stylePill(b.pillL2tp, selectedProtocol == DashboardProtocol.L2TP, "#FB923C")
         stylePill(b.pillWireGuard, selectedProtocol == DashboardProtocol.WIREGUARD, "#22D3EE")
+        stylePill(b.pillProxyToVpn, selectedProtocol == DashboardProtocol.PROXY_TO_VPN, "#F59E0B")
     }
 
     private fun bindHeroActions() {
         binding.cardSelectedServer.setOnClickListener {
-            if (selectedProtocol == DashboardProtocol.WIREGUARD) showWireGuardListDialog() else openServerListSheet()
+            when (selectedProtocol) {
+                DashboardProtocol.WIREGUARD -> showWireGuardListDialog()
+                DashboardProtocol.PROXY_TO_VPN -> showProxyListPicker()
+                else -> openServerListSheet()
+            }
         }
 
         binding.heroRingOuter.setOnClickListener {
@@ -1301,6 +1262,18 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             if (isConnecting || ovpnRawActive || sstpRawActive || AltTunnelStateHub.currentSnapshot.isActiveOrPending || autoRetryJob?.isActive == true) {
                 disconnectAllVpns()
                 resetConnectingState("Koneksi dibatalkan")
+                return@setOnClickListener
+            }
+            if (selectedProtocol == DashboardProtocol.PROXY_TO_VPN) {
+                val host = EnginePrefs.getUpstreamProxyHost(requireContext()).trim()
+                if (host.isBlank()) {
+                    showProxyListPicker()
+                    return@setOnClickListener
+                }
+                userWantsConnected = true
+                wasSessionConnected = false
+                foregroundRetryAttempt = 0
+                prepareAndConnect(DashboardProtocol.PROXY_TO_VPN)
                 return@setOnClickListener
             }
             if (isLocalProxyModeEnabled()) {
@@ -1351,6 +1324,17 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             showWireGuardListDialog()
             true
         }
+
+        binding.pillProxyToVpn.setOnClickListener {
+            selectProtocol(DashboardProtocol.PROXY_TO_VPN)
+            if (EnginePrefs.getUpstreamProxyHost(requireContext()).isBlank()) {
+                showProxyListPicker()
+            }
+        }
+        binding.pillProxyToVpn.setOnLongClickListener {
+            showProxyListPicker()
+            true
+        }
     }
 
     private fun selectProtocol(protocol: DashboardProtocol) {
@@ -1361,35 +1345,31 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     }
 
     private fun openDetailForSelectedServer() {
-        if (selectedProtocol == DashboardProtocol.WIREGUARD) {
-            showWireGuardListDialog()
-            return
+        when (selectedProtocol) {
+            DashboardProtocol.WIREGUARD -> showWireGuardListDialog()
+            DashboardProtocol.PROXY_TO_VPN -> showProxyListPicker()
+            else -> {
+                val conn = selectedServer ?: run {
+                    Toast.makeText(requireContext(), "Belum ada server dipilih", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                startActivity(Intent(requireContext(), DetailActivity::class.java).apply {
+                    putExtra(BaseProvider.PASS_DETAIL_VPN_CONNECTION, conn)
+                })
+            }
         }
-        val conn = selectedServer ?: run {
-            Toast.makeText(requireContext(), "Belum ada server dipilih", Toast.LENGTH_SHORT).show()
-            return
-        }
-        startActivity(Intent(requireContext(), DetailActivity::class.java).apply {
-            putExtra(BaseProvider.PASS_DETAIL_VPN_CONNECTION, conn)
-        })
     }
 
     private fun bindTunnelingControls() {
         binding.swBypassLan.setOnCheckedChangeListener { _, isChecked ->
-            if (!isUpdatingUi) {
-                TunnelConfigPrefs.setBypassLanEnabled(requireContext(), isChecked)
-                updateRulesSummaryText()
-            }
+            if (!isUpdatingUi) { TunnelConfigPrefs.setBypassLanEnabled(requireContext(), isChecked); updateRulesSummaryText() }
         }
         binding.btnInfoBypassLan.setOnClickListener {
             TunnelFeatureDialogs.showFeatureInfoDialog(requireContext(), "Local Network Routing (Bypass LAN)", "Melewati jaringan lokal (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) agar tidak lewat VPN.")
         }
 
         binding.swPrivateRouting.setOnCheckedChangeListener { _, isChecked ->
-            if (!isUpdatingUi) {
-                TunnelConfigPrefs.setPrivateRoutingEnabled(requireContext(), isChecked)
-                updateRulesSummaryText()
-            }
+            if (!isUpdatingUi) { TunnelConfigPrefs.setPrivateRoutingEnabled(requireContext(), isChecked); updateRulesSummaryText() }
         }
         binding.btnEditPrivateSubnets.setOnClickListener {
             TunnelFeatureDialogs.showPrivateSubnetsDialog(requireContext()) { updated ->
@@ -1457,20 +1437,14 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
 
         binding.swClientDns.setOnCheckedChangeListener { _, isChecked ->
-            if (!isUpdatingUi) {
-                TunnelConfigPrefs.setClientDnsEnabled(requireContext(), isChecked)
-                updateRulesSummaryText()
-            }
+            if (!isUpdatingUi) { TunnelConfigPrefs.setClientDnsEnabled(requireContext(), isChecked); updateRulesSummaryText() }
         }
         binding.btnInfoClientDns.setOnClickListener {
             TunnelFeatureDialogs.showFeatureInfoDialog(requireContext(), "Client DNS (DoH Secured)", "Resolusi DNS aman via DoH.")
         }
 
         binding.swDohOnly.setOnCheckedChangeListener { _, isChecked ->
-            if (!isUpdatingUi) {
-                TunnelConfigPrefs.setDohOnlyEnabled(requireContext(), isChecked)
-                updateRulesSummaryText()
-            }
+            if (!isUpdatingUi) { TunnelConfigPrefs.setDohOnlyEnabled(requireContext(), isChecked); updateRulesSummaryText() }
         }
         binding.btnPickDohServer.setOnClickListener {
             TunnelFeatureDialogs.showDohProviderDialog(requireContext(), viewLifecycleOwner.lifecycleScope) { picked ->
@@ -1485,12 +1459,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         binding.swIpv4Only.setOnCheckedChangeListener { _, isChecked ->
             if (isUpdatingUi) return@setOnCheckedChangeListener
             isUpdatingUi = true
-            if (isChecked) {
-                binding.swIpv6Only.isChecked = false
-                TunnelConfigPrefs.setIpRoutingMode(requireContext(), IpRoutingMode.IPV4_ONLY)
-            } else if (!binding.swIpv6Only.isChecked) {
-                TunnelConfigPrefs.setIpRoutingMode(requireContext(), IpRoutingMode.DUAL_STACK)
-            }
+            if (isChecked) { binding.swIpv6Only.isChecked = false; TunnelConfigPrefs.setIpRoutingMode(requireContext(), IpRoutingMode.IPV4_ONLY) }
+            else if (!binding.swIpv6Only.isChecked) { TunnelConfigPrefs.setIpRoutingMode(requireContext(), IpRoutingMode.DUAL_STACK) }
             isUpdatingUi = false
             updateRulesSummaryText()
         }
@@ -1501,12 +1471,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         binding.swIpv6Only.setOnCheckedChangeListener { _, isChecked ->
             if (isUpdatingUi) return@setOnCheckedChangeListener
             isUpdatingUi = true
-            if (isChecked) {
-                binding.swIpv4Only.isChecked = false
-                TunnelConfigPrefs.setIpRoutingMode(requireContext(), IpRoutingMode.IPV6_ONLY)
-            } else if (!binding.swIpv4Only.isChecked) {
-                TunnelConfigPrefs.setIpRoutingMode(requireContext(), IpRoutingMode.DUAL_STACK)
-            }
+            if (isChecked) { binding.swIpv4Only.isChecked = false; TunnelConfigPrefs.setIpRoutingMode(requireContext(), IpRoutingMode.IPV6_ONLY) }
+            else if (!binding.swIpv4Only.isChecked) { TunnelConfigPrefs.setIpRoutingMode(requireContext(), IpRoutingMode.DUAL_STACK) }
             isUpdatingUi = false
             updateRulesSummaryText()
         }
@@ -1598,6 +1564,79 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         b.txtMtuValueLabel.text = if (enabled) "Aktif: $value bytes" else "Default: 1500 (ketuk ✎ untuk ubah)"
     }
 
+    private fun startProxyToVpnConnection() {
+        val ctx = requireContext()
+        val pHost = EnginePrefs.getUpstreamProxyHost(ctx).trim()
+        val pPort = EnginePrefs.getUpstreamProxyPort(ctx)
+        val pProto = FreeProxyRepository.getSelectedProtocol(ctx).uppercase()
+
+        if (pHost.isBlank() || pPort <= 0) {
+            Toast.makeText(ctx, "Pilih proxy Proxifly terlebih dahulu", Toast.LENGTH_SHORT).show()
+            showProxyListPicker()
+            return
+        }
+
+        val conn = selectedServer
+        if (conn == null) {
+            Toast.makeText(ctx, "Pilih server VPN Gate relay terlebih dahulu", Toast.LENGTH_SHORT).show()
+            openServerListSheet()
+            return
+        }
+
+        // Pastikan upstream proxy aktif
+        EnginePrefs.setUpstreamProxy(
+            ctx,
+            true,
+            pHost,
+            pPort,
+            EnginePrefs.getUpstreamProxyUser(ctx),
+            EnginePrefs.getUpstreamProxyPass(ctx)
+        )
+
+        isConnecting = true
+        statusDetailMessage = "Proxy→VPN ($pProto $pHost:$pPort) • menyiapkan tunnel..."
+        stopRealtimePing()
+        syncWatchdog(true)
+        refreshHeroState()
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            val rules = withContext(Dispatchers.IO) {
+                TunnelConfigApplicator.resolveRules(
+                    context = ctx.applicationContext,
+                    serverIp = conn.ip.orEmpty(),
+                    countryCode = conn.countryShort.orEmpty(),
+                    dataUtil = dataUtil
+                )
+            }
+            if (!isAdded || _binding == null) return@launch
+
+            val rawOvpn = conn.getOpenVpnConfigDataString()
+            if (!rawOvpn.isNullOrBlank()) {
+                val cfg = buildAltConfig(
+                    conn = conn,
+                    port = if (conn.tcpPort > 0) conn.tcpPort else 443,
+                    useUdp = false,
+                    ovpnRaw = rawOvpn
+                )
+                val label = "Proxy→VPN ($pProto)"
+                val serverHost = "$pHost:$pPort"
+                val serverIp = conn.ip.orEmpty()
+                AltTunnelStateHub.markStarting(label, serverHost, serverIp, conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty())
+                AltTunnelVpnService.start(
+                    ctx = ctx,
+                    options = buildAltOptions(label, rules, defaultMtu = 1400)
+                ) { protector, log ->
+                    AltTunnelStateHub.wrap(
+                        label, serverHost, serverIp, conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty(),
+                        VpnEngineRouter.buildAltOpenVpnTunnel(cfg, log, protector, chainWgProfile = activeChainProfileOrNull())
+                    )
+                }
+            } else {
+                startSstpConnection(conn, rules)
+            }
+        }
+    }
+
     private fun startLocalProxyOnly() {
         val ctx = context?.applicationContext ?: return
         isConnecting = true
@@ -1615,20 +1654,15 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    localProxyServer?.stop()
-                    localProxyServer = null
-                    localNetStack?.close()
-                    localNetStack = null
-                    localProxyTunnel?.let { runCatching { it.disconnect() } }
-                    localProxyTunnel = null
+                    localProxyServer?.stop(); localProxyServer = null
+                    localNetStack?.close(); localNetStack = null
+                    localProxyTunnel?.let { runCatching { it.disconnect() } }; localProxyTunnel = null
 
                     val chainWg = activeChainProfileOrNull()
                     val tunnel: IpTunnel = when (protocol) {
                         DashboardProtocol.WIREGUARD -> {
-                            val entry = selectedWgServer
-                                ?: throw IllegalStateException("Pilih config WireGuard terlebih dahulu")
-                            val baseProfile = WgPublicListFetcher.loadFullProfile(ctx, entry)
-                                ?: throw IllegalStateException("Konfigurasi WireGuard tidak valid")
+                            val entry = selectedWgServer ?: throw IllegalStateException("Pilih config WireGuard terlebih dahulu")
+                            val baseProfile = WgPublicListFetcher.loadFullProfile(ctx, entry) ?: throw IllegalStateException("Konfigurasi WireGuard tidak valid")
                             val overrideStr = EnginePrefs.getWarpEndpointOverride(ctx).trim()
                             val endpointOverride = if (overrideStr.isNotBlank() && overrideStr.contains(':')) {
                                 runCatching {
@@ -1639,9 +1673,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                             } else null
                             VpnEngineRouter.buildWireGuardTunnel(baseProfile, logger, SocketProtector.NONE, endpointOverride)
                         }
-                        DashboardProtocol.OPENVPN_TCP, DashboardProtocol.OPENVPN_UDP -> {
-                            val conn = selectedServer
-                                ?: throw IllegalStateException("Pilih server terlebih dahulu")
+                        DashboardProtocol.OPENVPN_TCP, DashboardProtocol.OPENVPN_UDP, DashboardProtocol.PROXY_TO_VPN -> {
+                            val conn = selectedServer ?: throw IllegalStateException("Pilih server terlebih dahulu")
                             val useUdp = protocol == DashboardProtocol.OPENVPN_UDP
                             val raw = if (useUdp) conn.openVpnConfigDataUdp else conn.getOpenVpnConfigDataString()
                             val ovpnPort = if (useUdp) (if (conn.udpPort > 0) conn.udpPort else 1194) else (if (conn.tcpPort > 0) conn.tcpPort else 443)
@@ -1649,15 +1682,12 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                             VpnEngineRouter.buildAltOpenVpnTunnel(cfg, logger, SocketProtector.NONE, chainWgProfile = chainWg)
                         }
                         DashboardProtocol.MS_SSTP -> {
-                            val conn = selectedServer
-                                ?: throw IllegalStateException("Pilih server terlebih dahulu")
-                            val sstpPort = if (conn.seTcpPort > 0) conn.seTcpPort else 443
-                            val cfg = buildAltConfig(conn, port = sstpPort)
+                            val conn = selectedServer ?: throw IllegalStateException("Pilih server terlebih dahulu")
+                            val cfg = buildAltConfig(conn, port = if (conn.seTcpPort > 0) conn.seTcpPort else 443)
                             VpnEngineRouter.buildSstpTunnel(cfg, logger, SocketProtector.NONE, chainWgProfile = chainWg)
                         }
                         DashboardProtocol.L2TP -> {
-                            val conn = selectedServer
-                                ?: throw IllegalStateException("Pilih server terlebih dahulu")
+                            val conn = selectedServer ?: throw IllegalStateException("Pilih server terlebih dahulu")
                             val cfg = buildAltConfig(conn, port = 1701, useUdp = true)
                             VpnEngineRouter.buildL2tpTunnel(cfg, logger, SocketProtector.NONE, chainWgProfile = chainWg)
                         }
@@ -1667,14 +1697,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     }
 
                     val info = tunnel.connect()
-                    val localIp = info.localIPv4
-                        ?: throw IllegalStateException("Tunnel tidak memberikan alamat IPv4 lokal")
-                    val stack = TunnelNetStack(
-                        localIp = localIp,
-                        mtu = 1400,
-                        sendPacket = { buf, off, len -> tunnel.sendIpPacket(buf, off, len) },
-                        log = logger
-                    )
+                    val localIp = info.localIPv4 ?: throw IllegalStateException("Tunnel tidak memberikan alamat IPv4 lokal")
+                    val stack = TunnelNetStack(localIp = localIp, mtu = 1400, sendPacket = { buf, off, len -> tunnel.sendIpPacket(buf, off, len) }, log = logger)
                     tunnel.packetSink = { buf, off, len -> stack.input(buf, off, len) }
                     val dns = TunnelDns(stack, info.dnsServers, logger)
                     val dialer = TunnelDialer(stack, dns)
@@ -1704,15 +1728,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 localProxyEndpoint = endpoint
                 markSessionConnected()
                 statusDetailMessage = "Terhubung • Proxy Mode (No TUN) $endpoint"
-                AppLogger.info("ProxyMode", "Proxy Mode aktif melalui TunnelNetStack di $endpoint (tanpa logo kunci VPN)")
                 refreshHeroState()
             }.onFailure { err ->
-                localProxyServer?.stop()
-                localProxyServer = null
-                localNetStack?.close()
-                localNetStack = null
-                localProxyTunnel?.let { runCatching { it.disconnect() } }
-                localProxyTunnel = null
+                localProxyServer?.stop(); localProxyServer = null
+                localNetStack?.close(); localNetStack = null
+                localProxyTunnel?.let { runCatching { it.disconnect() } }; localProxyTunnel = null
                 isLocalProxyRunning = false
                 localProxyEndpoint = ""
                 userWantsConnected = false
@@ -1722,7 +1742,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     }
 
     private fun prepareAndConnect(protocol: DashboardProtocol) {
-        if (isLocalProxyModeEnabled()) {
+        if (isLocalProxyModeEnabled() && protocol != DashboardProtocol.PROXY_TO_VPN) {
             startLocalProxyOnly()
             return
         }
@@ -1736,8 +1756,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         val prepareIntent = VpnService.prepare(requireContext())
         if (prepareIntent != null) {
             try { vpnPermissionLauncher.launch(prepareIntent) } catch (_: ActivityNotFoundException) {
-                userWantsConnected = false
-                wasSessionConnected = false
+                userWantsConnected = false; wasSessionConnected = false
                 resetConnectingState("Perangkat tidak mendukung VpnService")
             }
         } else {
@@ -1746,6 +1765,10 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     }
 
     private fun executeProtocolConnect(protocol: DashboardProtocol) {
+        if (protocol == DashboardProtocol.PROXY_TO_VPN) {
+            startProxyToVpnConnection()
+            return
+        }
         if (isLocalProxyModeEnabled()) {
             startLocalProxyOnly()
             return
@@ -1772,10 +1795,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     scheduleReconnectAfterDrop("Timeout reconnect")
                 } else {
                     userWantsConnected = false
-                    if (isNativeOvpnChained) {
-                        WireGuardChainManager.stopActiveNativeRelay()
-                        isNativeOvpnChained = false
-                    }
+                    if (isNativeOvpnChained) { WireGuardChainManager.stopActiveNativeRelay(); isNativeOvpnChained = false }
                     resetConnectingState("Timeout — tunnel VPN belum terbentuk")
                 }
             }
@@ -1811,7 +1831,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 DashboardProtocol.SOFTETHER_UDP -> startSoftEtherConnection(conn, useTcp = false, rules = rules)
                 DashboardProtocol.MS_SSTP -> startSstpConnection(conn, rules = rules)
                 DashboardProtocol.L2TP -> startL2tpConnection(conn, rules = rules)
-                DashboardProtocol.WIREGUARD -> Unit
+                DashboardProtocol.WIREGUARD, DashboardProtocol.PROXY_TO_VPN -> Unit
             }
         }
     }
@@ -1840,7 +1860,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             trustAllCerts = dataUtil.isTrustAllCerts,
             enableIpv6 = TunnelConfigPrefs.getIpRoutingMode(ctx) != IpRoutingMode.IPV4_ONLY,
             ovpnRawConfig = ovpnRaw,
-            proxyEnabled = isUpstreamProxyConfigured(),
+            proxyEnabled = isUpstreamProxyConfigured() || selectedProtocol == DashboardProtocol.PROXY_TO_VPN,
             proxyHost = EnginePrefs.getUpstreamProxyHost(ctx),
             proxyPort = EnginePrefs.getUpstreamProxyPort(ctx),
             proxyUser = EnginePrefs.getUpstreamProxyUser(ctx),
@@ -1852,42 +1872,20 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         val cfg = buildAltConfig(conn, port = 1701, useUdp = true)
         val chainWg = activeChainProfileOrNull()
         val label = if (chainWg != null) "L2TP/IPsec + WG" else "L2TP/IPsec"
-        val serverHost = conn.calculateHostName
-        val serverIp = conn.ip.orEmpty()
-        val countryLong = conn.countryLong.orEmpty()
-        val countryShort = conn.countryShort.orEmpty()
-        val pingText = conn.pingAsString.orEmpty()
-        val scoreText = conn.scoreAsString.orEmpty()
-        val operatorText = conn.operator.orEmpty()
-
         dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "l2tp")
         statusDetailMessage = if (chainWg != null) "Menghubungkan L2TP via WG (${chainWg.name})..." else "Menghubungkan L2TP/IPsec ke ${cfg.host}..."
-        AppLogger.info("L2TP", statusDetailMessage)
-        AltTunnelStateHub.markStarting(label, serverHost, serverIp, countryLong, countryShort, pingText, scoreText, operatorText)
+        AltTunnelStateHub.markStarting(label, conn.calculateHostName, conn.ip.orEmpty(), conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty())
         refreshHeroState()
-        AltTunnelVpnService.start(
-            ctx = requireContext(),
-            options = buildAltOptions(label, rules, defaultMtu = if (chainWg != null) 1220 else 1400)
-        ) { protector, log ->
-            AltTunnelStateHub.wrap(
-                label, serverHost, serverIp, countryLong, countryShort, pingText, scoreText, operatorText,
-                VpnEngineRouter.buildL2tpTunnel(cfg, log, protector, chainWgProfile = chainWg)
-            )
+        AltTunnelVpnService.start(requireContext(), buildAltOptions(label, rules, defaultMtu = if (chainWg != null) 1220 else 1400)) { protector, log ->
+            AltTunnelStateHub.wrap(label, conn.calculateHostName, conn.ip.orEmpty(), conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty(),
+                VpnEngineRouter.buildL2tpTunnel(cfg, log, protector, chainWgProfile = chainWg))
         }
     }
 
     private fun startWireGuardConnection() {
         val ctx = requireContext()
-        val entry = selectedWgServer ?: run {
-            showWireGuardListDialog()
-            return
-        }
-        val baseProfile = WgPublicListFetcher.loadFullProfile(ctx, entry)
-        if (baseProfile == null) {
-            resetConnectingState("Konfigurasi WireGuard tidak valid")
-            return
-        }
-
+        val entry = selectedWgServer ?: run { showWireGuardListDialog(); return }
+        val baseProfile = WgPublicListFetcher.loadFullProfile(ctx, entry) ?: run { resetConnectingState("Konfigurasi WireGuard tidak valid"); return }
         val cfMode = EnginePrefs.getCloudflareMode(ctx)
         val overrideStr = EnginePrefs.getWarpEndpointOverride(ctx).trim()
         val endpointOverride: InetSocketAddress? = if (overrideStr.isNotBlank() && overrideStr.contains(':')) {
@@ -1897,84 +1895,30 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 InetSocketAddress(hostPart, portPart)
             }.getOrNull()
         } else null
-
         val profile = if (cfMode == CloudflareMode.WARP_ANTI_FILTER && !baseProfile.hasNoise && !baseProfile.isAmnezia) {
-            baseProfile.copy(
-                noiseMode = "m4",
-                noiseCount = "4",
-                noiseSize = "40-100",
-                noiseDelay = "1-5"
-            )
-        } else {
-            baseProfile
-        }
-
+            baseProfile.copy(noiseMode = "m4", noiseCount = "4", noiseSize = "40-100", noiseDelay = "1-5")
+        } else baseProfile
         val err = profile.validate()
-        if (err != null) {
-            resetConnectingState(err)
-            return
-        }
+        if (err != null) { resetConnectingState(err); return }
 
-        val wgName = entry.name
         val wgEndpoint = overrideStr.ifBlank { profile.endpoint }
-        val wgSource = entry.source
-        val wgDns = profile.dns.ifEmpty { listOf("1.1.1.1", "1.0.0.1") }
-        val wgMtu = profile.effectiveMtu
-        val wgIpv6 = profile.hasIpv6Address
         val excluded = if (TunnelConfigPrefs.isAppFilterEnabled(ctx)) {
-            TunnelConfigPrefs.getActiveAppProfile(ctx)?.let { ap ->
-                if (ap.mode == FilterMode.BLACKLIST) ap.packages.toSet() else emptySet()
-            }.orEmpty()
+            TunnelConfigPrefs.getActiveAppProfile(ctx)?.let { ap -> if (ap.mode == FilterMode.BLACKLIST) ap.packages.toSet() else emptySet() }.orEmpty()
         } else emptySet()
 
         dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "wireguard")
         isConnecting = true
         statusDetailMessage = "Menghubungkan WireGuard (${cfMode.label}) ke $wgEndpoint..."
         syncWatchdog(true)
-        AltTunnelStateHub.markStarting(
-            engineLabel = "WireGuard",
-            serverHost = wgName,
-            serverIp = wgEndpoint,
-            countryLong = "WireGuard / WARP",
-            countryShort = "",
-            operatorText = wgSource
-        )
+        AltTunnelStateHub.markStarting("WireGuard", entry.name, wgEndpoint, "WireGuard / WARP", "", operatorText = entry.source)
         refreshHeroState()
-
-        connectTimeoutJob?.cancel()
-        connectTimeoutJob = viewLifecycleOwner.lifecycleScope.launch {
-            delay(25_000L)
-            if (isAdded && _binding != null && isConnecting && !isTunnelFullyConnected()) {
-                isConnecting = false
-                if (userWantsConnected && wasSessionConnected && EnginePrefs.isAutoRetryEnabled(requireContext())) {
-                    scheduleReconnectAfterDrop("Timeout reconnect WireGuard")
-                } else {
-                    userWantsConnected = false
-                    resetConnectingState("Timeout handshake WireGuard ke $wgEndpoint")
-                }
-            }
-        }
 
         AltTunnelVpnService.start(
             ctx = ctx,
-            options = AltTunnelOptions(
-                label = "WireGuard",
-                mtu = wgMtu,
-                dnsServers = wgDns,
-                excludedApps = excluded,
-                bypassLan = TunnelConfigPrefs.isBypassLanEnabled(ctx),
-                enableIpv6 = wgIpv6
-            )
+            options = AltTunnelOptions("WireGuard", profile.effectiveMtu, profile.dns.ifEmpty { listOf("1.1.1.1", "1.0.0.1") }, excluded, TunnelConfigPrefs.isBypassLanEnabled(ctx), profile.hasIpv6Address)
         ) { protector, log ->
-            AltTunnelStateHub.wrap(
-                engineLabel = "WireGuard",
-                serverHost = wgName,
-                serverIp = wgEndpoint,
-                countryLong = "WireGuard / WARP",
-                countryShort = "",
-                operatorText = wgSource,
-                tunnel = VpnEngineRouter.buildWireGuardTunnel(profile, log, protector, endpointOverride = endpointOverride)
-            )
+            AltTunnelStateHub.wrap("WireGuard", entry.name, wgEndpoint, "WireGuard / WARP", "", operatorText = entry.source,
+                tunnel = VpnEngineRouter.buildWireGuardTunnel(profile, log, protector, endpointOverride = endpointOverride))
         }
     }
 
@@ -1992,40 +1936,19 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 if (chainWg != null) append(" + WG")
                 if (proxyOn && !useUdp) append(" • UpProxy")
             }
-            val serverHost = conn.calculateHostName
-            val serverIp = conn.ip.orEmpty()
-            val countryLong = conn.countryLong.orEmpty()
-            val countryShort = conn.countryShort.orEmpty()
-            val pingText = conn.pingAsString.orEmpty()
-            val scoreText = conn.scoreAsString.orEmpty()
-            val operatorText = conn.operator.orEmpty()
-
             dataUtil.setBooleanSetting(DataUtil.LAST_CONNECT_USE_UDP, useUdp)
             dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "openvpn_alt")
-            statusDetailMessage = if (proxyOn && !useUdp) {
-                "$engineLabel: menghubungkan via proxy ${cfg.proxyHost}:${cfg.proxyPort}..."
-            } else {
-                "$engineLabel: menghubungkan ke ${cfg.host}:$port..."
-            }
-            AltTunnelStateHub.markStarting(engineLabel, serverHost, serverIp, countryLong, countryShort, pingText, scoreText, operatorText)
+            statusDetailMessage = if (proxyOn && !useUdp) "$engineLabel: menghubungkan via proxy ${cfg.proxyHost}:${cfg.proxyPort}..." else "$engineLabel: menghubungkan ke ${cfg.host}:$port..."
+            AltTunnelStateHub.markStarting(engineLabel, conn.calculateHostName, conn.ip.orEmpty(), conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty())
             refreshHeroState()
-            AltTunnelVpnService.start(
-                ctx = requireContext(),
-                options = buildAltOptions(engineLabel, rules, defaultMtu = if (chainWg != null) 1220 else 1400)
-            ) { protector, log ->
-                AltTunnelStateHub.wrap(
-                    engineLabel, serverHost, serverIp, countryLong, countryShort, pingText, scoreText, operatorText,
-                    VpnEngineRouter.buildAltOpenVpnTunnel(cfg, log, protector, chainWgProfile = chainWg)
-                )
+            AltTunnelVpnService.start(requireContext(), buildAltOptions(engineLabel, rules, defaultMtu = if (chainWg != null) 1220 else 1400)) { protector, log ->
+                AltTunnelStateHub.wrap(engineLabel, conn.calculateHostName, conn.ip.orEmpty(), conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty(),
+                    VpnEngineRouter.buildAltOpenVpnTunnel(cfg, log, protector, chainWgProfile = chainWg))
             }
             return
         }
 
-        if (raw.isNullOrBlank()) {
-            resetConnectingState("Profil OpenVPN tidak tersedia")
-            return
-        }
-
+        if (raw.isNullOrBlank()) { resetConnectingState("Profil OpenVPN tidak tersedia"); return }
         if (chainWg != null) {
             val ctx = requireContext()
             val logger = createEngineLogger("WG-Chain")
@@ -2041,51 +1964,27 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     }
                 }
                 if (!isAdded || _binding == null) return@launch
-                rewrittenRes.onSuccess { chainedOvpn ->
-                    isNativeOvpnChained = true
-                    launchNativeOpenVpn(conn, chainedOvpn, useUdp, rules, isChained = true)
-                }.onFailure { err ->
-                    isNativeOvpnChained = false
-                    resetConnectingState("Gagal WG-Chain OpenVPN: ${err.message}")
-                }
+                rewrittenRes.onSuccess { chainedOvpn -> isNativeOvpnChained = true; launchNativeOpenVpn(conn, chainedOvpn, useUdp, rules, isChained = true) }
+                    .onFailure { err -> isNativeOvpnChained = false; resetConnectingState("Gagal WG-Chain OpenVPN: ${err.message}") }
             }
             return
         }
-
         isNativeOvpnChained = false
         launchNativeOpenVpn(conn, raw, useUdp, rules, isChained = false)
     }
 
-    private fun launchNativeOpenVpn(
-        conn: VPNGateConnection,
-        ovpnText: String,
-        useUdp: Boolean,
-        rules: ResolvedTunnelRules,
-        isChained: Boolean
-    ) {
+    private fun launchNativeOpenVpn(conn: VPNGateConnection, ovpnText: String, useUdp: Boolean, rules: ResolvedTunnelRules, isChained: Boolean) {
         val ctx = requireContext()
         val proxyOn = !useUdp && !isChained && isUpstreamProxyConfigured()
         val effectiveOvpn = if (proxyOn) {
-            val pHost = EnginePrefs.getUpstreamProxyHost(ctx).trim()
-            val pPort = EnginePrefs.getUpstreamProxyPort(ctx)
-            val pUser = EnginePrefs.getUpstreamProxyUser(ctx)
-            val pPass = EnginePrefs.getUpstreamProxyPass(ctx)
-            AppLogger.info("OpenVPN-Proxy", "Menerapkan HTTP Proxy $pHost:$pPort pada OpenVPN Native TCP")
-            injectHttpProxyIntoOvpn(ovpnText, pHost, pPort, pUser, pPass)
-        } else {
-            if (useUdp && isUpstreamProxyConfigured()) {
-                AppLogger.warn("OpenVPN-Proxy", "OpenVPN UDP tidak mendukung HTTP proxy — menghubungkan langsung")
-            }
-            ovpnText
-        }
+            injectHttpProxyIntoOvpn(ovpnText, EnginePrefs.getUpstreamProxyHost(ctx).trim(), EnginePrefs.getUpstreamProxyPort(ctx), EnginePrefs.getUpstreamProxyUser(ctx), EnginePrefs.getUpstreamProxyPass(ctx))
+        } else ovpnText
 
         try {
             val cp = ConfigParser()
             cp.parseConfig(InputStreamReader(ByteArrayInputStream(effectiveOvpn.toByteArray())))
             val profile = cp.convertProfile().apply {
-                mName = conn.getName(useUdp) +
-                    (if (isChained) " + WG" else "") +
-                    (if (proxyOn) " (Proxy)" else "")
+                mName = conn.getName(useUdp) + (if (isChained) " + WG" else "") + (if (proxyOn) " (Proxy)" else "")
                 mCompatMode = App.VPN_PROFILE_COMPAT_MODE_24X
             }
             TunnelConfigApplicator.applyToOpenVpn(ctx, profile, rules, excludeAppsManager)
@@ -2094,42 +1993,26 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
             dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "openvpn")
             statusDetailMessage = "Memulai OpenVPN Native (${if (useUdp) "UDP" else "TCP"})${if (isChained) " + WG" else ""}${if (proxyOn) " via Proxy" else ""}..."
             VPNLaunchHelper.startOpenVpn(profile, ctx.applicationContext, null, false)
-            AppLogger.info("OpenVPN", statusDetailMessage)
         } catch (e: Exception) {
-            if (isChained) {
-                WireGuardChainManager.stopActiveNativeRelay()
-                isNativeOvpnChained = false
-            }
-            AppLogger.error("OpenVPN", "Gagal memulai OpenVPN: ${e.message}")
+            if (isChained) { WireGuardChainManager.stopActiveNativeRelay(); isNativeOvpnChained = false }
             resetConnectingState("Gagal OpenVPN: ${e.message}")
         }
     }
 
     private fun startSoftEtherConnection(conn: VPNGateConnection, useTcp: Boolean, rules: ResolvedTunnelRules) {
-        if (activeChainProfileOrNull() != null) {
-            Toast.makeText(
-                requireContext(),
-                "SoftEther berjalan direct. Untuk Wrap via WireGuard gunakan OpenVPN, MS-SSTP, atau L2TP/IPsec.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
         val useDomain = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
         val serverHost = if (useDomain) conn.calculateHostName else conn.ip.orEmpty().ifBlank { conn.calculateHostName }
         val effectiveSeTcp = if (conn.seTcpPort > 0) conn.seTcpPort else 443
         val effectiveSeUdp = if (conn.seUdpPort > 0) conn.seUdpPort else 443
-        val serverPort = if (useTcp) effectiveSeTcp else effectiveSeUdp
-
         val config = ConnectionConfig(
-            serverHost = serverHost, serverPort = serverPort, username = "vpn", password = "vpn",
-            virtualHub = "vpngate", sessionName = conn.getName(!useTcp, true),
-            localAddress = "10.21.0.2", prefixLength = 19,
-            dnsServer = rules.primaryDnsV4, secondaryDnsServer = rules.secondaryDnsV4,
+            serverHost = serverHost, serverPort = if (useTcp) effectiveSeTcp else effectiveSeUdp,
+            username = "vpn", password = "vpn", virtualHub = "vpngate", sessionName = conn.getName(!useTcp, true),
+            localAddress = "10.21.0.2", prefixLength = 19, dnsServer = rules.primaryDnsV4, secondaryDnsServer = rules.secondaryDnsV4,
             routes = TunnelConfigApplicator.buildSoftEtherRoutes(rules), mtu = rules.mtuValue,
             excludedApps = TunnelConfigApplicator.buildSoftEtherExcludedApps(requireContext(), rules),
             isMetered = false, useTcp = useTcp, udpPort = effectiveSeUdp, udpOnly = conn.isUdpOnly,
             clientProductName = "VPNGATEr", clientVersion = BuildConfig.VERSION_NAME, clientBuild = BuildConfig.VERSION_CODE
         )
-
         SoftEtherVpnService.notificationTargetActivity = DetailActivity::class.java
         val intent = Intent(requireContext(), SoftEtherVpnService::class.java).apply {
             action = SoftEtherVpnService.ACTION_CONNECT
@@ -2145,11 +2028,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     private fun startSstpConnection(conn: VPNGateConnection, rules: ResolvedTunnelRules) {
         val chainWg = activeChainProfileOrNull()
         val proxyOn = isUpstreamProxyConfigured()
-        val chosenSstp = if (chainWg != null) {
-            SstpEngineType.ALT_PURE_KOTLIN
-        } else {
-            VpnEngineRouter.activeSstpChoice(requireContext())
-        }
+        val chosenSstp = if (chainWg != null) SstpEngineType.ALT_PURE_KOTLIN else VpnEngineRouter.activeSstpChoice(requireContext())
 
         if (chosenSstp == SstpEngineType.ALT_PURE_KOTLIN) {
             val sstpPort = if (conn.seTcpPort > 0) conn.seTcpPort else 443
@@ -2159,41 +2038,20 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 if (chainWg != null) append(" + WG")
                 if (proxyOn) append(" • UpProxy")
             }
-            val serverHost = conn.calculateHostName
-            val serverIp = conn.ip.orEmpty()
-            val countryLong = conn.countryLong.orEmpty()
-            val countryShort = conn.countryShort.orEmpty()
-            val pingText = conn.pingAsString.orEmpty()
-            val scoreText = conn.scoreAsString.orEmpty()
-            val operatorText = conn.operator.orEmpty()
-
             dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "sstp_alt")
-            statusDetailMessage = if (proxyOn) {
-                "$label: menghubungkan via proxy ${cfg.proxyHost}:${cfg.proxyPort}..."
-            } else {
-                "$label: menghubungkan ke ${cfg.host}:$sstpPort..."
-            }
-            AltTunnelStateHub.markStarting(label, serverHost, serverIp, countryLong, countryShort, pingText, scoreText, operatorText)
+            statusDetailMessage = if (proxyOn) "$label: menghubungkan via proxy ${cfg.proxyHost}:${cfg.proxyPort}..." else "$label: menghubungkan ke ${cfg.host}:$sstpPort..."
+            AltTunnelStateHub.markStarting(label, conn.calculateHostName, conn.ip.orEmpty(), conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty())
             refreshHeroState()
-            AltTunnelVpnService.start(
-                ctx = requireContext(),
-                options = buildAltOptions(label, rules, defaultMtu = if (chainWg != null) 1220 else 1400)
-            ) { protector, log ->
-                AltTunnelStateHub.wrap(
-                    label, serverHost, serverIp, countryLong, countryShort, pingText, scoreText, operatorText,
-                    VpnEngineRouter.buildSstpTunnel(cfg, log, protector, chainWgProfile = chainWg)
-                )
+            AltTunnelVpnService.start(requireContext(), buildAltOptions(label, rules, defaultMtu = if (chainWg != null) 1220 else 1400)) { protector, log ->
+                AltTunnelStateHub.wrap(label, conn.calculateHostName, conn.ip.orEmpty(), conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty(),
+                    VpnEngineRouter.buildSstpTunnel(cfg, log, protector, chainWgProfile = chainWg))
             }
             return
         }
 
-        if (proxyOn) {
-            AppLogger.warn("MS-SSTP", "kittoku.osc tidak mendukung HTTP CONNECT proxy langsung — gunakan SSTP-Alt jika butuh upstream proxy")
-        }
         val useDomain = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
         val targetHost = if (useDomain) conn.calculateHostName else conn.ip.orEmpty().ifBlank { conn.calculateHostName }
-        val sstpPort = if (conn.seTcpPort > 0) conn.seTcpPort else 443
-        TunnelConfigApplicator.applyToSstpPrefs(requireContext(), prefs, targetHost, conn.countryShort.orEmpty(), conn.getName(false), sstpPort, rules)
+        TunnelConfigApplicator.applyToSstpPrefs(requireContext(), prefs, targetHost, conn.countryShort.orEmpty(), conn.getName(false), if (conn.seTcpPort > 0) conn.seTcpPort else 443, rules)
         SstpVpnService.notificationTargetActivity = DetailActivity::class.java
         SstpVpnService.mDisplaySpeed = dataUtil.getBooleanSetting(DataUtil.SETTING_NOTIFY_SPEED, true)
         val intent = Intent(requireContext().applicationContext, SstpVpnService::class.java).apply { action = DetailActivity.ACTION_VPN_CONNECT }
@@ -2212,29 +2070,15 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
     }
 
     private fun disconnectAllVpns() {
-        userWantsConnected = false
-        wasSessionConnected = false
-        isNativeOvpnChained = false
-        foregroundRetryAttempt = 0
-        autoRetryJob?.cancel()
-        connectTimeoutJob?.cancel()
+        userWantsConnected = false; wasSessionConnected = false; isNativeOvpnChained = false
+        foregroundRetryAttempt = 0; autoRetryJob?.cancel(); connectTimeoutJob?.cancel()
         isConnecting = false
         isOpenVpnConnected = false; isSoftEtherConnected = false; isSstpConnected = false
         isL2tpConnected = false; isWgConnected = false; isAltConnected = false
-        isLocalProxyRunning = false
-        localProxyEndpoint = ""
-        localProxyServer?.let { server ->
-            localProxyServer = null
-            runCatching { server.stop() }
-        }
-        localNetStack?.let { stack ->
-            localNetStack = null
-            runCatching { stack.close() }
-        }
-        localProxyTunnel?.let { tunnel ->
-            localProxyTunnel = null
-            runCatching { tunnel.disconnect() }
-        }
+        isLocalProxyRunning = false; localProxyEndpoint = ""
+        localProxyServer?.let { localProxyServer = null; runCatching { it.stop() } }
+        localNetStack?.let { localNetStack = null; runCatching { it.close() } }
+        localProxyTunnel?.let { localProxyTunnel = null; runCatching { it.disconnect() } }
         syncWatchdog(false)
         statusDetailMessage = "Memutuskan koneksi..."
         WireGuardChainManager.stopActiveNativeRelay()
@@ -2246,10 +2090,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         try { requireContext().startService(Intent(requireContext(), SoftEtherVpnService::class.java).apply { action = SoftEtherVpnService.ACTION_DISCONNECT }) } catch (_: Exception) {}
         try { requireContext().startService(Intent(requireContext(), SstpVpnService::class.java).apply { action = DetailActivity.ACTION_VPN_DISCONNECT }) } catch (_: Exception) {}
         Handler(Looper.getMainLooper()).postDelayed({
-            if (!userWantsConnected) {
-                statusDetailMessage = "Siap terhubung"
-                refreshHeroState()
-            }
+            if (!userWantsConnected) { statusDetailMessage = "Siap terhubung"; refreshHeroState() }
         }, 600)
     }
 
@@ -2265,8 +2106,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                         val useUdp = dataUtil.getBooleanSetting(DataUtil.LAST_CONNECT_USE_UDP, false)
                         statusDetailMessage = "Terhubung melalui ${if (useUdp) "OpenVPN UDP" else "OpenVPN TCP"}${if (isNativeOvpnChained) " + WG" else ""}"
                     } else {
-                        isConnecting = true; isOpenVpnConnected = false
-                        statusDetailMessage = "Menunggu tunnel OpenVPN terbentuk..."
+                        isConnecting = true; isOpenVpnConnected = false; statusDetailMessage = "Menunggu tunnel OpenVPN terbentuk..."
                     }
                 }
                 ConnectionStatus.LEVEL_CONNECTING_SERVER_REPLIED,
@@ -2285,16 +2125,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     }
                     connectTimeoutJob?.cancel(); isConnecting = false; isOpenVpnConnected = false
                     if (isNativeOvpnChained && (!userWantsConnected || level == ConnectionStatus.LEVEL_AUTH_FAILED)) {
-                        WireGuardChainManager.stopActiveNativeRelay()
-                        isNativeOvpnChained = false
+                        WireGuardChainManager.stopActiveNativeRelay(); isNativeOvpnChained = false
                     }
                     if (!isSoftEtherConnected && !isSstpConnected && !isL2tpConnected && !isWgConnected && !isAltConnected && !isLocalProxyRunning) {
-                        if (userWantsConnected && wasSessionConnected) {
-                            scheduleReconnectAfterDrop(readableMsg ?: "OpenVPN terputus")
-                        } else {
-                            syncWatchdog(false)
-                            statusDetailMessage = readableMsg ?: "Siap terhubung"
-                        }
+                        if (userWantsConnected && wasSessionConnected) scheduleReconnectAfterDrop(readableMsg ?: "OpenVPN terputus")
+                        else { syncWatchdog(false); statusDetailMessage = readableMsg ?: "Siap terhubung" }
                     }
                 }
                 else -> if (!readableMsg.isNullOrBlank() && isConnecting) statusDetailMessage = readableMsg
@@ -2319,12 +2154,9 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                     else if (caps == null) it.remove()
                 }
             }
-            val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
-            if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return true
-            val allNets = try { cm.allNetworks } catch (_: Exception) { emptyArray() }
-            for (net in allNets) {
-                val caps = try { cm.getNetworkCapabilities(net) } catch (_: Exception) { null }
-                if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return true
+            if (cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return true
+            for (net in try { cm.allNetworks } catch (_: Exception) { emptyArray() }) {
+                if (try { cm.getNetworkCapabilities(net) } catch (_: Exception) { null }?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return true
             }
             if (allowTunFallback) hasActiveTunOrPppInterface() else false
         } catch (_: Exception) {
@@ -2348,7 +2180,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         }
     }
 
-    // Hanya bernilai true jika salah satu engine MILIK APLIKASI INI aktif
     private fun isTunnelFullyConnected(): Boolean {
         if (isLocalProxyRunning) return true
         val ovpnRawActive = try { VpnStatus.isVPNActive() } catch (_: Exception) { false }
@@ -2382,7 +2213,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
         isOpenVpnConnected = ovpnRawActive && sysVpn
         isSstpConnected = sstpRawActive && sysVpn
 
-        // Jangan gunakan bare sysVpn agar VPN dari aplikasi lain tidak dianggap milik aplikasi ini
         val connected = isLocalProxyRunning || isOpenVpnConnected || isSstpConnected || isSoftEtherConnected || altEngineConnected
         val awaitingTunnel = !connected && (isConnecting || ovpnRawActive || sstpRawActive || altSnap.isConnecting || autoRetryJob?.isActive == true)
         val isExternalVpnActive = sysVpn && !connected && !awaitingTunnel
@@ -2440,11 +2270,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener {
                 b.viewStatusDot.background = dotDrawable
                 b.txtDashboardStatus.text = if (isExternalVpnActive) "Status: VPN Lain Aktif" else "Status: Disconnected"
                 b.txtDashboardStatus.setTextColor(Color.parseColor(if (isExternalVpnActive) "#FBBF24" else "#E2E8F0"))
-                b.txtDashboardStatusDetail.text = if (isExternalVpnActive) {
-                    "VPN aplikasi lain aktif • ketuk untuk ambil alih"
-                } else {
-                    statusDetailMessage
-                }
+                b.txtDashboardStatusDetail.text = if (isExternalVpnActive) "VPN aplikasi lain aktif • ketuk untuk ambil alih" else statusDetailMessage
                 b.txtDashboardStatusDetail.setTextColor(Color.parseColor(if (isExternalVpnActive) "#FCD34D" else "#94A3B8"))
                 b.heroRingOuter.setBackgroundResource(R.drawable.bg_hero_ring)
                 b.txtHeroAction.text = "TAP TO CONNECT"

@@ -2,6 +2,9 @@ package com.vpngater.app.engine
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 enum class OpenVpnEngineType(val label: String) {
     ICS_NATIVE("Native (ics-openvpn)"),
@@ -41,6 +44,7 @@ object EnginePrefs {
     private const val KEY_PROXY_PASS = "proxy_pass"
 
     private const val KEY_UPSTREAM_PROXY_ENABLED = "upstream_proxy_enabled"
+    private const val KEY_UPSTREAM_PROXY_PROTOCOL = "upstream_proxy_protocol"
     private const val KEY_UPSTREAM_PROXY_HOST = "upstream_proxy_host"
     private const val KEY_UPSTREAM_PROXY_PORT = "upstream_proxy_port"
     private const val KEY_UPSTREAM_PROXY_USER = "upstream_proxy_user"
@@ -52,8 +56,18 @@ object EnginePrefs {
     private const val KEY_AUTO_RETRY_MAX = "auto_retry_max"
     private const val KEY_AUTO_RETRY_BASE_MS = "auto_retry_base_ms"
 
+    private val _proxyModeFlow = MutableStateFlow(false)
+    val proxyModeFlow: StateFlow<Boolean> = _proxyModeFlow.asStateFlow()
+
+    private var flowInitialized = false
+
     private fun p(ctx: Context): SharedPreferences =
-        ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).also {
+            if (!flowInitialized) {
+                flowInitialized = true
+                _proxyModeFlow.value = it.getBoolean(KEY_PROXY_ENABLED, false)
+            }
+        }
 
     fun getOpenVpnEngine(ctx: Context): OpenVpnEngineType =
         OpenVpnEngineType.entries.firstOrNull { it.name == p(ctx).getString(KEY_OVPN_ENGINE, null) }
@@ -100,8 +114,11 @@ object EnginePrefs {
     }
 
     fun isProxyModeEnabled(ctx: Context): Boolean = p(ctx).getBoolean(KEY_PROXY_ENABLED, false)
-    fun setProxyModeEnabled(ctx: Context, enabled: Boolean) =
+
+    fun setProxyModeEnabled(ctx: Context, enabled: Boolean) {
         p(ctx).edit().putBoolean(KEY_PROXY_ENABLED, enabled).apply()
+        _proxyModeFlow.value = enabled
+    }
 
     fun getProxyPort(ctx: Context): Int = p(ctx).getInt(KEY_PROXY_PORT, 10808).coerceIn(1024, 65535)
     fun setProxyPort(ctx: Context, port: Int) =
@@ -127,14 +144,25 @@ object EnginePrefs {
     }
 
     fun isUpstreamProxyEnabled(ctx: Context): Boolean = p(ctx).getBoolean(KEY_UPSTREAM_PROXY_ENABLED, false)
+    fun getUpstreamProxyProtocol(ctx: Context): String =
+        p(ctx).getString(KEY_UPSTREAM_PROXY_PROTOCOL, "http").orEmpty().ifBlank { "http" }
     fun getUpstreamProxyHost(ctx: Context): String = p(ctx).getString(KEY_UPSTREAM_PROXY_HOST, "").orEmpty()
     fun getUpstreamProxyPort(ctx: Context): Int = p(ctx).getInt(KEY_UPSTREAM_PROXY_PORT, 8080)
     fun getUpstreamProxyUser(ctx: Context): String = p(ctx).getString(KEY_UPSTREAM_PROXY_USER, "").orEmpty()
     fun getUpstreamProxyPass(ctx: Context): String = p(ctx).getString(KEY_UPSTREAM_PROXY_PASS, "").orEmpty()
 
-    fun setUpstreamProxy(ctx: Context, enabled: Boolean, host: String, port: Int, user: String, pass: String) {
+    fun setUpstreamProxy(
+        ctx: Context,
+        enabled: Boolean,
+        host: String,
+        port: Int,
+        user: String,
+        pass: String,
+        protocol: String = getUpstreamProxyProtocol(ctx)
+    ) {
         p(ctx).edit()
             .putBoolean(KEY_UPSTREAM_PROXY_ENABLED, enabled)
+            .putString(KEY_UPSTREAM_PROXY_PROTOCOL, protocol.lowercase().ifBlank { "http" })
             .putString(KEY_UPSTREAM_PROXY_HOST, host.trim())
             .putInt(KEY_UPSTREAM_PROXY_PORT, port.coerceIn(1, 65535))
             .putString(KEY_UPSTREAM_PROXY_USER, user)

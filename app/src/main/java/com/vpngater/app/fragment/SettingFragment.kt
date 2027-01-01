@@ -31,6 +31,7 @@ import com.vpngater.app.engine.CloudflareMode
 import com.vpngater.app.engine.DualEnginePresetManager
 import com.vpngater.app.engine.EnginePrefs
 import com.vpngater.app.engine.EnginePreset
+import com.vpngater.app.engine.FreeProxyRepository
 import com.vpngater.app.engine.OpenVpnEngineType
 import com.vpngater.app.engine.SstpEngineType
 import com.vpngater.app.engine.TunnelWatchdogService
@@ -276,6 +277,18 @@ class SettingFragment : Fragment() {
             val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return@setOnClickListener
             cm.setPrimaryClip(ClipData.newPlainText("VPNGATEr Proxy", addr))
             Toast.makeText(ctx, getString(R.string.set_toast_proxy_copied), Toast.LENGTH_SHORT).show()
+        }
+
+        // Daftar Proxy Siap Pakai (Proxifly)
+        binding.btnPickUpstreamProxyList.setOnClickListener {
+            FreeProxyRepository.showProxyListDialog(requireContext(), viewLifecycleOwner.lifecycleScope) { picked ->
+                refreshUiValues()
+                Toast.makeText(
+                    requireContext(),
+                    "Proxy dipilih: ${picked.protocol.uppercase()} ${picked.ip}:${picked.port} (${picked.country})",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
 
         // Upstream HTTP Proxy inline
