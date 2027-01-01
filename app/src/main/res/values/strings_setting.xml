@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_title">Settings</string>
+    <string name="set_subtitle">Manage connection mode, proxies, engines, filtering, DoH, MTU, and mirrors</string>
+
+    <!-- Language -->
+    <string name="set_sec_language">LANGUAGE</string>
+    <string name="set_lang_system">System</string>
+    <string name="set_lang_en">English</string>
+    <string name="set_lang_id">Indonesia</string>
+    <string name="set_lang_desc_system">Follows your device language automatically.</string>
+    <string name="set_lang_desc_en">Display the app in English.</string>
+    <string name="set_lang_desc_id">Tampilkan aplikasi dalam Bahasa Indonesia.</string>
+
+    <!-- Connection Mode -->
+    <string name="set_sec_connection_mode">CONNECTION MODE</string>
+    <string name="set_mode_vpn">VPN</string>
+    <string name="set_mode_proxy">Proxy</string>
+    <string name="set_mode_vpn_desc">All traffic (or the apps you choose below) goes through the tunnel. Needs Android VPN permission.</string>
+    <string name="set_mode_proxy_desc">No VPN is created. Apps that support a proxy (browsers, Telegram, …) can use:\nSOCKS5  %1$s:%2$d\nHTTP  %1$s:%2$d (CONNECT + plain)</string>
+    <string name="set_local_proxy_port_label">LOCAL PROXY PORT (SOCKS5 + HTTP)</string>
+    <string name="set_share_lan_title">Share on local network</string>
+    <string name="set_share_lan_desc">Listen on 0.0.0.0 so other devices on your Wi-Fi can use it</string>
+    <string name="set_copy_proxy_address">Copy proxy address</string>
+    <string name="set_toast_proxy_copied">Proxy address copied</string>
+
+    <!-- HTTP Proxy (Upstream) -->
+    <string name="set_sec_http_proxy">HTTP PROXY</string>
+    <string name="set_use_http_proxy_title">Use HTTP proxy</string>
+    <string name="set_use_http_proxy_desc">Tunnel through an HTTP CONNECT proxy\n• SSTP • OpenVPN-TCP • Alt Engines – not L2TP / OpenVPN-UDP</string>
+    <string name="set_proxy_host_label">HOST</string>
+    <string name="set_proxy_host_hint">proxy.example.com</string>
+    <string name="set_proxy_port_label">PORT</string>
+    <string name="set_proxy_port_hint">8080</string>
+    <string name="set_proxy_user_label">USERNAME</string>
+    <string name="set_proxy_pass_label">PASSWORD</string>
+    <string name="set_optional">Optional</string>
+    <string name="set_use_for_discover_title">Use for Discover</string>
+    <string name="set_use_for_discover_desc">Fetch VPN Gate server list through the proxy too</string>
+
+    <!-- Protocol Engines & Cloudflare -->
+    <string name="set_sec_engine">PROTOCOL ENGINE &amp; CLOUDFLARE</string>
+    <string name="set_btn_preset">Apply Preset</string>
+    <string name="set_engine_ovpn">OpenVPN Engine</string>
+    <string name="set_engine_sstp">MS-SSTP Engine</string>
+    <string name="set_engine_l2tp">L2TP / IPsec Engine</string>
+    <string name="set_engine_l2tp_fixed">Built-in L2TP/IPsec (Pure Kotlin)</string>
+    <string name="set_engine_native">Native</string>
+    <string name="set_engine_alt">Pure Kotlin</string>
+    <string name="set_cf_mode_title">Cloudflare / WireGuard Mode</string>
+    <string name="set_warp_ep_label">WARP ENDPOINT OVERRIDE</string>
+    <string name="set_warp_ep_hint">Auto (e.g. 162.159.192.1:2408)</string>
+    <string name="set_reset">Reset</string>
+    <string name="set_run_bg_title">Run on background</string>
+    <string name="set_run_bg_desc">Keep tunnel watchdog active when minimized</string>
+    <string name="set_auto_retry_title">Auto-retry on disconnect</string>
+    <string name="set_auto_retry_desc">Automatically reconnect if the tunnel drops</string>
+    <string name="set_dialog_preset_title">Select Dual Engine Preset</string>
+    <string name="set_toast_preset_applied">Active preset: %1$s</string>
+
+    <!-- App Filtering -->
+    <string name="set_sec_app_filter">APP FILTERING PROFILES</string>
+    <string name="set_app_filter_title">Manage App Profiles</string>
+    <string name="set_app_filter_desc">Blacklist = selected apps bypass VPN • Whitelist = only selected apps use VPN</string>
+    <string name="set_btn_new_profile">+ New Profile</string>
+    <string name="set_btn_edit">Edit</string>
+    <string name="set_profile_apps_count">%1$d apps</string>
+    <string name="set_profile_active_badge"> • Active on Dashboard</string>
+    <string name="set_toast_profile_active">Active profile: %1$s</string>
+    <string name="set_toast_profile_created">Profile \'%1$s\' created</string>
+
+    <!-- Host Filtering -->
+    <string name="set_sec_host_filter">DIRECT (BYPASS) &amp; IP / HOST LIST</string>
+    <string name="set_host_filter_title">Manage IP / Host Profiles</string>
+    <string name="set_host_filter_desc">Supports IPv4, CIDR, IPv6, and domain hostnames (auto-resolved via DoH)</string>
+    <string name="set_profile_hosts_count">%1$d IP/Host</string>
+
+    <!-- Network (DoH & MTU) -->
+    <string name="set_sec_network">NETWORK (DoH &amp; MTU)</string>
+    <string name="set_doh_title">DNS over HTTPS (DoH) Server</string>
+    <string name="set_mtu_title">Custom MTU Value</string>
+    <string name="set_btn_change">Change</string>
+    <string name="set_btn_set">Set</string>
+
+    <!-- API & Mirror -->
+    <string name="set_sec_mirror">API SOURCE &amp; MIRRORS</string>
+    <string name="set_mirror_source_title">Server List Source</string>
+    <string name="set_mirror_official">Official</string>
+    <string name="set_mirror_custom_label">Custom API</string>
+    <string name="set_mirror_index_title">Mirror Index (GitHub JSON)</string>
+    <string name="set_mirror_refresh">Refresh</string>
+    <string name="set_mirror_cached_count">%1$d sources stored locally</string>
+    <string name="set_mirror_fetching">Downloading mirror index from GitHub…</string>
+    <string name="set_mirror_empty">Index is empty or invalid JSON format</string>
+    <string name="set_mirror_failed">Failed: %1$s</string>
+    <string name="set_mirror_loaded_toast">Loaded %1$d mirrors</string>
+    <string name="set_custom_api_title">Use Custom API Link</string>
+    <string name="set_custom_api_empty">Not set (tap to enter URL)</string>
+    <string name="set_include_udp_title">Include UDP Servers</string>
+    <string name="set_dialog_mirror_title">Select Server List Source</string>
+    <string name="set_dialog_url_index_title">Mirror Index URL (GitHub JSON)</string>
+    <string name="set_dialog_url_custom_title">Custom API Link (CSV / JSON)</string>
+    <string name="set_save">Save</string>
+    <string name="set_cancel">Cancel</string>
+    <string name="set_close">Close</string>
+    <string name="set_invalid_url">URL must start with http:// or https://</string>
+
+    <!-- Connection & Security -->
+    <string name="set_sec_security">CONNECTION &amp; SECURITY</string>
+    <string name="set_trust_certs_title">Trust All VPNGate Certificates</string>
+    <string name="set_trust_certs_desc">Skip self-signed CA validation for MS-SSTP &amp; SoftEther</string>
+    <string name="set_use_domain_title">Use .opengw.net Domain</string>
+
+    <!-- Notification & Cache -->
+    <string name="set_sec_misc">NOTIFICATION &amp; CACHE</string>
+    <string name="set_notify_speed_title">Speed in Notification</string>
+    <string name="set_cache_title">Server List Cache</string>
+    <string name="set_cache_default">Clear local cache and fetch latest data</string>
+    <string name="set_cache_count">%1$d servers stored in local database</string>
+    <string name="set_btn_clear">Clear</string>
+    <string name="set_toast_cache_cleared">Cache cleared, reloading servers…</string>
+</resources>

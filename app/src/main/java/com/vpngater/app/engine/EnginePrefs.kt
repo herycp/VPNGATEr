@@ -45,6 +45,7 @@ object EnginePrefs {
     private const val KEY_UPSTREAM_PROXY_PORT = "upstream_proxy_port"
     private const val KEY_UPSTREAM_PROXY_USER = "upstream_proxy_user"
     private const val KEY_UPSTREAM_PROXY_PASS = "upstream_proxy_pass"
+    private const val KEY_UPSTREAM_PROXY_DISCOVER = "upstream_proxy_for_discover"
 
     private const val KEY_RUN_BACKGROUND = "run_on_background"
     private const val KEY_AUTO_RETRY = "auto_retry_enabled"
@@ -70,7 +71,6 @@ object EnginePrefs {
         p(ctx).edit().putString(KEY_SSTP_ENGINE, type.name).apply()
     }
 
-    // L2TP selalu menggunakan engine bawaan Pure Kotlin tanpa panduan manual
     fun getL2tpEngine(ctx: Context): L2tpEngineType = L2tpEngineType.BUILTIN_IPSEC
 
     fun setL2tpEngine(ctx: Context, type: L2tpEngineType) {
@@ -141,6 +141,12 @@ object EnginePrefs {
             .putString(KEY_UPSTREAM_PROXY_PASS, pass)
             .apply()
     }
+
+    fun isUpstreamProxyForDiscover(ctx: Context): Boolean =
+        p(ctx).getBoolean(KEY_UPSTREAM_PROXY_DISCOVER, false)
+
+    fun setUpstreamProxyForDiscover(ctx: Context, enabled: Boolean) =
+        p(ctx).edit().putBoolean(KEY_UPSTREAM_PROXY_DISCOVER, enabled).apply()
 
     fun isRunOnBackground(ctx: Context): Boolean = p(ctx).getBoolean(KEY_RUN_BACKGROUND, true)
     fun setRunOnBackground(ctx: Context, enabled: Boolean) =

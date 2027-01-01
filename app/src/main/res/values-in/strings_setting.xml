@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_title">Pengaturan</string>
+    <string name="set_subtitle">Kelola mode koneksi, proxy, engine, filtering, DoH, MTU, dan mirror</string>
+
+    <!-- Language -->
+    <string name="set_sec_language">BAHASA</string>
+    <string name="set_lang_system">Sistem</string>
+    <string name="set_lang_en">English</string>
+    <string name="set_lang_id">Indonesia</string>
+    <string name="set_lang_desc_system">Mengikuti bahasa perangkat secara otomatis.</string>
+    <string name="set_lang_desc_en">Display the app in English.</string>
+    <string name="set_lang_desc_id">Tampilkan aplikasi dalam Bahasa Indonesia.</string>
+
+    <!-- Connection Mode -->
+    <string name="set_sec_connection_mode">MODE KONEKSI</string>
+    <string name="set_mode_vpn">VPN</string>
+    <string name="set_mode_proxy">Proxy</string>
+    <string name="set_mode_vpn_desc">Semua trafik (atau aplikasi pilihan di bawah) melewati tunnel. Membutuhkan izin VPN Android.</string>
+    <string name="set_mode_proxy_desc">Tidak ada VPN yang dibuat. Aplikasi yang mendukung proxy (browser, Telegram, …) bisa memakai:\nSOCKS5  %1$s:%2$d\nHTTP  %1$s:%2$d (CONNECT + plain)</string>
+    <string name="set_local_proxy_port_label">PORT PROXY LOKAL (SOCKS5 + HTTP)</string>
+    <string name="set_share_lan_title">Bagikan ke jaringan lokal</string>
+    <string name="set_share_lan_desc">Dengarkan di 0.0.0.0 agar perangkat lain di Wi-Fi bisa menggunakannya</string>
+    <string name="set_copy_proxy_address">Salin alamat proxy</string>
+    <string name="set_toast_proxy_copied">Alamat proxy disalin</string>
+
+    <!-- HTTP Proxy (Upstream) -->
+    <string name="set_sec_http_proxy">PROXY HTTP (UPSTREAM)</string>
+    <string name="set_use_http_proxy_title">Gunakan proxy HTTP</string>
+    <string name="set_use_http_proxy_desc">Lewatkan tunnel melalui proxy HTTP CONNECT\n• SSTP • OpenVPN-TCP • Alt Engine – bukan L2TP / OpenVPN-UDP</string>
+    <string name="set_proxy_host_label">HOST</string>
+    <string name="set_proxy_host_hint">proxy.contoh.com</string>
+    <string name="set_proxy_port_label">PORT</string>
+    <string name="set_proxy_port_hint">8080</string>
+    <string name="set_proxy_user_label">USERNAME</string>
+    <string name="set_proxy_pass_label">PASSWORD</string>
+    <string name="set_optional">Opsional</string>
+    <string name="set_use_for_discover_title">Gunakan untuk Muat Server</string>
+    <string name="set_use_for_discover_desc">Ambil daftar server VPN Gate lewat proxy juga</string>
+
+    <!-- Protocol Engines & Cloudflare -->
+    <string name="set_sec_engine">ENGINE PROTOKOL &amp; CLOUDFLARE</string>
+    <string name="set_btn_preset">Terapkan Preset</string>
+    <string name="set_engine_ovpn">Engine OpenVPN</string>
+    <string name="set_engine_sstp">Engine MS-SSTP</string>
+    <string name="set_engine_l2tp">Engine L2TP / IPsec</string>
+    <string name="set_engine_l2tp_fixed">Built-in L2TP/IPsec (Pure Kotlin)</string>
+    <string name="set_engine_native">Native</string>
+    <string name="set_engine_alt">Pure Kotlin</string>
+    <string name="set_cf_mode_title">Mode Cloudflare / WireGuard</string>
+    <string name="set_warp_ep_label">WARP ENDPOINT OVERRIDE</string>
+    <string name="set_warp_ep_hint">Otomatis (mis. 162.159.192.1:2408)</string>
+    <string name="set_reset">Reset</string>
+    <string name="set_run_bg_title">Tetap jalan di latar belakang</string>
+    <string name="set_run_bg_desc">Pertahankan watchdog tunnel saat aplikasi diminimalkan</string>
+    <string name="set_auto_retry_title">Sambung ulang otomatis</string>
+    <string name="set_auto_retry_desc">Otomatis menyambung ulang jika tunnel terputus</string>
+    <string name="set_dialog_preset_title">Pilih Preset Dual Engine</string>
+    <string name="set_toast_preset_applied">Preset aktif: %1$s</string>
+
+    <!-- App Filtering -->
+    <string name="set_sec_app_filter">PROFIL FILTER APLIKASI</string>
+    <string name="set_app_filter_title">Kelola Profil Aplikasi</string>
+    <string name="set_app_filter_desc">Blacklist = aplikasi dipilih bypass VPN • Whitelist = hanya aplikasi dipilih memakai VPN</string>
+    <string name="set_btn_new_profile">+ Profil Baru</string>
+    <string name="set_btn_edit">Edit</string>
+    <string name="set_profile_apps_count">%1$d aplikasi</string>
+    <string name="set_profile_active_badge"> • Aktif di Dashboard</string>
+    <string name="set_toast_profile_active">Profil aktif: %1$s</string>
+    <string name="set_toast_profile_created">Profil \'%1$s\' dibuat</string>
+
+    <!-- Host Filtering -->
+    <string name="set_sec_host_filter">BYPASS LANGSUNG &amp; PROFIL IP / HOST</string>
+    <string name="set_host_filter_title">Kelola Profil IP / Host</string>
+    <string name="set_host_filter_desc">Mendukung IPv4, CIDR, IPv6, dan domain hostname (resolusi otomatis via DoH)</string>
+    <string name="set_profile_hosts_count">%1$d IP/Host</string>
+
+    <!-- Network (DoH & MTU) -->
+    <string name="set_sec_network">JARINGAN (DoH &amp; MTU)</string>
+    <string name="set_doh_title">Server DNS over HTTPS (DoH)</string>
+    <string name="set_mtu_title">Nilai Custom MTU</string>
+    <string name="set_btn_change">Ubah</string>
+    <string name="set_btn_set">Atur</string>
+
+    <!-- API & Mirror -->
+    <string name="set_sec_mirror">SUMBER API &amp; MIRROR SERVER</string>
+    <string name="set_mirror_source_title">Sumber Daftar Server</string>
+    <string name="set_mirror_official">Resmi</string>
+    <string name="set_mirror_custom_label">API Kustom</string>
+    <string name="set_mirror_index_title">Indeks Mirror (GitHub JSON)</string>
+    <string name="set_mirror_refresh">Segarkan</string>
+    <string name="set_mirror_cached_count">Tersimpan %1$d pilihan sumber di lokal</string>
+    <string name="set_mirror_fetching">Mengunduh indeks mirror dari GitHub…</string>
+    <string name="set_mirror_empty">Indeks kosong atau format JSON tidak sesuai</string>
+    <string name="set_mirror_failed">Gagal: %1$s</string>
+    <string name="set_mirror_loaded_toast">Berhasil memuat %1$d mirror</string>
+    <string name="set_custom_api_title">Gunakan Link API Kustom</string>
+    <string name="set_custom_api_empty">Belum diatur (ketuk untuk memasukkan URL)</string>
+    <string name="set_include_udp_title">Sertakan Server UDP</string>
+    <string name="set_dialog_mirror_title">Pilih Sumber Daftar Server</string>
+    <string name="set_dialog_url_index_title">URL Indeks Mirror (GitHub JSON)</string>
+    <string name="set_dialog_url_custom_title">Link API Kustom (CSV / JSON)</string>
+    <string name="set_save">Simpan</string>
+    <string name="set_cancel">Batal</string>
+    <string name="set_close">Tutup</string>
+    <string name="set_invalid_url">URL harus diawali http:// atau https://</string>
+
+    <!-- Connection & Security -->
+    <string name="set_sec_security">KONEKSI &amp; KEAMANAN</string>
+    <string name="set_trust_certs_title">Percayai Semua Sertifikat VPNGate</string>
+    <string name="set_trust_certs_desc">Lewati validasi CA self-signed untuk MS-SSTP &amp; SoftEther</string>
+    <string name="set_use_domain_title">Gunakan Domain .opengw.net</string>
+
+    <!-- Notification & Cache -->
+    <string name="set_sec_misc">NOTIFIKASI &amp; CACHE</string>
+    <string name="set_notify_speed_title">Kecepatan di Notifikasi</string>
+    <string name="set_cache_title">Cache Daftar Server</string>
+    <string name="set_cache_default">Hapus cache lokal dan muat ulang data terbaru</string>
+    <string name="set_cache_count">Tersimpan %1$d server di database lokal</string>
+    <string name="set_btn_clear">Bersihkan</string>
+    <string name="set_toast_cache_cleared">Cache dibersihkan, memuat ulang server…</string>
+</resources>
