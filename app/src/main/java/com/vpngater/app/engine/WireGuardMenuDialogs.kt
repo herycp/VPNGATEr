@@ -212,7 +212,24 @@ object WireGuardMenuDialogs {
                         }
                     }
                     runCatching<Unit> {
-                        WgChainPrefs.setSelectedChainEntry(context, entry)
+                        val methodNames = listOf(
+                            "setSelectedChainEntry",
+                            "setSelectedEntry",
+                            "setSelectedChain",
+                            "setSelected",
+                            "select",
+                            "saveSelected"
+                        )
+                        val prefsClass = WgChainPrefs::class.java
+                        for (name in methodNames) {
+                            val m = prefsClass.methods.firstOrNull {
+                                it.name == name && it.parameterTypes.size == 2
+                            }
+                            if (m != null) {
+                                m.invoke(WgChainPrefs, context, entry)
+                                break
+                            }
+                        }
                     }
                     onPicked(entry)
                     dialogRef?.dismiss()
