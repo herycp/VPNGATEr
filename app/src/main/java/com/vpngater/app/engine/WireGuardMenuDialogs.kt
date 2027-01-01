@@ -198,10 +198,20 @@ object WireGuardMenuDialogs {
 
                 holder.itemView.setOnClickListener {
                     currentSelected = entry
-                    runCatching {
-                        WireGuardStore.select(context, entry)
+                    runCatching<Unit> {
+                        val methodNames = listOf("select", "setSelected", "saveSelected", "selectServer")
+                        val storeClass = WireGuardStore::class.java
+                        for (name in methodNames) {
+                            val m = storeClass.methods.firstOrNull {
+                                it.name == name && it.parameterTypes.size == 2
+                            }
+                            if (m != null) {
+                                m.invoke(WireGuardStore, context, entry)
+                                break
+                            }
+                        }
                     }
-                    runCatching {
+                    runCatching<Unit> {
                         WgChainPrefs.setSelectedChainEntry(context, entry)
                     }
                     onPicked(entry)
