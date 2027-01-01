@@ -14,7 +14,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
-import androidx.lifecycle.LifecycleCoroutineScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,7 +51,7 @@ object WgMultiSourceFetchDialog {
      */
     fun show(
         context: Context,
-        scope: LifecycleCoroutineScope,
+        scope: CoroutineScope,
         onFetchSource: suspend (ServerSourceItem) -> Int,
         onFinished: (totalImported: Int) -> Unit
     ) {
