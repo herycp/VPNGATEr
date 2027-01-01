@@ -48,7 +48,7 @@ jobs:
           git submodule sync --recursive
           git submodule update --init --recursive --depth 1
 
-      - name: 2.1 Apply Submodule Patches & Unify Notification IDs (9402)
+      - name: Apply Submodule Patches & Unify Notification IDs (9402)
         run: |
           set -e
 
@@ -64,7 +64,7 @@ jobs:
             cd ..
           fi
 
-          # 2. Samakan NOTIFICATION_ID ke 9402 di ketiga submodule & pasang hook OpenVPN
+          # 2. Samakan NOTIFICATION_ID ke 9402 & pasang hook di OpenVPN + MS-SSTP
           python3 - << 'EOF'
           import pathlib, re
 
@@ -104,10 +104,10 @@ jobs:
                   args.append("".join(buf).strip())
               return args
 
-          def wrap_openvpn_notif_calls(text, call_prefix):
+          def wrap_notif_calls(text, call_prefix, ctx_expr="this"):
               """
               Mengubah setiap startForeground(id, notif[, fgType]) atau notify(id, notif)
-              menjadi ID 9402 + objek notif dari resolveUnifiedNotification(this, notif).
+              menjadi ID 9402 + objek notif dari resolveUnifiedNotification(ctx, notif).
               """
               out = []
               i = 0
@@ -117,7 +117,6 @@ jobs:
                   if idx == -1:
                       out.append(text[i:])
                       break
-                  # Hindari memodifikasi deklarasi atau pemanggilan di dalam komentar / helper kita
                   out.append(text[i:idx])
                   paren_start = idx + len(call_prefix) - 1
                   depth = 0
@@ -141,7 +140,7 @@ jobs:
                   if len(args) >= 2:
                       args[0] = "9402"
                       if "resolveUnifiedNotification(" not in args[1]:
-                          args[1] = f"resolveUnifiedNotification(this, {args[1]})"
+                          args[1] = f"resolveUnifiedNotification({ctx_expr}, {args[1]})"
                       out.append(f"{call_prefix}{', '.join(args)})")
                       i = j + 1
                   else:
@@ -157,7 +156,7 @@ jobs:
               ])
 
           # B. vpnLib (OpenVPN) -> hook CustomNotificationProvider + paksa semua startForeground & notify ke 9402
-          hook_code = """
+          java_hook_code = """
               // === Unified Notification Hook (auto-injected by CI) ===
               public interface CustomNotificationProvider {
                   android.app.Notification build(android.content.Context context);
@@ -184,7 +183,6 @@ jobs:
               text = p.read_text(encoding="utf-8", errors="ignore")
               orig = text
 
-              # 1. Sisipkan hook tepat setelah setNotificationActivityClass(...)
               if "CustomNotificationProvider" not in text:
                   anchor = re.search(
                       r'(public\s+static\s+void\s+setNotificationActivityClass\s*\([^)]*\)\s*\{[^}]*\})',
@@ -192,30 +190,27 @@ jobs:
                       flags=re.DOTALL
                   )
                   if anchor:
-                      text = text[:anchor.end()] + "\n" + hook_code + "\n" + text[anchor.end():]
+                      text = text[:anchor.end()] + "\n" + java_hook_code + "\n" + text[anchor.end():]
                       print(f"[HOOKED] CustomNotificationProvider disisipkan di {p}")
                   else:
-                      # Fallback: sisipkan tepat setelah deklarasi class OpenVPNService
                       cls_match = re.search(r'(public\s+class\s+OpenVPNService[^{]*\{)', text)
                       if cls_match:
-                          text = text[:cls_match.end()] + "\n" + hook_code + "\n" + text[cls_match.end():]
+                          text = text[:cls_match.end()] + "\n" + java_hook_code + "\n" + text[cls_match.end():]
                           print(f"[HOOKED-FALLBACK] CustomNotificationProvider disisipkan di {p}")
 
-              # 2. Samakan konstanta OPENVPN_STATUS ke 9402
               text = re.sub(
                   r'private\s+static\s+final\s+int\s+OPENVPN_STATUS\s*=\s*\d+\s*;',
                   'private static final int OPENVPN_STATUS = 9402;',
                   text
               )
 
-              # 3. Bungkus SEMUA pemanggilan startForeground & notify (termasuk 3-arg Android 14+ & nested .build())
               for call in [
                   "startForeground(",
                   "mNotificationManager.notify(",
                   "notificationManager.notify(",
                   "NotificationManagerCompat.from(this).notify(",
               ]:
-                  text = wrap_openvpn_notif_calls(text, call)
+                  text = wrap_notif_calls(text, call, ctx_expr="this")
 
               if text != orig:
                   p.write_text(text, encoding="utf-8")
@@ -223,16 +218,81 @@ jobs:
               else:
                   print(f"[NO-CHANGE] {p}")
 
-          # C. sstpClient (MS-SSTP) -> pindai semua .kt untuk menyamakan ID notifikasi ke 9402
+          # C. sstpClient (MS-SSTP) -> hook CustomNotificationProvider di SstpVpnService.kt + paksa semua startForeground & notify ke 9402
+          kotlin_hook_members = """
+                  // === Unified Notification Hook (auto-injected by CI) ===
+                  @Volatile
+                  private var customNotificationProvider: ((android.content.Context) -> android.app.Notification?)? = null
+
+                  @JvmStatic
+                  fun setCustomNotificationProvider(provider: ((android.content.Context) -> android.app.Notification?)?) {
+                      customNotificationProvider = provider
+                  }
+
+                  @JvmStatic
+                  fun resolveUnifiedNotification(
+                      ctx: android.content.Context,
+                      fallback: android.app.Notification
+                  ): android.app.Notification {
+                      val provider = customNotificationProvider ?: return fallback
+                      return try {
+                          provider(ctx) ?: fallback
+                      } catch (_: Throwable) {
+                          fallback
+                      }
+                  }
+                  // === End Unified Notification Hook ===
+          """
+
           for f in pathlib.Path("sstpClient").rglob("*.kt"):
-              text = f.read_text(encoding="utf-8", errors="ignore")
-              if "startForeground(" in text or "NOTIFICATION_ID" in text or "notificationManager.notify(" in text or ".notify(" in text:
-                  patch_file(f, [
-                      (r'(const\s+val\s+[A-Z0-9_]*NOTIFICATION_ID[A-Z0-9_]*\s*=\s*)\d+', r'\g<1>9402'),
-                      (r'(val\s+[A-Z0-9_]*NOTIFICATION_ID[A-Z0-9_]*\s*=\s*)\d+', r'\g<1>9402'),
-                      (r'startForeground\(\s*[^,\)]+,', 'startForeground(9402,'),
-                      (r'(notificationManager|nm)\.notify\(\s*[^,\)]+,', r'\1.notify(9402,'),
-                  ])
+              p = pathlib.Path(f)
+              text = p.read_text(encoding="utf-8", errors="ignore")
+              orig = text
+
+              is_sstp_service = (p.name == "SstpVpnService.kt")
+              touches_notif = (
+                  "startForeground(" in text
+                  or "NOTIFICATION_ID" in text
+                  or "notificationManager.notify(" in text
+                  or ".notify(" in text
+              )
+
+              if is_sstp_service and "setCustomNotificationProvider" not in text:
+                  comp_match = re.search(r'(companion\s+object\s*\{)', text)
+                  if comp_match:
+                      text = text[:comp_match.end()] + "\n" + kotlin_hook_members + "\n" + text[comp_match.end():]
+                      print(f"[HOOKED] CustomNotificationProvider disisipkan ke companion object di {p}")
+                  else:
+                      cls_match = re.search(r'(class\s+SstpVpnService[^{]*\{)', text)
+                      if cls_match:
+                          wrapped_companion = "\n    companion object {\n" + kotlin_hook_members + "\n    }\n"
+                          text = text[:cls_match.end()] + wrapped_companion + text[cls_match.end():]
+                          print(f"[HOOKED-NEW-COMPANION] CustomNotificationProvider disisipkan di {p}")
+
+              if touches_notif:
+                  text = re.sub(r'(const\s+val\s+[A-Z0-9_]*NOTIFICATION_ID[A-Z0-9_]*\s*=\s*)\d+', r'\g<1>9402', text)
+                  text = re.sub(r'(val\s+[A-Z0-9_]*NOTIFICATION_ID[A-Z0-9_]*\s*=\s*)\d+', r'\g<1>9402', text)
+
+                  ctx_expr = "this" if is_sstp_service else "this@SstpVpnService"
+                  # Untuk file selain SstpVpnService.kt, panggil lewat nama kelasnya
+                  prefix_resolve = is_sstp_service
+                  if prefix_resolve:
+                      for call in [
+                          "startForeground(",
+                          "notificationManager.notify(",
+                          "nm.notify(",
+                          "NotificationManagerCompat.from(this).notify(",
+                      ]:
+                          text = wrap_notif_calls(text, call, ctx_expr=ctx_expr)
+                  else:
+                      text = re.sub(r'startForeground\(\s*[^,\)]+,', 'startForeground(9402,', text)
+                      text = re.sub(r'(notificationManager|nm)\.notify\(\s*[^,\)]+,', r'\1.notify(9402,', text)
+
+              if text != orig:
+                  p.write_text(text, encoding="utf-8")
+                  print(f"[PATCHED] {p}")
+              else:
+                  print(f"[NO-CHANGE] {p}")
           EOF
 
       - name: 3. Setup JDK 21

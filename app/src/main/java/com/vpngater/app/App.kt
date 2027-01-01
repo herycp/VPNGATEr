@@ -18,6 +18,7 @@ import com.vpngater.app.engine.UnifiedVpnNotificationManager
 import com.vpngater.app.models.ExcludedApp
 import com.vpngater.app.utils.DataUtil
 import de.blinkt.openvpn.core.OpenVPNService
+import kittoku.osc.service.SstpVpnService
 
 class App : Application() {
     var dataUtil: DataUtil? = null
@@ -40,13 +41,17 @@ class App : Application() {
             if (startUpDetail) DetailActivity::class.java else MainActivity::class.java
         )
 
-        // Hook global: semua startForeground / notify dari OpenVPNService
-        // selalu menampilkan notifikasi custom UnifiedVpnNotificationManager (ID 9402)
+        // Hook global OpenVPN: semua startForeground / notify selalu memakai notifikasi custom (ID 9402)
         OpenVPNService.setCustomNotificationProvider(
             OpenVPNService.CustomNotificationProvider { ctx ->
                 UnifiedVpnNotificationManager.buildNotification(ctx)
             }
         )
+
+        // Hook global MS-SSTP: cegah notifikasi lama kittoku.osc menimpa notifikasi custom (ID 9402)
+        SstpVpnService.setCustomNotificationProvider { ctx ->
+            UnifiedVpnNotificationManager.buildNotification(ctx)
+        }
 
         installSecurityProvider()
     }
