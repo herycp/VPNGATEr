@@ -330,6 +330,10 @@ object FreeProxyRepository {
         var dialogRef: AlertDialog? = null
 
         val shown = mutableListOf<FreeProxyItem>()
+        // Menyimpan hasil tes proxy sementara agar tidak hilang saat scroll RecyclerView
+        val testResults = mutableMapOf<String, String>()
+        val testingKeys = mutableSetOf<String>()
+
         val adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
                 val card = LinearLayout(context).apply {
@@ -365,8 +369,27 @@ object FreeProxyRepository {
                     paint.isFakeBoldText = true
                     setPadding(px(8), px(3), px(8), px(3))
                 }
+                val tvTest = TextView(context).apply {
+                    id = 1004
+                    text = "Test"
+                    textSize = 10f
+                    paint.isFakeBoldText = true
+                    setTextColor(Color.parseColor("#38BDF8"))
+                    setPadding(px(8), px(3), px(8), px(3))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = 6f * dp
+                        setColor(Color.parseColor("#16283D"))
+                        setStroke(px(1), Color.parseColor("#38BDF8"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = px(6) }
+                }
                 topRow.addView(tvAddr)
                 topRow.addView(tvProto)
+                topRow.addView(tvTest)
 
                 val tvMeta = TextView(context).apply {
                     id = 1003
@@ -384,9 +407,11 @@ object FreeProxyRepository {
                 val tvAddr = holder.itemView.findViewById<TextView>(1001)
                 val tvProto = holder.itemView.findViewById<TextView>(1002)
                 val tvMeta = holder.itemView.findViewById<TextView>(1003)
+                val tvTest = holder.itemView.findViewById<TextView>(1004)
 
                 tvAddr.text = "${item.ip}:${item.port}"
-                tvProto.text = item.protocol.uppercase()
+                val protoLabel = if (item.https && item.protocol == "http") "HTTPS" else item.protocol.uppercase()
+                tvProto.text = protoLabel
                 val protoColor = when (item.protocol) {
                     "socks5" -> "#22D3EE"
                     "socks4" -> "#A78BFA"
@@ -399,7 +424,36 @@ object FreeProxyRepository {
                     setColor(Color.parseColor("#16283D"))
                 }
                 val httpsBadge = if (item.https) " • HTTPS" else ""
-                tvMeta.text = "${item.country} (${item.city}) • ${item.anonymity} • Score ${item.score}$httpsBadge"
+                val resultBadge = testResults[item.proxy]?.let { " • [$it]" }.orEmpty()
+                tvMeta.text = "${item.country} (${item.city}) • ${item.anonymity} • Score ${item.score}$httpsBadge$resultBadge"
+
+                val isTesting = testingKeys.contains(item.proxy)
+                tvTest.text = if (isTesting) "..." else "Test"
+                tvTest.isEnabled = !isTesting
+                tvTest.setOnClickListener {
+                    if (testingKeys.contains(item.proxy)) return@setOnClickListener
+                    testingKeys.add(item.proxy)
+                    tvTest.text = "..."
+                    val pProto = ProxyProtocol.fromString(
+                        if (item.https && item.protocol == "http") "https" else item.protocol
+                    )
+                    scope.launch {
+                        val res = ProxyTunnelConnector.testProxy(
+                            proxyHost = item.ip,
+                            proxyPort = item.port,
+                            protocol = pProto
+                        )
+                        testingKeys.remove(item.proxy)
+                        testResults[item.proxy] = if (res.alive) "OK ${res.latencyMs}ms" else "DEAD"
+                        val idx = shown.indexOfFirst { it.proxy == item.proxy }
+                        if (idx >= 0) notifyItemChanged(idx)
+                        Toast.makeText(
+                            context,
+                            "${item.ip}:${item.port} (${protoLabel}): ${res.message}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
 
                 holder.itemView.setOnClickListener {
                     saveSelectedMeta(context, item)

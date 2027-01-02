@@ -331,15 +331,8 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
     }
 
     private fun isProxySupportedForProtocol(protocol: DashboardProtocol): Boolean {
-        val ctx = context ?: return false
-        return when (protocol) {
-            DashboardProtocol.OPENVPN_TCP, DashboardProtocol.PROXY_TO_VPN -> true
-            DashboardProtocol.MS_SSTP -> {
-                val chainOn = WgChainPrefs.isEnabled(ctx) && WgChainPrefs.getSelectedChainEntry(ctx) != null
-                chainOn || VpnEngineRouter.activeSstpChoice(ctx) == SstpEngineType.ALT_PURE_KOTLIN
-            }
-            else -> false
-        }
+        // Tidak dibatasi hanya ke OpenVPN TCP; semua protokol diizinkan memakai upstream proxy
+        return true
     }
 
     private fun injectHttpProxyIntoOvpn(rawOvpn: String, host: String, port: Int, user: String, pass: String): String {
@@ -1889,31 +1882,58 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
         val ctx = requireContext()
         val useDomain = dataUtil.getBooleanSetting(DataUtil.USE_DOMAIN_TO_CONNECT, false)
         val host = if (useDomain) conn.calculateHostName else conn.ip.orEmpty().ifBlank { conn.calculateHostName }
+        val allowProxy = isUpstreamProxyConfigured()
         return AltEngineConfig(
             host = host, fallbackIp = conn.ip.orEmpty(), port = port, useUdp = useUdp,
             username = "vpn", password = "vpn", psk = "vpn", sni = conn.calculateHostName,
             trustAllCerts = dataUtil.isTrustAllCerts,
             enableIpv6 = TunnelConfigPrefs.getIpRoutingMode(ctx) != IpRoutingMode.IPV4_ONLY,
             ovpnRawConfig = ovpnRaw,
-            proxyEnabled = isUpstreamProxyConfigured() || selectedProtocol == DashboardProtocol.PROXY_TO_VPN,
+            proxyEnabled = allowProxy,
             proxyHost = EnginePrefs.getUpstreamProxyHost(ctx),
             proxyPort = EnginePrefs.getUpstreamProxyPort(ctx),
             proxyUser = EnginePrefs.getUpstreamProxyUser(ctx),
             proxyPass = EnginePrefs.getUpstreamProxyPass(ctx)
         )
     }
+    private fun startProxyToVpnConnection() {
+        val ctx = requireContext()
+        val pHost = EnginePrefs.getUpstreamProxyHost(ctx).trim()
+        val pPort = EnginePrefs.getUpstreamProxyPort(ctx)
+        val pProtoRaw = FreeProxyRepository.getSelectedProtocol(ctx)
+        val pProto = ProxyProtocol.fromString(pProtoRaw)
 
-    private fun startL2tpConnection(conn: VPNGateConnection, rules: ResolvedTunnelRules? = null) {
-        val cfg = buildAltConfig(conn, port = 1701, useUdp = true)
-        val chainWg = activeChainProfileOrNull()
-        val label = if (chainWg != null) "L2TP/IPsec + WG" else "L2TP/IPsec"
-        dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "l2tp")
-        statusDetailMessage = if (chainWg != null) "Menghubungkan L2TP via WG (${chainWg.name})..." else "Menghubungkan L2TP/IPsec ke ${cfg.host}..."
-        AltTunnelStateHub.markStarting(label, conn.calculateHostName, conn.ip.orEmpty(), conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty())
+        if (pHost.isBlank() || pPort <= 0) {
+            Toast.makeText(ctx, "Pilih proxy terlebih dahulu", Toast.LENGTH_SHORT).show()
+            showProxyListPicker()
+            return
+        }
+
+        // Dipisahkan dari Upstream Proxy (OpenVPN + Proxy):
+        // Sebelum memulai TUN standalone Proxy-only, lakukan uji cepat apakah proxy hidup.
+        isConnecting = true
+        statusDetailMessage = "Menguji proxy ${pProto.wireName.uppercase()} $pHost:$pPort..."
         refreshHeroState()
-        AltTunnelVpnService.start(requireContext(), buildAltOptions(label, rules, defaultMtu = if (chainWg != null) 1220 else 1400)) { protector, log ->
-            AltTunnelStateHub.wrap(label, conn.calculateHostName, conn.ip.orEmpty(), conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty(),
-                VpnEngineRouter.buildL2tpTunnel(cfg, log, protector, chainWgProfile = chainWg))
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            val test = ProxyTunnelConnector.testProxy(
+                proxyHost = pHost,
+                proxyPort = pPort,
+                protocol = pProto
+            )
+            if (!isAdded || _binding == null) return@launch
+            if (!test.alive) {
+                userWantsConnected = false
+                resetConnectingState("Proxy mati / tidak merespons: ${test.message}")
+                return@launch
+            }
+            // Proxy hidup, namun TUN standalone Proxy->VPN (tun2socks) belum terintegrasi
+            // sehingga tidak lagi diam-diam menumpang server VPN Gate (berbeda dari Upstream Proxy).
+            userWantsConnected = false
+            resetConnectingState(
+                "Proxy ${pProto.wireName.uppercase()} hidup (${test.latencyMs} ms). " +
+                    "Untuk tunnel via proxy sekarang gunakan OpenVPN TCP + Upstream Proxy."
+            )
         }
     }
 
@@ -1969,11 +1989,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
             val engineLabel = buildString {
                 append(if (useUdp) "OpenVPN-Alt UDP" else "OpenVPN-Alt TCP")
                 if (chainWg != null) append(" + WG")
-                if (proxyOn && !useUdp) append(" • UpProxy")
+                if (proxyOn) append(" • UpProxy")
             }
             dataUtil.setBooleanSetting(DataUtil.LAST_CONNECT_USE_UDP, useUdp)
             dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "openvpn_alt")
-            statusDetailMessage = if (proxyOn && !useUdp) "$engineLabel: menghubungkan via proxy ${cfg.proxyHost}:${cfg.proxyPort}..." else "$engineLabel: menghubungkan ke ${cfg.host}:$port..."
+            statusDetailMessage = if (proxyOn) "$engineLabel: menghubungkan via proxy ${cfg.proxyHost}:${cfg.proxyPort}..." else "$engineLabel: menghubungkan ke ${cfg.host}:$port..."
             AltTunnelStateHub.markStarting(engineLabel, conn.calculateHostName, conn.ip.orEmpty(), conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty())
             refreshHeroState()
             AltTunnelVpnService.start(requireContext(), buildAltOptions(engineLabel, rules, defaultMtu = if (chainWg != null) 1220 else 1400)) { protector, log ->
@@ -2010,7 +2030,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
 
     private fun launchNativeOpenVpn(conn: VPNGateConnection, ovpnText: String, useUdp: Boolean, rules: ResolvedTunnelRules, isChained: Boolean) {
         val ctx = requireContext()
-        val proxyOn = !useUdp && !isChained && isUpstreamProxyConfigured()
+        val proxyOn = !isChained && isUpstreamProxyConfigured()
         val effectiveOvpn = if (proxyOn) {
             injectHttpProxyIntoOvpn(ovpnText, EnginePrefs.getUpstreamProxyHost(ctx).trim(), EnginePrefs.getUpstreamProxyPort(ctx), EnginePrefs.getUpstreamProxyUser(ctx), EnginePrefs.getUpstreamProxyPass(ctx))
         } else ovpnText
