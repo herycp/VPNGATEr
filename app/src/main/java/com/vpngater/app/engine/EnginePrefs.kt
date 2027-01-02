@@ -21,7 +21,6 @@ enum class L2tpEngineType(val label: String) {
 }
 
 enum class CloudflareMode(val label: String) {
-    DNS_ONLY("DNS 1.1.1.1 Only"),
     WARP_TUNNEL("Cloudflare WARP (WireGuard)"),
     WARP_ANTI_FILTER("WARP + Noise / AmneziaWG")
 }
@@ -93,7 +92,7 @@ object EnginePrefs {
 
     fun getCloudflareMode(ctx: Context): CloudflareMode =
         CloudflareMode.entries.firstOrNull { it.name == p(ctx).getString(KEY_CF_MODE, null) }
-            ?: CloudflareMode.DNS_ONLY
+            ?: CloudflareMode.WARP_TUNNEL
 
     fun setCloudflareMode(ctx: Context, mode: CloudflareMode) {
         p(ctx).edit().putString(KEY_CF_MODE, mode.name).apply()

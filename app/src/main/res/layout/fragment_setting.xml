@@ -788,7 +788,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="DNS 1.1.1.1 Only"
+                            android:text="WARP Tunnel"
                             android:textColor="#38BDF8"
                             android:textSize="12sp" />
                     </LinearLayout>
