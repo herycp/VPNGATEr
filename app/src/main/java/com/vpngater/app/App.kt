@@ -19,6 +19,8 @@ import com.vpngater.app.models.ExcludedApp
 import com.vpngater.app.utils.DataUtil
 import de.blinkt.openvpn.core.OpenVPNService
 import kittoku.osc.service.SstpVpnService
+// Sesuaikan import ini dengan package SoftEtherVpnService di proyek Anda (cek di HomeFragment.kt)
+import com.vpngater.softether.SoftEtherVpnService
 
 class App : Application() {
     var dataUtil: DataUtil? = null
@@ -41,15 +43,20 @@ class App : Application() {
             if (startUpDetail) DetailActivity::class.java else MainActivity::class.java
         )
 
-        // Hook global OpenVPN: semua startForeground / notify selalu memakai notifikasi custom (ID 9402)
+        // 1. Hook global OpenVPN: semua startForeground / notify memakai notifikasi custom (ID 9402)
         OpenVPNService.setCustomNotificationProvider(
             OpenVPNService.CustomNotificationProvider { ctx ->
                 UnifiedVpnNotificationManager.buildNotification(ctx)
             }
         )
 
-        // Hook global MS-SSTP: cegah notifikasi lama kittoku.osc menimpa notifikasi custom (ID 9402)
+        // 2. Hook global MS-SSTP: cegah notifikasi lama kittoku.osc muncul saat connecting/connected
         SstpVpnService.setCustomNotificationProvider { ctx ->
+            UnifiedVpnNotificationManager.buildNotification(ctx)
+        }
+
+        // 3. Hook global SoftEther: cegah notifikasi lama "Establishing SoftEther session..." muncul
+        SoftEtherVpnService.setCustomNotificationProvider { ctx ->
             UnifiedVpnNotificationManager.buildNotification(ctx)
         }
 

@@ -1093,9 +1093,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
 
         if (selectedProtocol == DashboardProtocol.WIREGUARD) {
             val wg = selectedWgServer
-            val cfMode = EnginePrefs.getCloudflareMode(ctx).let {
-                if (it == CloudflareMode.DNS_ONLY) CloudflareMode.WARP_TUNNEL else it
-            }
+            val cfMode = EnginePrefs.getCloudflareMode(ctx)
             val overrideEp = EnginePrefs.getWarpEndpointOverride(ctx)
             if (wg == null) {
                 b.txtCardFlag.text = "🔐"
@@ -1938,12 +1936,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
         val entry = selectedWgServer ?: run { showWireGuardListDialog(); return }
         val baseProfile = WgPublicListFetcher.loadFullProfile(ctx, entry) ?: run { resetConnectingState("Konfigurasi WireGuard tidak valid"); return }
 
-        // Pastikan mode WireGuard selalu penuh (bukan DNS Only)
-        val rawCfMode = EnginePrefs.getCloudflareMode(ctx)
-        val cfMode = if (rawCfMode == CloudflareMode.DNS_ONLY) {
-            EnginePrefs.setCloudflareMode(ctx, CloudflareMode.WARP_TUNNEL)
-            CloudflareMode.WARP_TUNNEL
-        } else rawCfMode
+        val cfMode = EnginePrefs.getCloudflareMode(ctx)
 
         val overrideStr = EnginePrefs.getWarpEndpointOverride(ctx).trim()
         val endpointOverride: InetSocketAddress? = if (overrideStr.isNotBlank() && overrideStr.contains(':')) {
