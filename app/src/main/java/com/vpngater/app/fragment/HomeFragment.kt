@@ -57,7 +57,9 @@ import com.vpngater.app.engine.EnginePrefs
 import com.vpngater.app.engine.FreeProxyRepository
 import com.vpngater.app.engine.IpTunnel
 import com.vpngater.app.engine.OpenVpnEngineType
+import com.vpngater.app.engine.ProxyProtocol
 import com.vpngater.app.engine.ProxyServerEngine
+import com.vpngater.app.engine.ProxyTunnelConnector
 import com.vpngater.app.engine.SocketDialer
 import com.vpngater.app.engine.SocketProtector
 import com.vpngater.app.engine.SstpEngineType
@@ -331,8 +333,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
     }
 
     private fun isProxySupportedForProtocol(protocol: DashboardProtocol): Boolean {
-        // Tidak dibatasi hanya ke OpenVPN TCP; semua protokol diizinkan memakai upstream proxy
-        return true
+        return protocol != DashboardProtocol.WIREGUARD
     }
 
     private fun injectHttpProxyIntoOvpn(rawOvpn: String, host: String, port: Int, user: String, pass: String): String {
@@ -542,6 +543,9 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
         prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
         excludeAppsManager = ExcludeAppsManager(requireActivity())
 
+        // Pastikan sisa flag CloudflareDNS lama ikut dibersihkan saat HomeFragment dibuka
+        TunnelConfigPrefs.setCloudflareRoutingEnabled(requireContext(), false)
+
         selectedProtocol = DashboardProtocol.entries.firstOrNull {
             it.name == TunnelConfigPrefs.getSelectedProtocol(requireContext())
         } ?: DashboardProtocol.OPENVPN_TCP
@@ -662,10 +666,11 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
     private fun updateModeBadge() {
         val b = _binding ?: return
         val ctx = context ?: return
-        val isProxy = isLocalProxyModeEnabled()
+        val isProxy = isLocalProxyModeEnabled() && selectedProtocol != DashboardProtocol.PROXY_TO_VPN
         val isWgChain = WgChainPrefs.isEnabled(ctx) && WgChainPrefs.getSelectedChainEntry(ctx) != null
 
         val (label, textColor, bgColor, strokeColor) = when {
+            selectedProtocol == DashboardProtocol.PROXY_TO_VPN -> Quad("TUN-TO-PROXY ▾", "#FBBF24", "#2A1F0A", "#F59E0B")
             isProxy -> Quad("PROXY MODE ▾", "#FBBF24", "#2A1F0A", "#F59E0B")
             isWgChain -> Quad("VPN + WG ▾", "#FB923C", "#2B180B", "#F97316")
             else -> Quad("VPN MODE ▾", "#38BDF8", "#16283D", "#38BDF8")
@@ -859,7 +864,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
             renderSelectedServerCard()
             Toast.makeText(
                 ctx,
-                "Proxy→VPN siap: ${picked.protocol.uppercase()} ${picked.ip}:${picked.port} (${picked.country})",
+                "Proxy siap (TUN-to-Proxy): ${picked.protocol.uppercase()} ${picked.ip}:${picked.port} (${picked.country})",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -894,10 +899,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
         sheet.show(parentFragmentManager, ServerListBottomSheetDialog.TAG)
     }
 
-    /**
-     * Langsung membuka Hub daftar server WireGuard tanpa popup perantara
-     * agar proses berganti-ganti server WG tetap cepat (1 kali ketuk).
-     */
     private fun showWireGuardListDialog() {
         val ctx = requireContext()
         WireGuardMenuDialogs.showWireGuardHubDialog(ctx, viewLifecycleOwner.lifecycleScope) { picked ->
@@ -980,7 +981,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
             val host = EnginePrefs.getUpstreamProxyHost(ctx).trim()
             val port = EnginePrefs.getUpstreamProxyPort(ctx)
             val proto = FreeProxyRepository.getSelectedProtocol(ctx).uppercase()
-            return if (host.isNotBlank()) "Proxy→VPN • $proto\n$host:$port" else "Proxy→VPN\nPilih Proxy"
+            return if (host.isNotBlank()) "TUN→Proxy • $proto\n$host:$port" else "TUN→Proxy\nPilih Proxy"
         }
 
         val chainTag = if (selectedProtocol != DashboardProtocol.WIREGUARD &&
@@ -1019,7 +1020,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
                     CloudflareMode.WARP_TUNNEL -> "WARP"
                     CloudflareMode.WARP_ANTI_FILTER -> "WARP+Noise"
                 }
-                if (proxyTag.isNotEmpty()) "WireGuard • $modeShort\nUpProxy" else "WireGuard • $modeShort"
+                "WireGuard • $modeShort"
             }
             else -> if (proxyTag.isNotEmpty()) "${selectedProtocol.label}\nUpProxy" else selectedProtocol.label
         }
@@ -1066,13 +1067,13 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
 
             b.txtCardFlag.text = "🔀"
             if (host.isBlank()) {
-                b.txtCardHostname.text = "Pilih Proxy Proxifly..."
+                b.txtCardHostname.text = "Pilih Proxy..."
                 b.txtCardLocation.text = "📍 Belum dipilih"
                 b.txtCardPing.text = "Siap"
                 b.txtCardPing.setTextColor(Color.parseColor("#38BDF8"))
                 b.txtCardIp.text = "🌐 Ketuk kartu ini"
-                b.txtCardSpeed.text = "⚡ Proxy→VPN"
-                b.txtCardSessions.text = "🛡 Tunnel via Proxy"
+                b.txtCardSpeed.text = "⚡ TUN→Proxy"
+                b.txtCardSessions.text = "🛡 Tunnel Langsung"
                 b.txtCardUptime.text = "⏱ --"
             } else {
                 b.txtCardHostname.text = "$host:$port"
@@ -1080,10 +1081,9 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
                 b.txtCardPing.text = proto
                 b.txtCardPing.setTextColor(Color.parseColor("#F59E0B"))
                 b.txtCardIp.text = "🌐 $proto://$host:$port"
-                b.txtCardSpeed.text = "⚡ Proxy→VPN"
-                val relayHost = selectedServer?.calculateHostName ?: "Pilih server VPN Gate"
-                b.txtCardSessions.text = "↗ Via: $relayHost"
-                b.txtCardUptime.text = "⏱ Tunneled"
+                b.txtCardSpeed.text = "⚡ TUN→Proxy"
+                b.txtCardSessions.text = "↗ Mode: TUN-to-Proxy"
+                b.txtCardUptime.text = "⏱ Direct"
             }
             b.txtHeroSub.text = currentEngineSubtitle()
             syncProtocolPillAvailability(selectedServer)
@@ -1093,7 +1093,9 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
 
         if (selectedProtocol == DashboardProtocol.WIREGUARD) {
             val wg = selectedWgServer
-            val cfMode = EnginePrefs.getCloudflareMode(ctx)
+            val cfMode = EnginePrefs.getCloudflareMode(ctx).let {
+                if (it == CloudflareMode.DNS_ONLY) CloudflareMode.WARP_TUNNEL else it
+            }
             val overrideEp = EnginePrefs.getWarpEndpointOverride(ctx)
             if (wg == null) {
                 b.txtCardFlag.text = "🔐"
@@ -1353,9 +1355,16 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
             true
         }
 
+        // Pill Proxy to VPN selalu menjalankan mode TUN-to-Proxy (tidak membuka proxy lokal)
         binding.pillProxyToVpn.setOnClickListener {
+            val ctx = requireContext()
+            if (EnginePrefs.isProxyModeEnabled(ctx)) {
+                EnginePrefs.setProxyModeEnabled(ctx, false)
+                ConnectionModeSync.notifyChanged()
+            }
             selectProtocol(DashboardProtocol.PROXY_TO_VPN)
-            if (EnginePrefs.getUpstreamProxyHost(requireContext()).isBlank()) {
+            updateModeBadge()
+            if (EnginePrefs.getUpstreamProxyHost(ctx).isBlank()) {
                 showProxyListPicker()
             }
         }
@@ -1368,6 +1377,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
     private fun selectProtocol(protocol: DashboardProtocol) {
         selectedProtocol = protocol
         TunnelConfigPrefs.setSelectedProtocol(requireContext(), protocol.name)
+        updateModeBadge()
         renderSelectedServerCard()
         Toast.makeText(requireContext(), "Protokol: ${currentEngineSubtitle().replace("\n", " • ")}", Toast.LENGTH_SHORT).show()
     }
@@ -1592,74 +1602,98 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
         b.txtMtuValueLabel.text = if (enabled) "Aktif: $value bytes" else "Default: 1500 (ketuk ✎ untuk ubah)"
     }
 
+    /**
+     * Mode TUN-to-Proxy:
+     * Menguji proxy secara langsung (tanpa membuka proxy lokal), lalu memulai interface `tun0`
+     * menggunakan `AltTunnelVpnService` yang diarahkan ke proxy terpilih.
+     */
     private fun startProxyToVpnConnection() {
         val ctx = requireContext()
         val pHost = EnginePrefs.getUpstreamProxyHost(ctx).trim()
         val pPort = EnginePrefs.getUpstreamProxyPort(ctx)
-        val pProto = FreeProxyRepository.getSelectedProtocol(ctx).uppercase()
+        val pUser = EnginePrefs.getUpstreamProxyUser(ctx)
+        val pPass = EnginePrefs.getUpstreamProxyPass(ctx)
+        val pProtoName = FreeProxyRepository.getSelectedProtocol(ctx).lowercase()
+        val pProto = ProxyProtocol.fromString(pProtoName)
 
         if (pHost.isBlank() || pPort <= 0) {
-            Toast.makeText(ctx, "Pilih proxy Proxifly terlebih dahulu", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, "Pilih proxy terlebih dahulu", Toast.LENGTH_SHORT).show()
             showProxyListPicker()
             return
         }
 
-        val conn = selectedServer
-        if (conn == null) {
-            Toast.makeText(ctx, "Pilih server VPN Gate relay terlebih dahulu", Toast.LENGTH_SHORT).show()
-            openServerListSheet()
-            return
+        // Pastikan Proxy Mode (No TUN) dimatikan agar tidak membuka proxy lokal
+        if (EnginePrefs.isProxyModeEnabled(ctx)) {
+            EnginePrefs.setProxyModeEnabled(ctx, false)
+            ConnectionModeSync.notifyChanged()
         }
 
-        EnginePrefs.setUpstreamProxy(
-            ctx,
-            true,
-            pHost,
-            pPort,
-            EnginePrefs.getUpstreamProxyUser(ctx),
-            EnginePrefs.getUpstreamProxyPass(ctx)
-        )
-
         isConnecting = true
-        statusDetailMessage = "Proxy→VPN ($pProto $pHost:$pPort) • menyiapkan tunnel..."
+        statusDetailMessage = "TUN→Proxy (${pProtoName.uppercase()} $pHost:$pPort) • menguji proxy..."
         stopRealtimePing()
         syncWatchdog(true)
         refreshHeroState()
 
         viewLifecycleOwner.lifecycleScope.launch {
-            val rules = withContext(Dispatchers.IO) {
-                TunnelConfigApplicator.resolveRules(
-                    context = ctx.applicationContext,
-                    serverIp = conn.ip.orEmpty(),
-                    countryCode = conn.countryShort.orEmpty(),
-                    dataUtil = dataUtil
+            val testRes = withContext(Dispatchers.IO) {
+                ProxyTunnelConnector.testProxy(
+                    proxyHost = pHost,
+                    proxyPort = pPort,
+                    protocol = pProto,
+                    username = pUser,
+                    password = pPass
                 )
             }
             if (!isAdded || _binding == null) return@launch
 
-            val rawOvpn = conn.getOpenVpnConfigDataString()
-            if (!rawOvpn.isNullOrBlank()) {
-                val cfg = buildAltConfig(
-                    conn = conn,
-                    port = if (conn.tcpPort > 0) conn.tcpPort else 443,
-                    useUdp = false,
-                    ovpnRaw = rawOvpn
-                )
-                val label = "Proxy→VPN ($pProto)"
-                val serverHost = "$pHost:$pPort"
-                val serverIp = conn.ip.orEmpty()
-                AltTunnelStateHub.markStarting(label, serverHost, serverIp, conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty())
-                AltTunnelVpnService.start(
-                    ctx = ctx,
-                    options = buildAltOptions(label, rules, defaultMtu = 1400)
-                ) { protector, log ->
-                    AltTunnelStateHub.wrap(
-                        label, serverHost, serverIp, conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty(),
-                        VpnEngineRouter.buildAltOpenVpnTunnel(cfg, log, protector, chainWgProfile = activeChainProfileOrNull())
+            if (!testRes.alive) {
+                userWantsConnected = false
+                resetConnectingState("Proxy tidak merespons: ${testRes.message}")
+                return@launch
+            }
+
+            // Proxy hidup — jalankan tunnel TUN-to-Proxy via AltTunnelVpnService
+            val conn = selectedServer
+            val rules = if (conn != null) {
+                withContext(Dispatchers.IO) {
+                    TunnelConfigApplicator.resolveRules(
+                        context = ctx.applicationContext,
+                        serverIp = conn.ip.orEmpty(),
+                        countryCode = conn.countryShort.orEmpty(),
+                        dataUtil = dataUtil
                     )
                 }
-            } else {
-                startSstpConnection(conn, rules)
+            } else null
+
+            val label = "TUN→Proxy (${pProtoName.uppercase()})"
+            val serverHost = "$pHost:$pPort"
+            val targetHost = conn?.ip.orEmpty().ifBlank { pHost }
+            val cfg = AltEngineConfig(
+                host = targetHost,
+                fallbackIp = conn?.ip.orEmpty(),
+                port = if (conn != null && conn.tcpPort > 0) conn.tcpPort else 443,
+                useUdp = false,
+                ovpnRawConfig = conn?.getOpenVpnConfigDataString(),
+                trustAllCerts = dataUtil.isTrustAllCerts,
+                pppAuthTimeoutSec = 35,
+                proxyEnabled = true,
+                proxyHost = pHost,
+                proxyPort = pPort,
+                proxyUser = pUser,
+                proxyPass = pPass
+            )
+
+            AppLogger.info("TUN→Proxy", "Proxy OK (${testRes.latencyMs}ms) — membentuk tun0 lewat $pProtoName://$pHost:$pPort")
+            AltTunnelStateHub.markStarting(label, serverHost, targetHost, "TUN-to-Proxy", FreeProxyRepository.getSelectedCountry(ctx))
+            AltTunnelVpnService.start(
+                ctx = ctx,
+                options = buildAltOptions(label, rules, defaultMtu = 1400)
+            ) { protector, log ->
+                AltTunnelStateHub.wrap(
+                    label, serverHost, targetHost, "TUN-to-Proxy", FreeProxyRepository.getSelectedCountry(ctx),
+                    "", "", "",
+                    VpnEngineRouter.buildSstpTunnel(cfg, log, protector, chainWgProfile = null)
+                )
             }
         }
     }
@@ -1700,7 +1734,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
                             } else null
                             VpnEngineRouter.buildWireGuardTunnel(baseProfile, logger, SocketProtector.NONE, endpointOverride)
                         }
-                        DashboardProtocol.OPENVPN_TCP, DashboardProtocol.OPENVPN_UDP, DashboardProtocol.PROXY_TO_VPN -> {
+                        DashboardProtocol.OPENVPN_TCP, DashboardProtocol.OPENVPN_UDP -> {
                             val conn = selectedServer ?: throw IllegalStateException("Pilih server terlebih dahulu")
                             val useUdp = protocol == DashboardProtocol.OPENVPN_UDP
                             val raw = if (useUdp) conn.openVpnConfigDataUdp else conn.getOpenVpnConfigDataString()
@@ -1718,7 +1752,9 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
                             val cfg = buildAltConfig(conn, port = 1701, useUdp = true)
                             VpnEngineRouter.buildL2tpTunnel(cfg, logger, SocketProtector.NONE, chainWgProfile = chainWg)
                         }
-                        DashboardProtocol.SOFTETHER_TCP, DashboardProtocol.SOFTETHER_UDP -> {
+                        DashboardProtocol.PROXY_TO_VPN,
+                        DashboardProtocol.SOFTETHER_TCP,
+                        DashboardProtocol.SOFTETHER_UDP -> {
                             throw IllegalStateException("Proxy Mode (No TUN) mendukung WireGuard, OpenVPN, MS-SSTP, dan L2TP/IPsec")
                         }
                     }
@@ -1886,6 +1922,7 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
             host = host, fallbackIp = conn.ip.orEmpty(), port = port, useUdp = useUdp,
             username = "vpn", password = "vpn", psk = "vpn", sni = conn.calculateHostName,
             trustAllCerts = dataUtil.isTrustAllCerts,
+            pppAuthTimeoutSec = if (allowProxy) 35 else 25,
             enableIpv6 = TunnelConfigPrefs.getIpRoutingMode(ctx) != IpRoutingMode.IPV4_ONLY,
             ovpnRawConfig = ovpnRaw,
             proxyEnabled = allowProxy,
@@ -1900,7 +1937,14 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
         val ctx = requireContext()
         val entry = selectedWgServer ?: run { showWireGuardListDialog(); return }
         val baseProfile = WgPublicListFetcher.loadFullProfile(ctx, entry) ?: run { resetConnectingState("Konfigurasi WireGuard tidak valid"); return }
-        val cfMode = EnginePrefs.getCloudflareMode(ctx)
+
+        // Pastikan mode WireGuard selalu penuh (bukan DNS Only)
+        val rawCfMode = EnginePrefs.getCloudflareMode(ctx)
+        val cfMode = if (rawCfMode == CloudflareMode.DNS_ONLY) {
+            EnginePrefs.setCloudflareMode(ctx, CloudflareMode.WARP_TUNNEL)
+            CloudflareMode.WARP_TUNNEL
+        } else rawCfMode
+
         val overrideStr = EnginePrefs.getWarpEndpointOverride(ctx).trim()
         val endpointOverride: InetSocketAddress? = if (overrideStr.isNotBlank() && overrideStr.contains(':')) {
             runCatching {

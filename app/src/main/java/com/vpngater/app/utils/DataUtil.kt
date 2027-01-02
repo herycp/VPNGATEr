@@ -45,7 +45,6 @@ class DataUtil(context: Context?) {
                 Context.MODE_PRIVATE
             )
             gson = Gson()
-            migrateLegacyMirrorIndexUrl()
             val mFirebaseRemoteConfig = FirebaseRemoteConfig.getInstance()
             val configSettings = FirebaseRemoteConfigSettings.Builder()
                 .setMinimumFetchIntervalInSeconds((if (BuildConfig.DEBUG || !this.isAcceptedPrivacyPolicy) 0 else 3600).toLong())
@@ -55,15 +54,6 @@ class DataUtil(context: Context?) {
                 .addOnCompleteListener { _: Task<Void?>? -> mFirebaseRemoteConfig.fetchAndActivate() }
         } catch (e: NullPointerException) {
             e.printStackTrace()
-        }
-    }
-
-    private fun migrateLegacyMirrorIndexUrl() {
-        val current = sharedPreferencesSetting?.getString(MIRROR_INDEX_URL, null)
-        if (current.isNullOrBlank() || current == LEGACY_MIRROR_INDEX_URL) {
-            sharedPreferencesSetting?.edit()
-                ?.putString(MIRROR_INDEX_URL, DEFAULT_MIRROR_INDEX_URL)
-                ?.apply()
         }
     }
 
@@ -204,18 +194,10 @@ class DataUtil(context: Context?) {
         set(value) = setBooleanSetting(TRUST_ALL_VPNGATE_CERTS, value)
 
     var mirrorIndexUrl: String
-        get() {
-            val saved = getStringSetting(MIRROR_INDEX_URL, DEFAULT_MIRROR_INDEX_URL)
-            return if (saved.isNullOrBlank() || saved == LEGACY_MIRROR_INDEX_URL) {
-                DEFAULT_MIRROR_INDEX_URL
-            } else {
-                saved
-            }
-        }
-        set(value) = setStringSetting(
-            MIRROR_INDEX_URL,
-            value.trim().ifBlank { DEFAULT_MIRROR_INDEX_URL }
-        )
+        get() = getStringSetting(MIRROR_INDEX_URL, DEFAULT_MIRROR_INDEX_URL)
+            ?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_MIRROR_INDEX_URL
+        set(value) = setStringSetting(MIRROR_INDEX_URL, value.trim().ifBlank { DEFAULT_MIRROR_INDEX_URL })
 
     var selectedMirrorUrl: String
         get() = getStringSetting(SELECTED_MIRROR_URL, OFFICIAL_API_URL) ?: OFFICIAL_API_URL
@@ -237,6 +219,9 @@ class DataUtil(context: Context?) {
         get() = getStringSetting(CACHED_MIRRORS_JSON, "") ?: ""
         set(value) = setStringSetting(CACHED_MIRRORS_JSON, value)
 
+    /**
+     * URL efektif yang langsung dipakai saat aplikasi dibuka (tanpa download indeks GitHub).
+     */
     val effectiveApiUrl: String
         get() = if (useCustomMirror && customMirrorUrl.isNotBlank()) {
             customMirrorUrl
@@ -350,8 +335,6 @@ class DataUtil(context: Context?) {
         const val OFFICIAL_API_URL = "https://www.vpngate.net/api/iphone/"
         const val OFFICIAL_API_FALLBACK_URL = "http://www.vpngate.net/api/iphone/"
         const val DEFAULT_MIRROR_NAME = "VPN Gate Resmi"
-        private const val LEGACY_MIRROR_INDEX_URL =
-            "https://raw.githubusercontent.com/herycp/VPNGATEr/refs/heads/master/Source/source-link.json"
         const val DEFAULT_MIRROR_INDEX_URL =
             "https://raw.githubusercontent.com/herycp/generate-serveer-vpngate/refs/heads/master/source/source.json"
 

@@ -86,21 +86,20 @@ object SstpTransportHelper {
         protector: SocketProtector,
         log: VpnLogger
     ): Pair<Socket, String> {
+        val effTimeout = if (proxyEnabled) maxOf(timeoutMs, 20_000) else timeoutMs
         val raw = Socket()
         raw.tcpNoDelay = true
-        raw.soTimeout = timeoutMs
+        raw.soTimeout = effTimeout
         raw.keepAlive = true
         val ok = try { protector.protect(raw) } catch (_: Exception) { false }
         if (!ok) log.w("protect() gagal; pastikan AltTunnelVpnService aktif atau gunakan Proxy Mode")
 
         if (proxyEnabled && proxyHost.isNotBlank()) {
             val cleanProxyHost = proxyHost.trim()
-            val effectiveTimeout = timeoutMs.coerceAtLeast(20_000)
-            raw.soTimeout = effectiveTimeout
             log.i("Proxy: membuka TCP ke $cleanProxyHost:$proxyPort untuk CONNECT $host:$port")
             val pAddr = HostResolver.resolve(cleanProxyHost, "proxy").first()
             try {
-                raw.connect(InetSocketAddress(pAddr, proxyPort), effectiveTimeout)
+                raw.connect(InetSocketAddress(pAddr, proxyPort), effTimeout)
                 val target = if (host.contains(':')) "[$host]:$port" else "$host:$port"
                 val sb = StringBuilder(
                     "CONNECT $target HTTP/1.1\r\n" +
@@ -122,7 +121,7 @@ object SstpTransportHelper {
                     throw IOException("HTTP proxy menolak CONNECT: ${status.ifBlank { "(EOF / empty)" }}")
                 }
                 log.i("Proxy: CONNECT OK ($status)")
-                raw.soTimeout = effectiveTimeout
+                raw.soTimeout = effTimeout
                 return raw to (pAddr.hostAddress ?: cleanProxyHost)
             } catch (e: IOException) {
                 runCatching { raw.close() }
@@ -132,7 +131,7 @@ object SstpTransportHelper {
 
         val resolved = HostResolver.resolve(host, "sstp", fallbackIp).first()
         return try {
-            raw.connect(InetSocketAddress(resolved, port), timeoutMs)
+            raw.connect(InetSocketAddress(resolved, port), effTimeout)
             raw to (resolved.hostAddress ?: host)
         } catch (e: IOException) {
             raw.close()
@@ -140,11 +139,11 @@ object SstpTransportHelper {
                 log.w("TCP ke ${resolved.hostAddress} gagal; retry ke IP daftar $fallbackIp")
                 val retrySock = Socket().apply {
                     tcpNoDelay = true
-                    soTimeout = timeoutMs
+                    soTimeout = effTimeout
                     keepAlive = true
                 }
                 try { protector.protect(retrySock) } catch (_: Exception) {}
-                retrySock.connect(InetSocketAddress(fallbackIp, port), timeoutMs)
+                retrySock.connect(InetSocketAddress(fallbackIp, port), effTimeout)
                 retrySock to fallbackIp
             } else {
                 throw e
@@ -400,9 +399,14 @@ class AltSstpEngine(
     override fun connect(): NegotiatedInfo {
         if (closed.get()) throw IOException("MS-SSTP Alt sudah ditutup")
 
+        val effectivePppTimeoutSec = if (cfg.proxyEnabled) {
+            cfg.pppAuthTimeoutSec.coerceAtLeast(35)
+        } else {
+            cfg.pppAuthTimeoutSec.coerceAtLeast(20)
+        }
+
         val primarySni = cfg.sni.ifBlank { cfg.host }.trim().takeIf { !HostResolver.isIpLiteral(it) }
         val hostSni = cfg.host.trim().takeIf { it.isNotBlank() && it != primarySni && !HostResolver.isIpLiteral(it) }
-        val effectivePppTimeoutSec = if (cfg.proxyEnabled) maxOf(cfg.pppAuthTimeoutSec, 35) else cfg.pppAuthTimeoutSec
 
         val profiles = buildList {
             if (primarySni != null) {
@@ -431,7 +435,7 @@ class AltSstpEngine(
                     host = cfg.host,
                     port = cfg.port,
                     fallbackIp = cfg.fallbackIp,
-                    timeoutMs = if (cfg.proxyEnabled) maxOf(cfg.connectTimeoutMs, 20_000) else cfg.connectTimeoutMs,
+                    timeoutMs = cfg.connectTimeoutMs,
                     proxyEnabled = cfg.proxyEnabled,
                     proxyHost = cfg.proxyHost,
                     proxyPort = cfg.proxyPort,
@@ -460,6 +464,8 @@ class AltSstpEngine(
                 } else {
                     val ssl = (ctx.socketFactory.createSocket(raw, profile.sni ?: resolvedIp, cfg.port, true) as SSLSocket).apply {
                         useClientMode = true
+                        keepAlive = true
+                        tcpNoDelay = true
                         val params: SSLParameters = sslParameters
                         params.serverNames = if (profile.sni != null) listOf(SNIHostName(profile.sni)) else emptyList()
                         sslParameters = params
@@ -477,7 +483,6 @@ class AltSstpEngine(
 
                 tlsChannel = tls
                 outStream = tls.output
-                tls.setReadTimeout(effectivePppTimeoutSec * 1000)
                 log.i("SSTP-Alt: TLS OK (${tls.protocol} / ${tls.cipherSuite})")
 
                 val corrId = UUID.randomUUID().toString()
@@ -522,7 +527,7 @@ class AltSstpEngine(
         tls: TlsChannel,
         serverAddr: InetAddress,
         usedSni: String?,
-        effectivePppTimeoutSec: Int
+        pppTimeoutSec: Int
     ): NegotiatedInfo {
         val ready = CountDownLatch(1)
         val result = AtomicReference<NegotiatedInfo?>(null)
@@ -559,6 +564,7 @@ class AltSstpEngine(
             }
         )
         ppp = enginePpp
+        // Matikan socket timeout saat reader loop SSTP berjalan agar koneksi idle/proxy tidak terputus prematur
         tls.setReadTimeout(0)
 
         Thread({
@@ -622,8 +628,8 @@ class AltSstpEngine(
             }
         }, "sstp-alt-rx").apply { isDaemon = true; start() }
 
-        if (!ready.await(effectivePppTimeoutSec.toLong().coerceAtLeast(15L), TimeUnit.SECONDS)) {
-            throw IOException("Timeout menunggu negosiasi PPP/IPCP SSTP (${effectivePppTimeoutSec}s)")
+        if (!ready.await(pppTimeoutSec.toLong(), TimeUnit.SECONDS)) {
+            throw IOException("Timeout menunggu negosiasi PPP/IPCP SSTP (${pppTimeoutSec}s)")
         }
         val finalInfo = result.get() ?: throw IOException(pppErr.get() ?: "Negosiasi PPP SSTP gagal")
         log.i("SSTP-Alt: TUNNEL UP! IP=${finalInfo.localIPv4?.hostAddress ?: "-"}, Auth=${finalInfo.auth}, DNS=${finalInfo.dnsServers.firstOrNull()?.hostAddress ?: "-"}")
@@ -868,7 +874,8 @@ object VpnEngineRouter {
                     proxyHost = "127.0.0.1",
                     proxyPort = proxyPort,
                     proxyUser = "",
-                    proxyPass = ""
+                    proxyPass = "",
+                    pppAuthTimeoutSec = maxOf(cfg.pppAuthTimeoutSec, 35)
                 ),
                 log,
                 SocketProtector.NONE

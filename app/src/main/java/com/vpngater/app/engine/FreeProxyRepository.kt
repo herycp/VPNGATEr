@@ -41,7 +41,9 @@ data class FreeProxyItem(
     val anonymity: String,
     val score: Int,
     val country: String,
-    val city: String
+    val city: String,
+    val username: String = "",
+    val password: String = ""
 )
 
 object FreeProxyRepository {
@@ -55,6 +57,11 @@ object FreeProxyRepository {
 
     private val cachedByUrl = mutableMapOf<String, List<FreeProxyItem>>()
     private var lastLoadedUrl: String = PROXIFLY_JSON_URL
+
+    private val URI_REGEX = Regex(
+        """^(?:(http|https|socks4a?|socks5h?)://)?(?:([^:@\s]+)(?::([^@\s]*))?@)?(\[[^\]]+\]|[^:\s#/@]+):(\d{1,5})(?:[/?#].*)?$""",
+        RegexOption.IGNORE_CASE
+    )
 
     fun getCached(sourceUrl: String = lastLoadedUrl): List<FreeProxyItem> =
         cachedByUrl[sourceUrl].orEmpty()
@@ -90,7 +97,7 @@ object FreeProxyRepository {
             return existing
         }
         return withContext(Dispatchers.IO) {
-            val raw = downloadJson(targetUrl)
+            val raw = downloadText(targetUrl)
             val parsed = parseProxiesAuto(raw, targetUrl)
             cachedByUrl[targetUrl] = parsed
             lastLoadedUrl = targetUrl
@@ -98,7 +105,7 @@ object FreeProxyRepository {
         }
     }
 
-    private fun downloadJson(targetUrl: String): String {
+    private fun downloadText(targetUrl: String): String {
         val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15000
@@ -116,23 +123,19 @@ object FreeProxyRepository {
     }
 
     /**
-     * Mendeteksi otomatis format JSON array (Proxifly/Proxmint), JSON object (`proxies`/`data`),
-     * atau plain text URI (`socks4://`, `socks5://`, `http://`, `https://`, `IP:port`).
+     * Parser terpadu yang mendukung:
+     * 1. JSON array (Proxifly / Proxmint / array of objects)
+     * 2. JSON object wrapper (Proxmint `{ "proxies": [...] }` / `{ "data": [...] }`)
+     * 3. URI (`socks5://`, `socks4://`, `http://`, `https://`, optional `user:pass@`)
+     * 4. Plain text (`IP:port` per baris)
      */
     fun parseProxiesAuto(raw: String, sourceUrl: String = ""): List<FreeProxyItem> {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return emptyList()
         return when {
             trimmed.startsWith("[") -> parseJsonArray(JSONArray(trimmed), sourceUrl)
-            trimmed.startsWith("{") -> {
-                val obj = JSONObject(trimmed)
-                val arr = obj.optJSONArray("proxies")
-                    ?: obj.optJSONArray("data")
-                    ?: obj.optJSONArray("list")
-                    ?: JSONArray()
-                parseJsonArray(arr, sourceUrl)
-            }
-            else -> parsePlainText(trimmed, sourceUrl)
+            trimmed.startsWith("{") -> parseJsonObjectWrapper(trimmed, sourceUrl)
+            else -> parsePlainTextOrUri(trimmed, sourceUrl)
         }
     }
 
@@ -141,119 +144,149 @@ object FreeProxyRepository {
         return when {
             "socks5" in u -> "socks5"
             "socks4" in u -> "socks4"
+            "https" in u -> "https"
             else -> "http"
         }
     }
 
-    private fun parsePlainText(raw: String, sourceUrl: String): List<FreeProxyItem> {
-        val defaultProto = inferDefaultProtocol(sourceUrl)
-        val seen = LinkedHashSet<String>()
-        val result = ArrayList<FreeProxyItem>()
-        val uriRegex = Regex(
-            """^(?:(http|https|socks4a?|socks5h?)://)?(?:[^@\s]+@)?\[?([^\s:\]#]+)]?:(\d{1,5})(?:[/?#].*)?$""",
-            RegexOption.IGNORE_CASE
-        )
-
-        raw.lineSequence().forEach { line ->
-            val cleaned = line.trim().trim('"', ',', ';')
-            if (cleaned.isEmpty() || cleaned.startsWith("#") || cleaned.startsWith("//")) return@forEach
-            val match = uriRegex.find(cleaned) ?: return@forEach
-            val rawProto = match.groupValues[1].lowercase().ifBlank { defaultProto }
-            val normalizedProto = when (rawProto) {
-                "socks4a" -> "socks4"
-                "socks5h" -> "socks5"
-                "https" -> "http"
-                else -> rawProto
-            }
-            val isHttps = rawProto == "https"
-            val ip = match.groupValues[2].trim()
-            val port = match.groupValues[3].toIntOrNull() ?: return@forEach
-            if (ip.isBlank() || port !in 1..65535) return@forEach
-
-            val key = "$rawProto://$ip:$port"
-            if (!seen.add(key)) return@forEach
-
-            result.add(
-                FreeProxyItem(
-                    proxy = key,
-                    protocol = normalizedProto,
-                    ip = ip,
-                    port = port,
-                    https = isHttps,
-                    anonymity = "unknown",
-                    score = 50,
-                    country = "??",
-                    city = "URI/Text List"
-                )
-            )
+    private fun normalizeProtocol(rawProto: String, defaultProto: String): Pair<String, Boolean> {
+        val p = rawProto.lowercase().trim()
+        return when {
+            p == "socks5h" || p == "socks5" -> "socks5" to false
+            p == "socks4a" || p == "socks4" -> "socks4" to false
+            p == "https" -> "http" to true
+            p == "http" -> "http" to false
+            else -> (if (defaultProto == "https") "http" else defaultProto) to (defaultProto == "https")
         }
-        return result
+    }
+
+    private fun parseJsonObjectWrapper(raw: String, sourceUrl: String): List<FreeProxyItem> {
+        val root = JSONObject(raw)
+        val arr = root.optJSONArray("proxies")
+            ?: root.optJSONArray("data")
+            ?: root.optJSONArray("list")
+            ?: root.optJSONArray("results")
+            ?: return emptyList()
+        return parseJsonArray(arr, sourceUrl)
     }
 
     private fun parseJsonArray(arr: JSONArray, sourceUrl: String): List<FreeProxyItem> {
         val defaultProto = inferDefaultProtocol(sourceUrl)
+        val seen = LinkedHashSet<String>()
         val result = ArrayList<FreeProxyItem>(arr.length())
+
         for (i in 0 until arr.length()) {
-            val rawElem = arr.opt(i)
-            if (rawElem is String) {
-                result.addAll(parsePlainText(rawElem, sourceUrl))
+            val itemObj = arr.optJSONObject(i)
+            if (itemObj == null) {
+                val strItem = arr.optString(i).trim()
+                if (strItem.isNotEmpty()) {
+                    parseSingleLine(strItem, defaultProto)?.let { parsed ->
+                        if (seen.add(parsed.proxy)) result.add(parsed)
+                    }
+                }
                 continue
             }
-            val obj = rawElem as? JSONObject ?: continue
-            val geo = obj.optJSONObject("geolocation")
-            val proxyStr = obj.optString("proxy").ifBlank { obj.optString("url") }.trim()
 
-            var ip = obj.optString("ip").ifBlank { obj.optString("host") }.trim()
-            var port = obj.optInt("port", 0)
-            var proto = obj.optString("protocol")
-                .ifBlank { obj.optString("type") }
-                .ifBlank { defaultProto }
-                .lowercase()
-            var isHttps = obj.optBoolean("https", false) || proto == "https"
+            val geo = itemObj.optJSONObject("geolocation") ?: itemObj.optJSONObject("geo")
+            val rawProxyField = itemObj.optString("proxy", itemObj.optString("url", "")).trim()
+            val ipField = itemObj.optString("ip", itemObj.optString("host", itemObj.optString("address", ""))).trim()
+            val portField = itemObj.optInt("port", itemObj.optString("port", "0").toIntOrNull() ?: 0)
+            val protoField = itemObj.optString(
+                "protocol",
+                itemObj.optString("type", itemObj.optString("scheme", defaultProto))
+            ).trim()
 
-            if ((ip.isBlank() || port <= 0) && proxyStr.isNotBlank()) {
-                val parsedUri = parsePlainText(proxyStr, sourceUrl).firstOrNull()
-                if (parsedUri != null) {
-                    ip = parsedUri.ip
-                    port = parsedUri.port
-                    proto = parsedUri.protocol
-                    isHttps = isHttps || parsedUri.https
-                }
-            }
-            if (ip.isBlank() || port !in 1..65535) continue
+            val (proto, inferredHttps) = normalizeProtocol(protoField, defaultProto)
+            val isHttps = itemObj.optBoolean("https", itemObj.optBoolean("ssl", inferredHttps))
+            val anonymity = itemObj.optString("anonymity", itemObj.optString("anon", "unknown"))
+                .ifBlank { "unknown" }.lowercase()
+            val score = itemObj.optInt("score", itemObj.optInt("quality", itemObj.optInt("speed", 50)))
+            val country = (
+                geo?.optString("country").orEmpty()
+                    .ifBlank { itemObj.optString("country", itemObj.optString("country_code", "")) }
+                ).ifBlank { "??" }.uppercase()
+            val city = (
+                geo?.optString("city").orEmpty()
+                    .ifBlank { itemObj.optString("city", "") }
+                ).ifBlank { "Unknown" }
+            val user = itemObj.optString("username", itemObj.optString("user", "")).trim()
+            val pass = itemObj.optString("password", itemObj.optString("pass", ""))
 
-            val normalizedProto = when (proto) {
-                "socks4a" -> "socks4"
-                "socks5h" -> "socks5"
-                "https" -> "http"
-                else -> proto
-            }
-            val country = geo?.optString("country")
-                ?.ifBlank { obj.optString("country") }
-                .orEmpty()
-                .ifBlank { obj.optString("country_code") }
-                .ifBlank { "??" }
-                .uppercase()
-            val city = geo?.optString("city")
-                ?.ifBlank { obj.optString("city") }
-                .orEmpty()
-                .ifBlank { "Unknown" }
+            val parsedFromUri = if (rawProxyField.isNotEmpty() && (ipField.isBlank() || portField <= 0)) {
+                parseSingleLine(rawProxyField, defaultProto)
+            } else null
+
+            val finalIp = ipField.ifBlank { parsedFromUri?.ip.orEmpty() }
+            val finalPort = if (portField in 1..65535) portField else (parsedFromUri?.port ?: 0)
+            if (finalIp.isBlank() || finalPort !in 1..65535) continue
+
+            val finalProto = if (protoField.isNotBlank()) proto else (parsedFromUri?.protocol ?: proto)
+            val finalHttps = isHttps || (parsedFromUri?.https == true)
+            val finalUser = user.ifBlank { parsedFromUri?.username.orEmpty() }
+            val finalPass = pass.ifBlank { parsedFromUri?.password.orEmpty() }
+            val key = "$finalProto://$finalIp:$finalPort"
+            if (!seen.add(key)) continue
 
             result.add(
                 FreeProxyItem(
-                    proxy = proxyStr.ifBlank { "$normalizedProto://$ip:$port" },
-                    protocol = normalizedProto,
-                    ip = ip,
-                    port = port,
-                    https = isHttps,
-                    anonymity = obj.optString("anonymity", "unknown").lowercase(),
-                    score = obj.optInt("score", obj.optInt("uptime", 0)),
+                    proxy = key,
+                    protocol = finalProto,
+                    ip = finalIp,
+                    port = finalPort,
+                    https = finalHttps,
+                    anonymity = anonymity,
+                    score = score,
                     country = country,
-                    city = city
+                    city = city,
+                    username = finalUser,
+                    password = finalPass
                 )
             )
         }
         return result.sortedByDescending { it.score }
+    }
+
+    private fun parsePlainTextOrUri(raw: String, sourceUrl: String): List<FreeProxyItem> {
+        val defaultProto = inferDefaultProtocol(sourceUrl)
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<FreeProxyItem>()
+
+        raw.lineSequence().forEach { line ->
+            val cleaned = line.trim()
+            if (cleaned.isEmpty() || cleaned.startsWith("#") || cleaned.startsWith("//")) return@forEach
+            val firstToken = cleaned.substringBefore(' ').substringBefore('\t').trim()
+            val parsed = parseSingleLine(firstToken, defaultProto) ?: return@forEach
+            if (seen.add(parsed.proxy)) {
+                result.add(parsed)
+            }
+        }
+        return result
+    }
+
+    private fun parseSingleLine(token: String, defaultProto: String): FreeProxyItem? {
+        val match = URI_REGEX.find(token.trim()) ?: return null
+        val rawScheme = match.groupValues[1].lowercase().ifBlank { defaultProto }
+        val (proto, isHttps) = normalizeProtocol(rawScheme, defaultProto)
+        val user = match.groupValues[2]
+        val pass = match.groupValues[3]
+        val ip = match.groupValues[4].removePrefix("[").removeSuffix("]").trim()
+        val port = match.groupValues[5].toIntOrNull() ?: return null
+        if (ip.isBlank() || port !in 1..65535) return null
+
+        val key = "$proto://$ip:$port"
+        return FreeProxyItem(
+            proxy = key,
+            protocol = proto,
+            ip = ip,
+            port = port,
+            https = isHttps,
+            anonymity = "unknown",
+            score = 50,
+            country = "??",
+            city = if (match.groupValues[1].isNotBlank()) "URI List" else "Plain List",
+            username = user,
+            password = pass
+        )
     }
 
     fun filter(
@@ -509,7 +542,14 @@ object FreeProxyRepository {
 
                 holder.itemView.setOnClickListener {
                     saveSelectedMeta(context, item)
-                    EnginePrefs.setUpstreamProxy(context, true, item.ip, item.port, "", "")
+                    EnginePrefs.setUpstreamProxy(
+                        context,
+                        true,
+                        item.ip,
+                        item.port,
+                        item.username,
+                        item.password
+                    )
                     onPicked(item)
                     dialogRef?.dismiss()
                 }

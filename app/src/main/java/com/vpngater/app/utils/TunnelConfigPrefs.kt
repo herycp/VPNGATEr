@@ -15,14 +15,14 @@ import java.util.UUID
  * Penyimpanan preferensi terpusat untuk seluruh aturan tunneling modern,
  * server DoH, MTU, serta CRUD profil App Filtering dan IP/Host Filtering.
  *
- * Catatan: flag legacy CloudflareDNS (cloudflare_routing_enabled) telah dinonaktifkan
- * dan otomatis dihapus dari preferensi saat diakses agar tidak meninggalkan state ON lama.
+ * Catatan revisi: sisa flag `cloudflare_routing_enabled` sudah dibersihkan
+ * agar tidak ada lagi `CloudflareDNS=ON` yang bocor dari preferensi lama.
  */
 object TunnelConfigPrefs {
 
     private const val PREF_NAME = "vpngater_tunnel_rules_prefs"
 
-    private const val KEY_CLOUDFLARE_ROUTING = "cloudflare_routing_enabled"
+    private const val KEY_LEGACY_CLOUDFLARE_ROUTING = "cloudflare_routing_enabled"
     private const val KEY_CLIENT_DNS = "client_dns_enabled"
     private const val KEY_DOH_ONLY = "doh_only_enabled"
     private const val KEY_DOH_PROVIDER_ID = "selected_doh_provider_id"
@@ -51,22 +51,27 @@ object TunnelConfigPrefs {
         "192.168.0.0/16"
     )
 
-    private fun prefs(context: Context): SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-
-    // --- Cloudflare Routing (LEGACY - Selalu OFF & dibersihkan) ---
-    @Deprecated("Opsi CloudflareDNS/Routing di Rules telah dihapus; selalu mengembalikan false")
-    fun isCloudflareRoutingEnabled(context: Context): Boolean {
-        val sp = prefs(context)
-        if (sp.contains(KEY_CLOUDFLARE_ROUTING)) {
-            sp.edit().remove(KEY_CLOUDFLARE_ROUTING).apply()
+    private fun prefs(context: Context): SharedPreferences {
+        val sp = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        if (sp.contains(KEY_LEGACY_CLOUDFLARE_ROUTING)) {
+            sp.edit().remove(KEY_LEGACY_CLOUDFLARE_ROUTING).apply()
         }
+        return sp
+    }
+
+    /**
+     * Stub kompatibilitas: selalu mengembalikan `false` dan menghapus sisa key lama
+     * apabila ada komponen lain yang masih memanggil fungsi ini.
+     */
+    @Deprecated("Flag CloudflareDNS sudah dihapus dari Rules")
+    fun isCloudflareRoutingEnabled(context: Context): Boolean {
+        prefs(context)
         return false
     }
 
-    @Deprecated("Opsi CloudflareDNS/Routing di Rules telah dihapus; pemanggilan ini membersihkan key lama")
+    @Deprecated("Flag CloudflareDNS sudah dihapus dari Rules")
     fun setCloudflareRoutingEnabled(context: Context, @Suppress("UNUSED_PARAMETER") enabled: Boolean) {
-        prefs(context).edit().remove(KEY_CLOUDFLARE_ROUTING).apply()
+        prefs(context).edit().remove(KEY_LEGACY_CLOUDFLARE_ROUTING).apply()
     }
 
     // --- Client DNS ---
