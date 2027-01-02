@@ -50,7 +50,7 @@ data class AltEngineConfig(
     val sni: String = "",
     val trustAllCerts: Boolean = true,
     val connectTimeoutMs: Int = 15_000,
-    val pppAuthTimeoutSec: Int = 18,
+    val pppAuthTimeoutSec: Int = 25,
     val enableIpv6: Boolean = false,
     val ovpnRawConfig: String? = null,
     val proxyEnabled: Boolean = false,
@@ -95,10 +95,12 @@ object SstpTransportHelper {
 
         if (proxyEnabled && proxyHost.isNotBlank()) {
             val cleanProxyHost = proxyHost.trim()
+            val effectiveTimeout = timeoutMs.coerceAtLeast(20_000)
+            raw.soTimeout = effectiveTimeout
             log.i("Proxy: membuka TCP ke $cleanProxyHost:$proxyPort untuk CONNECT $host:$port")
             val pAddr = HostResolver.resolve(cleanProxyHost, "proxy").first()
             try {
-                raw.connect(InetSocketAddress(pAddr, proxyPort), timeoutMs)
+                raw.connect(InetSocketAddress(pAddr, proxyPort), effectiveTimeout)
                 val target = if (host.contains(':')) "[$host]:$port" else "$host:$port"
                 val sb = StringBuilder(
                     "CONNECT $target HTTP/1.1\r\n" +
@@ -120,7 +122,7 @@ object SstpTransportHelper {
                     throw IOException("HTTP proxy menolak CONNECT: ${status.ifBlank { "(EOF / empty)" }}")
                 }
                 log.i("Proxy: CONNECT OK ($status)")
-                raw.soTimeout = timeoutMs
+                raw.soTimeout = effectiveTimeout
                 return raw to (pAddr.hostAddress ?: cleanProxyHost)
             } catch (e: IOException) {
                 runCatching { raw.close() }
@@ -400,6 +402,7 @@ class AltSstpEngine(
 
         val primarySni = cfg.sni.ifBlank { cfg.host }.trim().takeIf { !HostResolver.isIpLiteral(it) }
         val hostSni = cfg.host.trim().takeIf { it.isNotBlank() && it != primarySni && !HostResolver.isIpLiteral(it) }
+        val effectivePppTimeoutSec = if (cfg.proxyEnabled) maxOf(cfg.pppAuthTimeoutSec, 35) else cfg.pppAuthTimeoutSec
 
         val profiles = buildList {
             if (primarySni != null) {
@@ -428,7 +431,7 @@ class AltSstpEngine(
                     host = cfg.host,
                     port = cfg.port,
                     fallbackIp = cfg.fallbackIp,
-                    timeoutMs = cfg.connectTimeoutMs,
+                    timeoutMs = if (cfg.proxyEnabled) maxOf(cfg.connectTimeoutMs, 20_000) else cfg.connectTimeoutMs,
                     proxyEnabled = cfg.proxyEnabled,
                     proxyHost = cfg.proxyHost,
                     proxyPort = cfg.proxyPort,
@@ -460,7 +463,7 @@ class AltSstpEngine(
                         val params: SSLParameters = sslParameters
                         params.serverNames = if (profile.sni != null) listOf(SNIHostName(profile.sni)) else emptyList()
                         sslParameters = params
-                        soTimeout = cfg.pppAuthTimeoutSec * 1000
+                        soTimeout = effectivePppTimeoutSec * 1000
                         val validProtos = supportedProtocols.filter { it in profile.protocols }
                         if (validProtos.isNotEmpty()) enabledProtocols = validProtos.toTypedArray()
                         if (profile.useCompactCiphers) {
@@ -474,6 +477,7 @@ class AltSstpEngine(
 
                 tlsChannel = tls
                 outStream = tls.output
+                tls.setReadTimeout(effectivePppTimeoutSec * 1000)
                 log.i("SSTP-Alt: TLS OK (${tls.protocol} / ${tls.cipherSuite})")
 
                 val corrId = UUID.randomUUID().toString()
@@ -499,7 +503,7 @@ class AltSstpEngine(
                     tls.output.flush()
                 }
 
-                return runSstpAndPppLoop(tls, InetAddress.getByName(resolvedIp), profile.sni)
+                return runSstpAndPppLoop(tls, InetAddress.getByName(resolvedIp), profile.sni, effectivePppTimeoutSec)
             } catch (e: Exception) {
                 lastErr = e
                 log.w("SSTP-Alt: ${profile.label} gagal: ${e.message}")
@@ -514,7 +518,12 @@ class AltSstpEngine(
         )
     }
 
-    private fun runSstpAndPppLoop(tls: TlsChannel, serverAddr: InetAddress, usedSni: String?): NegotiatedInfo {
+    private fun runSstpAndPppLoop(
+        tls: TlsChannel,
+        serverAddr: InetAddress,
+        usedSni: String?,
+        effectivePppTimeoutSec: Int
+    ): NegotiatedInfo {
         val ready = CountDownLatch(1)
         val result = AtomicReference<NegotiatedInfo?>(null)
         val pppErr = AtomicReference<String?>(null)
@@ -613,8 +622,8 @@ class AltSstpEngine(
             }
         }, "sstp-alt-rx").apply { isDaemon = true; start() }
 
-        if (!ready.await(cfg.pppAuthTimeoutSec.toLong().coerceAtLeast(15L), TimeUnit.SECONDS)) {
-            throw IOException("Timeout menunggu negosiasi PPP/IPCP SSTP")
+        if (!ready.await(effectivePppTimeoutSec.toLong().coerceAtLeast(15L), TimeUnit.SECONDS)) {
+            throw IOException("Timeout menunggu negosiasi PPP/IPCP SSTP (${effectivePppTimeoutSec}s)")
         }
         val finalInfo = result.get() ?: throw IOException(pppErr.get() ?: "Negosiasi PPP SSTP gagal")
         log.i("SSTP-Alt: TUNNEL UP! IP=${finalInfo.localIPv4?.hostAddress ?: "-"}, Auth=${finalInfo.auth}, DNS=${finalInfo.dnsServers.firstOrNull()?.hostAddress ?: "-"}")
@@ -773,7 +782,6 @@ object VpnEngineRouter {
         PppOverL2tpAdapter(username = user, password = pass, enableIpv6 = v6, log = log)
     }
 
-    /** Memastikan port lokal 127.0.0.1 benar-benar listening agar tidak gagal ECONNREFUSED sesaat. */
     private fun waitForLocalTcpReady(port: Int, label: String, log: VpnLogger, timeoutMs: Long = 2000L): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastErr: Exception? = null
@@ -797,7 +805,6 @@ object VpnEngineRouter {
         return false
     }
 
-    /** Membuat instance WireGuard / WARP / AmneziaWG Pure Kotlin standalone. */
     fun buildWireGuardTunnel(
         profile: WgProfile,
         log: VpnLogger,
@@ -805,7 +812,6 @@ object VpnEngineRouter {
         endpointOverride: InetSocketAddress? = null
     ): IpTunnel = PureKotlinWireGuardEngine(profile, log, protector, endpointOverride)
 
-    /** Membuat tunnel L2TP/IPsec (otomatis terbungkus WireGuard bila chaining aktif). */
     fun buildL2tpTunnel(
         cfg: AltEngineConfig,
         log: VpnLogger,
@@ -845,7 +851,6 @@ object VpnEngineRouter {
         )
     }
 
-    /** Membungkus AltSstpEngine di atas WireGuard via local HTTP CONNECT proxy. */
     fun buildSstpTunnel(
         cfg: AltEngineConfig,
         log: VpnLogger,
@@ -871,7 +876,6 @@ object VpnEngineRouter {
         }
     }
 
-    /** Membungkus AltOpenVpnEngine (TCP/UDP) di atas WireGuard via direct loopback forwarder. */
     fun buildAltOpenVpnTunnel(
         cfg: AltEngineConfig,
         log: VpnLogger,

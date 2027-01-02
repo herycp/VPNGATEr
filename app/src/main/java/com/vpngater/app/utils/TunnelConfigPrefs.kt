@@ -14,6 +14,9 @@ import java.util.UUID
 /**
  * Penyimpanan preferensi terpusat untuk seluruh aturan tunneling modern,
  * server DoH, MTU, serta CRUD profil App Filtering dan IP/Host Filtering.
+ *
+ * Catatan: flag legacy CloudflareDNS (cloudflare_routing_enabled) telah dinonaktifkan
+ * dan otomatis dihapus dari preferensi saat diakses agar tidak meninggalkan state ON lama.
  */
 object TunnelConfigPrefs {
 
@@ -51,12 +54,19 @@ object TunnelConfigPrefs {
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
-    // --- Cloudflare Routing ---
-    fun isCloudflareRoutingEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_CLOUDFLARE_ROUTING, false)
+    // --- Cloudflare Routing (LEGACY - Selalu OFF & dibersihkan) ---
+    @Deprecated("Opsi CloudflareDNS/Routing di Rules telah dihapus; selalu mengembalikan false")
+    fun isCloudflareRoutingEnabled(context: Context): Boolean {
+        val sp = prefs(context)
+        if (sp.contains(KEY_CLOUDFLARE_ROUTING)) {
+            sp.edit().remove(KEY_CLOUDFLARE_ROUTING).apply()
+        }
+        return false
+    }
 
-    fun setCloudflareRoutingEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_CLOUDFLARE_ROUTING, enabled).apply()
+    @Deprecated("Opsi CloudflareDNS/Routing di Rules telah dihapus; pemanggilan ini membersihkan key lama")
+    fun setCloudflareRoutingEnabled(context: Context, @Suppress("UNUSED_PARAMETER") enabled: Boolean) {
+        prefs(context).edit().remove(KEY_CLOUDFLARE_ROUTING).apply()
     }
 
     // --- Client DNS ---
@@ -220,7 +230,6 @@ object TunnelConfigPrefs {
     }
 
     private fun createDefaultAppProfiles(context: Context): List<AppFilterProfile> {
-        // Sinkronisasi awal dengan aplikasi excluded yang sudah ada di Room (jika tersedia).
         val legacyExcluded = linkedSetOf(context.packageName, "com.google.android.projection.gearhead")
         try {
             com.vpngater.app.App.instance?.excludedAppDao?.getAllExcludedApps()

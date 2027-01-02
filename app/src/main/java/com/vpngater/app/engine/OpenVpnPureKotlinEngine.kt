@@ -10,7 +10,6 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.security.KeyFactory
@@ -43,6 +42,7 @@ import javax.net.ssl.X509TrustManager
  * - TLS 1.2 via SSLEngine (mendukung cert/key embedded PKCS#8 maupun PKCS#1 dari .ovpn)
  * - Negosiasi key_method_2 + OpenVPN TLS PRF (MD5 + SHA1) + PUSH_REQUEST / PUSH_REPLY
  * - Data Channel penuh: P_DATA_V1 (AES-CBC + HMAC-SHA1/256) dan P_DATA_V2 (AES-GCM)
+ * - Audit: keepAlive & tcpNoDelay aktif, soTimeout aman saat handshake/proxy, dan framing TCP tervalidasi.
  */
 class AltOpenVpnEngine(
     private val cfg: AltEngineConfig,
@@ -74,7 +74,6 @@ class AltOpenVpnEngine(
     @Volatile private var targetAddr: InetAddress? = null
     @Volatile private var established = false
 
-    // Kunci & state data channel
     @Volatile private var cipherName = "AES-128-CBC"
     @Volatile private var authName = "SHA1"
     @Volatile private var isGcm = false
@@ -105,6 +104,7 @@ class AltOpenVpnEngine(
         val target = HostResolver.resolve(cfg.host, "openvpn", cfg.fallbackIp).first()
         targetAddr = target
         val protoLabel = if (cfg.useUdp) "UDP" else "TCP"
+        val effectiveTimeoutMs = if (cfg.proxyEnabled) maxOf(cfg.connectTimeoutMs, 25_000) else cfg.connectTimeoutMs
         log.i("OpenVPN-Alt: memulai koneksi $protoLabel ke ${target.hostAddress}:${cfg.port} ($cipherName / $authName)")
 
         if (!cfg.useUdp) {
@@ -112,7 +112,7 @@ class AltOpenVpnEngine(
                 host = cfg.host,
                 port = cfg.port,
                 fallbackIp = cfg.fallbackIp,
-                timeoutMs = cfg.connectTimeoutMs,
+                timeoutMs = effectiveTimeoutMs,
                 proxyEnabled = cfg.proxyEnabled,
                 proxyHost = cfg.proxyHost,
                 proxyPort = cfg.proxyPort,
@@ -121,7 +121,9 @@ class AltOpenVpnEngine(
                 protector = protector,
                 log = log
             )
-            opened.soTimeout = 0
+            opened.tcpNoDelay = true
+            opened.keepAlive = true
+            opened.soTimeout = effectiveTimeoutMs
             tcpSock = opened
             tcpOut = opened.getOutputStream()
             socketProtected = true
@@ -134,52 +136,46 @@ class AltOpenVpnEngine(
             udpSock = ds
         }
 
-        // Mulai RX loop kontrol + data
         Thread({ rxLoop() }, "ovpn-alt-rx").apply { isDaemon = true; start() }
 
-        // 1) Kirim P_CONTROL_HARD_RESET_CLIENT_V2 (opcode=7) dan tunggu balasan server (opcode=8)
         sendHardResetClient()
-        val deadlineReset = System.currentTimeMillis() + cfg.connectTimeoutMs
+        val deadlineReset = System.currentTimeMillis() + effectiveTimeoutMs
         while (remoteSid == null && !closed.get() && System.currentTimeMillis() < deadlineReset) {
-            Thread.sleep(150)
+            Thread.sleep(250)
             if (remoteSid == null) sendHardResetClient()
         }
         val srvSid = remoteSid ?: throw IOException("Server tidak membalas P_HARD_RESET_SERVER_V2")
         flushAcks()
         log.i("OpenVPN-Alt: sesi kontrol terbentuk, memulai TLS 1.2 SSLEngine...")
 
-        // 2) Jalankan TLS 1.2 di atas P_CONTROL_V1 menggunakan SSLEngine
         val sslCtx = buildSslContext(parsed, cfg.trustAllCerts)
         val engine = sslCtx.createSSLEngine(cfg.host, cfg.port).apply {
             useClientMode = true
             enabledProtocols = supportedProtocols.filter { it == "TLSv1.2" }.toTypedArray()
                 .ifEmpty { supportedProtocols }
         }
-        runTlsHandshake(engine)
+        runTlsHandshake(engine, effectiveTimeoutMs)
         log.i("OpenVPN-Alt: TLS OK (${engine.session.protocol} / ${engine.session.cipherSuite})")
 
-        // 3) Pertukaran key_method_2
         val clientPreMaster = ByteArray(48).also { rnd.nextBytes(it) }
         val clientR1 = ByteArray(32).also { rnd.nextBytes(it) }
         val clientR2 = ByteArray(32).also { rnd.nextBytes(it) }
         val km2Req = buildKeyMethod2Request(clientPreMaster, clientR1, clientR2, parsed)
         tlsWrite(engine, km2Req)
 
-        val km2Resp = tlsRead(engine, 10_000L)
+        val km2Resp = tlsRead(engine, 12_000L)
             ?: throw IOException("Tidak menerima balasan key_method_2 dari server")
         val (srvR1, srvR2, srvOpts) = parseKeyMethod2Response(km2Resp)
         log.d("OpenVPN-Alt: opsi server: $srvOpts")
 
-        // Derive OpenVPN master secret & key expansion (MD5 + SHA1 PRF)
         val master = openVpnPrf(clientPreMaster, "OpenVPN master secret", clientR1 + srvR1, 48)
         val key2 = openVpnPrf(master, "OpenVPN key expansion", clientR2 + srvR2 + localSid + srvSid, 256)
         applyDataKeys(key2)
 
-        // 4) PUSH_REQUEST -> PUSH_REPLY
         var pushReply = ""
-        for (i in 1..4) {
+        for (i in 1..5) {
             tlsWrite(engine, "PUSH_REQUEST\u0000".toByteArray(Charsets.US_ASCII))
-            val chunk = tlsRead(engine, 3500L)
+            val chunk = tlsRead(engine, 4000L)
             if (chunk != null) {
                 val txt = String(chunk, Charsets.US_ASCII).trimEnd('\u0000')
                 if (txt.startsWith("PUSH_REPLY")) {
@@ -194,6 +190,8 @@ class AltOpenVpnEngine(
         log.i("OpenVPN-Alt: PUSH_REPLY diterima")
 
         val info = parsePushReply(pushReply, target, key2, engine.session.protocol, engine.session.cipherSuite)
+        // Setelah tunnel aktif, matikan read timeout agar sesi idle tidak putus sebelum keepalive
+        runCatching { tcpSock?.soTimeout = 0 }
         established = true
         Thread({ pingLoop() }, "ovpn-alt-ka").apply { isDaemon = true; start() }
 
@@ -217,9 +215,6 @@ class AltOpenVpnEngine(
         if (established) onClosed?.invoke("OpenVPN-Alt disconnected", false)
     }
 
-    // =========================================================================
-    // Data Channel (P_DATA_V1 CBC+HMAC & P_DATA_V2 GCM)
-    // =========================================================================
     private fun applyDataKeys(key2: ByteArray) {
         val encLen = encKeyBits / 8
         val macAlg = if (authName.contains("256")) "HmacSHA256" else "HmacSHA1"
@@ -298,7 +293,7 @@ class AltOpenVpnEngine(
                 val dec = cipher.doFinal(ct)
                 val pad = dec.last().toInt() and 0xFF
                 if (pad !in 1..16 || pad > dec.size) return
-                dec.copyOfRange(4, dec.size - pad) // skip 4-byte packet_id
+                dec.copyOfRange(4, dec.size - pad)
             }
         } catch (_: Exception) {
             return
@@ -326,9 +321,6 @@ class AltOpenVpnEngine(
         }
     }
 
-    // =========================================================================
-    // Control Channel Framing & SSLEngine TLS
-    // =========================================================================
     private fun rxLoop() {
         try {
             if (!cfg.useUdp) {
@@ -337,7 +329,9 @@ class AltOpenVpnEngine(
                 while (!closed.get()) {
                     ins.readFully(lenBuf)
                     val pktLen = ((lenBuf[0].toInt() and 0xFF) shl 8) or (lenBuf[1].toInt() and 0xFF)
-                    if (pktLen <= 0 || pktLen > 65535) continue
+                    if (pktLen <= 0 || pktLen > MAX_TCP_FRAME_LEN) {
+                        throw IOException("Framing TCP OpenVPN tidak valid: $pktLen bytes")
+                    }
                     val pkt = ByteArray(pktLen)
                     ins.readFully(pkt)
                     handleWirePacket(pkt, pktLen)
@@ -365,7 +359,7 @@ class AltOpenVpnEngine(
         when (opcode) {
             6 -> handleDataPacket(b, n, isV2 = false)
             9 -> handleDataPacket(b, n, isV2 = true)
-            8 -> { // P_CONTROL_HARD_RESET_SERVER_V2
+            8 -> {
                 if (n < 14) return
                 remoteSid = b.copyOfRange(1, 9)
                 val ackCount = b[9].toInt() and 0xFF
@@ -378,8 +372,8 @@ class AltOpenVpnEngine(
                 }
                 flushAcks()
             }
-            5 -> Unit // P_ACK_V1
-            4 -> { // P_CONTROL_V1
+            5 -> Unit
+            4 -> {
                 if (n < 14) return
                 val ackCount = b[9].toInt() and 0xFF
                 var off = 10 + ackCount * 4
@@ -405,10 +399,10 @@ class AltOpenVpnEngine(
 
     private fun sendHardResetClient() {
         val out = ByteArrayOutputStream().apply {
-            write(0x38) // P_CONTROL_HARD_RESET_CLIENT_V2 (7 << 3)
+            write(0x38)
             write(localSid)
-            write(0) // ack count = 0
-            write(b32(0)) // msg packet-id = 0
+            write(0)
+            write(b32(0))
         }
         sendRawPacket(out.toByteArray())
         txMsgId.compareAndSet(0, 1)
@@ -421,7 +415,7 @@ class AltOpenVpnEngine(
         if (ids.isEmpty()) return
         ids.chunked(4).forEach { chunk ->
             val out = ByteArrayOutputStream().apply {
-                write(0x28) // P_ACK_V1 (5 << 3)
+                write(0x28)
                 write(localSid)
                 write(chunk.size)
                 chunk.forEach { write(b32(it)) }
@@ -437,7 +431,7 @@ class AltOpenVpnEngine(
             val chunkLen = minOf(1000, data.size - off)
             val id = txMsgId.getAndIncrement()
             val out = ByteArrayOutputStream().apply {
-                write(0x20) // P_CONTROL_V1 (4 << 3)
+                write(0x20)
                 write(localSid)
                 write(0)
                 write(b32(id))
@@ -452,6 +446,7 @@ class AltOpenVpnEngine(
         synchronized(txLock) {
             if (closed.get()) return
             if (!cfg.useUdp) {
+                if (pkt.isEmpty() || pkt.size > MAX_TCP_FRAME_LEN) return
                 val os = tcpOut ?: return
                 val framed = ByteArray(2 + pkt.size)
                 framed[0] = (pkt.size ushr 8).toByte()
@@ -467,14 +462,14 @@ class AltOpenVpnEngine(
         }
     }
 
-    private fun runTlsHandshake(engine: SSLEngine) {
+    private fun runTlsHandshake(engine: SSLEngine, timeoutMs: Int) {
         val netOut = ByteBuffer.allocate(engine.session.packetBufferSize)
         val netIn = ByteBuffer.allocate(engine.session.packetBufferSize * 2)
         val appEmpty = ByteBuffer.allocate(0)
         val appTmp = ByteBuffer.allocate(engine.session.applicationBufferSize)
         engine.beginHandshake()
 
-        val deadline = System.currentTimeMillis() + cfg.connectTimeoutMs
+        val deadline = System.currentTimeMillis() + timeoutMs
         var hs = engine.handshakeStatus
         while (hs != SSLEngineResult.HandshakeStatus.FINISHED &&
             hs != SSLEngineResult.HandshakeStatus.NOT_HANDSHAKING
@@ -498,8 +493,7 @@ class AltOpenVpnEngine(
                     val r = engine.unwrap(netIn, appTmp)
                     netIn.compact()
                     if (r.status == SSLEngineResult.Status.BUFFER_UNDERFLOW) {
-                        val chunk = tlsInQueue.poll(1500, TimeUnit.MILLISECONDS)
-                            ?: continue
+                        val chunk = tlsInQueue.poll(1500, TimeUnit.MILLISECONDS) ?: continue
                         netIn.put(chunk)
                     }
                     hs = r.handshakeStatus
@@ -552,9 +546,6 @@ class AltOpenVpnEngine(
         return null
     }
 
-    // =========================================================================
-    // Key Method 2 & OpenVPN PRF (MD5 XOR SHA1)
-    // =========================================================================
     private fun buildKeyMethod2Request(
         preMaster: ByteArray, r1: ByteArray, r2: ByteArray, parsed: OvpnParsed
     ): ByteArray {
@@ -578,7 +569,7 @@ class AltOpenVpnEngine(
     }
 
     private fun parseKeyMethod2Response(b: ByteArray): Triple<ByteArray, ByteArray, String> {
-        if (b.size < 69) throw IOException("key_method_2 server terlalu pendek (${b.size})")
+        if (b.size < 71) throw IOException("key_method_2 server terlalu pendek (${b.size})")
         val r1 = b.copyOfRange(5, 37)
         val r2 = b.copyOfRange(37, 69)
         val optLen = ((b[69].toInt() and 0xFF) shl 8) or (b[70].toInt() and 0xFF)
@@ -665,9 +656,6 @@ class AltOpenVpnEngine(
     private fun hmac(alg: String, key: ByteArray, data: ByteArray): ByteArray =
         Mac.getInstance(alg).apply { init(SecretKeySpec(key, alg)) }.doFinal(data)
 
-    // =========================================================================
-    // Parser .ovpn & SSLContext (PKCS#8 + PKCS#1 tanpa BouncyCastle)
-    // =========================================================================
     private data class OvpnParsed(
         val cipher: String,
         val auth: String,
@@ -776,6 +764,7 @@ class AltOpenVpnEngine(
             ((b[o + 2].toInt() and 0xFF) shl 8) or (b[o + 3].toInt() and 0xFF)
 
     companion object {
+        private const val MAX_TCP_FRAME_LEN = 16384
         private val OVPN_PING_MAGIC = byteArrayOf(
             0x2A, 0x18, 0x7B, 0xF3.toByte(), 0x64, 0x1E, 0xB4.toByte(), 0xCB.toByte(),
             0x07, 0xED.toByte(), 0x2D, 0x0A, 0x98.toByte(), 0x1F, 0xC7.toByte(), 0x48

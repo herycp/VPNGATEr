@@ -10,7 +10,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
-import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -26,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
@@ -116,15 +116,23 @@ object FreeProxyRepository {
     }
 
     /**
-     * Mendeteksi otomatis format JSON array (Proxifly) atau plain text (`IP:port` / `proto://IP:port`).
+     * Mendeteksi otomatis format JSON array (Proxifly/Proxmint), JSON object (`proxies`/`data`),
+     * atau plain text URI (`socks4://`, `socks5://`, `http://`, `https://`, `IP:port`).
      */
-    private fun parseProxiesAuto(raw: String, sourceUrl: String): List<FreeProxyItem> {
+    fun parseProxiesAuto(raw: String, sourceUrl: String = ""): List<FreeProxyItem> {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return emptyList()
-        return if (trimmed.startsWith("[")) {
-            parseJson(trimmed)
-        } else {
-            parsePlainText(trimmed, sourceUrl)
+        return when {
+            trimmed.startsWith("[") -> parseJsonArray(JSONArray(trimmed), sourceUrl)
+            trimmed.startsWith("{") -> {
+                val obj = JSONObject(trimmed)
+                val arr = obj.optJSONArray("proxies")
+                    ?: obj.optJSONArray("data")
+                    ?: obj.optJSONArray("list")
+                    ?: JSONArray()
+                parseJsonArray(arr, sourceUrl)
+            }
+            else -> parsePlainText(trimmed, sourceUrl)
         }
     }
 
@@ -141,59 +149,107 @@ object FreeProxyRepository {
         val defaultProto = inferDefaultProtocol(sourceUrl)
         val seen = LinkedHashSet<String>()
         val result = ArrayList<FreeProxyItem>()
-        val lineRegex = Regex("""^(?:(http|https|socks4|socks5)://)?([^:\s#]+):(\d{1,5})(?:\s|$)""", RegexOption.IGNORE_CASE)
+        val uriRegex = Regex(
+            """^(?:(http|https|socks4a?|socks5h?)://)?(?:[^@\s]+@)?\[?([^\s:\]#]+)]?:(\d{1,5})(?:[/?#].*)?$""",
+            RegexOption.IGNORE_CASE
+        )
 
         raw.lineSequence().forEach { line ->
-            val cleaned = line.trim()
+            val cleaned = line.trim().trim('"', ',', ';')
             if (cleaned.isEmpty() || cleaned.startsWith("#") || cleaned.startsWith("//")) return@forEach
-            val match = lineRegex.find(cleaned) ?: return@forEach
-            val proto = match.groupValues[1].lowercase().ifBlank { defaultProto }
+            val match = uriRegex.find(cleaned) ?: return@forEach
+            val rawProto = match.groupValues[1].lowercase().ifBlank { defaultProto }
+            val normalizedProto = when (rawProto) {
+                "socks4a" -> "socks4"
+                "socks5h" -> "socks5"
+                "https" -> "http"
+                else -> rawProto
+            }
+            val isHttps = rawProto == "https"
             val ip = match.groupValues[2].trim()
             val port = match.groupValues[3].toIntOrNull() ?: return@forEach
             if (ip.isBlank() || port !in 1..65535) return@forEach
 
-            val key = "$proto://$ip:$port"
+            val key = "$rawProto://$ip:$port"
             if (!seen.add(key)) return@forEach
 
             result.add(
                 FreeProxyItem(
                     proxy = key,
-                    protocol = if (proto == "https") "http" else proto,
+                    protocol = normalizedProto,
                     ip = ip,
                     port = port,
-                    https = proto == "https",
+                    https = isHttps,
                     anonymity = "unknown",
                     score = 50,
                     country = "??",
-                    city = "Plain List"
+                    city = "URI/Text List"
                 )
             )
         }
         return result
     }
 
-    private fun parseJson(raw: String): List<FreeProxyItem> {
-        val arr = JSONArray(raw)
+    private fun parseJsonArray(arr: JSONArray, sourceUrl: String): List<FreeProxyItem> {
+        val defaultProto = inferDefaultProtocol(sourceUrl)
         val result = ArrayList<FreeProxyItem>(arr.length())
         for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
+            val rawElem = arr.opt(i)
+            if (rawElem is String) {
+                result.addAll(parsePlainText(rawElem, sourceUrl))
+                continue
+            }
+            val obj = rawElem as? JSONObject ?: continue
             val geo = obj.optJSONObject("geolocation")
-            val ip = obj.optString("ip").trim()
-            val port = obj.optInt("port", 0)
-            if (ip.isBlank() || port <= 0) continue
+            val proxyStr = obj.optString("proxy").ifBlank { obj.optString("url") }.trim()
 
-            val proto = obj.optString("protocol", "http").lowercase()
+            var ip = obj.optString("ip").ifBlank { obj.optString("host") }.trim()
+            var port = obj.optInt("port", 0)
+            var proto = obj.optString("protocol")
+                .ifBlank { obj.optString("type") }
+                .ifBlank { defaultProto }
+                .lowercase()
+            var isHttps = obj.optBoolean("https", false) || proto == "https"
+
+            if ((ip.isBlank() || port <= 0) && proxyStr.isNotBlank()) {
+                val parsedUri = parsePlainText(proxyStr, sourceUrl).firstOrNull()
+                if (parsedUri != null) {
+                    ip = parsedUri.ip
+                    port = parsedUri.port
+                    proto = parsedUri.protocol
+                    isHttps = isHttps || parsedUri.https
+                }
+            }
+            if (ip.isBlank() || port !in 1..65535) continue
+
+            val normalizedProto = when (proto) {
+                "socks4a" -> "socks4"
+                "socks5h" -> "socks5"
+                "https" -> "http"
+                else -> proto
+            }
+            val country = geo?.optString("country")
+                ?.ifBlank { obj.optString("country") }
+                .orEmpty()
+                .ifBlank { obj.optString("country_code") }
+                .ifBlank { "??" }
+                .uppercase()
+            val city = geo?.optString("city")
+                ?.ifBlank { obj.optString("city") }
+                .orEmpty()
+                .ifBlank { "Unknown" }
+
             result.add(
                 FreeProxyItem(
-                    proxy = obj.optString("proxy").ifBlank { "$proto://$ip:$port" },
-                    protocol = proto,
+                    proxy = proxyStr.ifBlank { "$normalizedProto://$ip:$port" },
+                    protocol = normalizedProto,
                     ip = ip,
                     port = port,
-                    https = obj.optBoolean("https", false),
+                    https = isHttps,
                     anonymity = obj.optString("anonymity", "unknown").lowercase(),
-                    score = obj.optInt("score", 0),
-                    country = geo?.optString("country").orEmpty().ifBlank { "??" }.uppercase(),
-                    city = geo?.optString("city").orEmpty().ifBlank { "Unknown" }
+                    score = obj.optInt("score", obj.optInt("uptime", 0)),
+                    country = country,
+                    city = city
                 )
             )
         }
@@ -245,7 +301,6 @@ object FreeProxyRepository {
             setPadding(px(14), px(14), px(14), px(10))
         }
 
-        // Dropdown sumber proxy (tampil otomatis jika sumber di JSON > 1)
         val sourceSpinner = if (proxySources.size > 1) {
             Spinner(context).apply {
                 layoutParams = LinearLayout.LayoutParams(
@@ -279,7 +334,6 @@ object FreeProxyRepository {
             }
         }
 
-        // Baris filter protokol
         val protoRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, px(8), 0, px(4))
@@ -287,7 +341,6 @@ object FreeProxyRepository {
         val protoOptions = listOf("all" to "ALL", "http" to "HTTP", "socks4" to "SOCKS4", "socks5" to "SOCKS5")
         val protoViews = mutableMapOf<String, TextView>()
 
-        // Baris filter anonymity + HTTPS
         val filterRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -330,7 +383,6 @@ object FreeProxyRepository {
         var dialogRef: AlertDialog? = null
 
         val shown = mutableListOf<FreeProxyItem>()
-        // Menyimpan hasil tes proxy sementara agar tidak hilang saat scroll RecyclerView
         val testResults = mutableMapOf<String, String>()
         val testingKeys = mutableSetOf<String>()
 
@@ -449,7 +501,7 @@ object FreeProxyRepository {
                         if (idx >= 0) notifyItemChanged(idx)
                         Toast.makeText(
                             context,
-                            "${item.ip}:${item.port} (${protoLabel}): ${res.message}",
+                            "${item.ip}:${item.port} ($protoLabel): ${res.message}",
                             Toast.LENGTH_SHORT
                         ).show()
                     }

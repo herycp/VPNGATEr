@@ -1016,7 +1016,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
             DashboardProtocol.WIREGUARD -> {
                 val cfMode = EnginePrefs.getCloudflareMode(ctx)
                 val modeShort = when (cfMode) {
-                    CloudflareMode.DNS_ONLY -> "DNS Only"
                     CloudflareMode.WARP_TUNNEL -> "WARP"
                     CloudflareMode.WARP_ANTI_FILTER -> "WARP+Noise"
                 }
