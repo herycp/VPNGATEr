@@ -19,8 +19,7 @@ import com.vpngater.app.models.ExcludedApp
 import com.vpngater.app.utils.DataUtil
 import de.blinkt.openvpn.core.OpenVPNService
 import kittoku.osc.service.SstpVpnService
-// Sesuaikan import ini dengan package SoftEtherVpnService di proyek Anda (cek di HomeFragment.kt)
-import com.vpngater.softether.SoftEtherVpnService
+import vn.unlimit.softether.SoftEtherVpnService
 
 class App : Application() {
     var dataUtil: DataUtil? = null
