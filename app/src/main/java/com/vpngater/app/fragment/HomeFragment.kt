@@ -1896,46 +1896,6 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
             proxyPass = EnginePrefs.getUpstreamProxyPass(ctx)
         )
     }
-    private fun startProxyToVpnConnection() {
-        val ctx = requireContext()
-        val pHost = EnginePrefs.getUpstreamProxyHost(ctx).trim()
-        val pPort = EnginePrefs.getUpstreamProxyPort(ctx)
-        val pProtoRaw = FreeProxyRepository.getSelectedProtocol(ctx)
-        val pProto = ProxyProtocol.fromString(pProtoRaw)
-
-        if (pHost.isBlank() || pPort <= 0) {
-            Toast.makeText(ctx, "Pilih proxy terlebih dahulu", Toast.LENGTH_SHORT).show()
-            showProxyListPicker()
-            return
-        }
-
-        // Dipisahkan dari Upstream Proxy (OpenVPN + Proxy):
-        // Sebelum memulai TUN standalone Proxy-only, lakukan uji cepat apakah proxy hidup.
-        isConnecting = true
-        statusDetailMessage = "Menguji proxy ${pProto.wireName.uppercase()} $pHost:$pPort..."
-        refreshHeroState()
-
-        viewLifecycleOwner.lifecycleScope.launch {
-            val test = ProxyTunnelConnector.testProxy(
-                proxyHost = pHost,
-                proxyPort = pPort,
-                protocol = pProto
-            )
-            if (!isAdded || _binding == null) return@launch
-            if (!test.alive) {
-                userWantsConnected = false
-                resetConnectingState("Proxy mati / tidak merespons: ${test.message}")
-                return@launch
-            }
-            // Proxy hidup, namun TUN standalone Proxy->VPN (tun2socks) belum terintegrasi
-            // sehingga tidak lagi diam-diam menumpang server VPN Gate (berbeda dari Upstream Proxy).
-            userWantsConnected = false
-            resetConnectingState(
-                "Proxy ${pProto.wireName.uppercase()} hidup (${test.latencyMs} ms). " +
-                    "Untuk tunnel via proxy sekarang gunakan OpenVPN TCP + Upstream Proxy."
-            )
-        }
-    }
 
     private fun startWireGuardConnection() {
         val ctx = requireContext()
@@ -2113,6 +2073,25 @@ class HomeFragment : Fragment(), VpnStatus.StateListener, ConnectionModeSync.Lis
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) requireContext().applicationContext.startForegroundService(intent) else requireContext().applicationContext.startService(intent)
         dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "sstp")
         statusDetailMessage = "Memulai MS-SSTP (kittoku) ke $targetHost..."
+    }
+
+    private fun startL2tpConnection(conn: VPNGateConnection, rules: ResolvedTunnelRules) {
+        val chainWg = activeChainProfileOrNull()
+        val proxyOn = isUpstreamProxyConfigured()
+        val cfg = buildAltConfig(conn, port = 1701, useUdp = true)
+        val label = buildString {
+            append("L2TP/IPsec")
+            if (chainWg != null) append(" + WG")
+            if (proxyOn) append(" • UpProxy")
+        }
+        dataUtil.setStringSetting(DataUtil.LAST_CONNECT_METHOD, "l2tp")
+        statusDetailMessage = if (proxyOn) "$label: menghubungkan via proxy ${cfg.proxyHost}:${cfg.proxyPort}..." else "$label: menghubungkan ke ${cfg.host}:1701..."
+        AltTunnelStateHub.markStarting(label, conn.calculateHostName, conn.ip.orEmpty(), conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty())
+        refreshHeroState()
+        AltTunnelVpnService.start(requireContext(), buildAltOptions(label, rules, defaultMtu = if (chainWg != null) 1220 else 1400)) { protector, log ->
+            AltTunnelStateHub.wrap(label, conn.calculateHostName, conn.ip.orEmpty(), conn.countryLong.orEmpty(), conn.countryShort.orEmpty(), conn.pingAsString.orEmpty(), conn.scoreAsString.orEmpty(), conn.operator.orEmpty(),
+                VpnEngineRouter.buildL2tpTunnel(cfg, log, protector, chainWgProfile = chainWg))
+        }
     }
 
     private fun resetConnectingState(toastMessage: String? = null) {
